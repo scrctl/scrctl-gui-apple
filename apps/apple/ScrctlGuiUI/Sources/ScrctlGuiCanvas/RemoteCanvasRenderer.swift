@@ -68,6 +68,7 @@ public final class RemoteCanvasRenderer {
 
     /// View that presents this renderer, redrawn only when content changes.
     private weak var hostView: RemoteCanvasMetalView?
+    private var frameRedrawScheduled = false
 
     // Accessory scenes have their own drawable and always fit the framebuffer.
     private let mirrors = NSHashTable<RemoteCanvasMetalView>.weakObjects()
@@ -185,7 +186,15 @@ public final class RemoteCanvasRenderer {
         #if DEBUG
         if let presentation, presentation.stage == .waiting { presentation.stage = .uploaded }
         #endif
-        redrawFrame()
+        // Framebuffer rectangles can arrive back-to-back on the main actor.
+        // Upload each one, then invalidate the host and mirrors together.
+        guard !frameRedrawScheduled else { return }
+        frameRedrawScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            frameRedrawScheduled = false
+            redrawFrame()
+        }
     }
 
     /// Discards the current frame, e.g. when a session disconnects.
