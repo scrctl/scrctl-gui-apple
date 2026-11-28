@@ -108,6 +108,53 @@ final class StaticFirstFrameTests: XCTestCase {
     }
 
     @MainActor
+    func testDisplaySwitchAndZoomKeepTheSelectedWireRegion() async throws {
+        let listener = try LoopbackListener()
+        let profile = ConnectionProfile(name: "Display fixture", host: "127.0.0.1", port: listener.port)
+        let session = UniFfiSessionService().makeSession()
+        let connection = Task {
+            try await session.connect(profile: profile, password: nil, macSessionChoice: nil)
+        }
+        let peer = try await Task.detached { try Self.acceptAppleClient(listener, side: 240) }.value
+        defer { try? peer.close() }
+        try await connection.value
+        try await Self.expectRequest(peer, incremental: false, side: 240)
+
+        // Apple DesktopInfo with two displays. The server rebases a selected
+        // display's updates to (0, 0).
+        let layout = Data([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 77, 0, 240, 0, 240, 0, 0, 0, 0, 0, 2])
+            + Data([0, 0, 0, 1, 0, 80, 0, 100, 0, 0, 0, 0]) + Self.pixelFormat
+            + Data([0, 0, 0, 2, 0, 120, 0, 140, 0, 0, 0, 0]) + Self.pixelFormat
+        try peer.write(contentsOf: Self.update([layout]))
+        try await Self.expectRequest(peer, incremental: false, side: 240)
+        for await event in session.events {
+            if case .displays = event { break }
+        }
+
+        func expectPacket(_ expected: [UInt8]) async throws {
+            let data = try await Task.detached { try peer.readExactly(expected.count) }.value
+            XCTAssertEqual(data, Data(expected))
+        }
+
+        try await session.selectDisplay(1)
+        try await expectPacket([13, 0, 0, 0, 0, 0, 0, 1])
+        try await expectPacket([3, 0, 0, 0, 0, 0, 0, 80, 0, 100])
+
+        await session.setViewport(CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5), screenPixelWidth: 180)
+        try await expectPacket([3, 0, 0, 0, 0, 0, 0, 80, 0, 100])
+
+        try await session.selectDisplay(2)
+        try await expectPacket([13, 0, 0, 0, 0, 0, 0, 2])
+        try await expectPacket([3, 0, 0, 0, 0, 0, 0, 120, 0, 140])
+        try await session.requestRefresh()
+        try await expectPacket([3, 0, 0, 0, 0, 0, 0, 120, 0, 140])
+
+        try await session.selectDisplay(nil)
+        try await expectPacket([13, 1, 0, 0, 255, 255, 255, 255])
+        try await Self.expectRequest(peer, incremental: false, side: 240)
+    }
+
+    @MainActor
     private func textureBytes(_ model: SessionViewModel) throws -> Data {
         let image = try XCTUnwrap(model.renderer.snapshot())
         XCTAssertEqual(image.width, 2)

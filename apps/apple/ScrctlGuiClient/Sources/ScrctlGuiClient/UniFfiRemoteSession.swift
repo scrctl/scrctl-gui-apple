@@ -75,6 +75,8 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
 
     private var width: UInt16 = 0
     private var height: UInt16 = 0
+    private var selectedDisplayID: UInt32?
+    private var remoteDisplays: [ScrctlGuiCore.DisplayScreen] = []
     // Frames delivered before the first viewport are sampled down so a 6K host
     // does not allocate a full-resolution texture per frame. Once a viewport is
     // active the renderer only holds the visible crop.
@@ -421,15 +423,28 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             throw SessionSetupError(NSLocalizedString("Invalid display ID.", comment: "Display switch error"))
         }
         try await session.selectDisplay(displayId: displayID)
+        selectedDisplayID = displayID
+        try await refreshDisplaySubscription(session)
+    }
+
+    private func refreshDisplaySubscription(_ session: ScrctlGuiCore.RemoteSession) async throws {
+        // Apple rebases a selected display to (0, 0) in the framebuffer.
+        // The display's original desktop origin is used for input by Core.
+        let display = remoteDisplays.first { $0.id == selectedDisplayID }
+        try await session.setViewport(x: 0, y: 0, width: display?.width ?? 0, height: display?.height ?? 0)
     }
 
     public func requestRefresh() async throws {
         guard let session, !finished else { throw CancellationError() }
-        try await session.requestRefresh()
+        if selectedDisplayID == nil {
+            try await session.requestRefresh()
+        } else {
+            try await refreshDisplaySubscription(session)
+        }
     }
 
     /// Samples the visible region into a bounded render texture. The wire
-    /// subscription stays full-frame so desktop damage continues while zoomed.
+    /// subscription covers the full selected display or the full desktop.
     public func setViewport(_ normalizedRect: CGRect?, screenPixelWidth: Int) async {
         guard let session, !finished, width > 0, height > 0 else { return }
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -499,10 +514,9 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         )
 
         do {
-            // A crop change needs an initial refresh, then incremental updates
-            // must cover the whole desktop. Some servers stop delivering damage
-            // after the first response to a cropped subscription.
-            try await session.setViewport(x: 0, y: 0, width: 0, height: 0)
+            // A crop change needs an initial refresh. Keep receiving damage
+            // across the selected display while the local view is zoomed.
+            try await refreshDisplaySubscription(session)
         } catch {
             logger.warning("set viewport failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -895,7 +909,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     private func handle(
         _ event: ScrctlGuiCore.SessionEvent,
         session: ScrctlGuiCore.RemoteSession
-    ) {
+    ) async {
         switch event {
         case .connected(let width, let height, _):
             self.width = width
@@ -1022,8 +1036,16 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 receivedDesktopLayout = true
             }
             #endif
+            let sizeChanged = self.width != width || self.height != height
+            let previousDisplay = remoteDisplays.first { $0.id == selectedDisplayID }
             self.width = width
             self.height = height
+            remoteDisplays = screens
+            let display = screens.first { $0.id == selectedDisplayID }
+            if sizeChanged {
+                viewport = nil
+                needsViewportBaseline = false
+            }
             updateDisplayScale()
             continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))
             continuation.yield(.displays(screens.map { screen in
@@ -1038,6 +1060,15 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                     origin: CGPoint(x: Int(screen.x), y: Int(screen.y))
                 )
             }))
+            if selectedDisplayID != nil && (sizeChanged || display != previousDisplay) {
+                // The first request may have been clipped to the previous
+                // display's dimensions. Reapply it after the server resizes.
+                do {
+                    try await refreshDisplaySubscription(session)
+                } catch {
+                    logger.warning("display subscription failed: \(error.localizedDescription, privacy: .public)")
+                }
+            }
 
         case .clipboard(let text):
             continuation.yield(.clipboard(text))
