@@ -56,12 +56,14 @@ public struct SettingsView: View {
             }
 
             Section {
+                #if os(iOS)
                 Picker("Cursor Mode", selection: $settings.settings.defaultCursorMode) {
                     ForEach(CursorMode.allCases) { mode in
                         Label(mode.title, systemImage: mode.systemImage).tag(mode)
                     }
                 }
 
+                #endif
                 Toggle("Use Shared Clipboard", isOn: $settings.settings.sharedClipboard)
                 Toggle("Reconnect Automatically", isOn: $settings.settings.autoReconnect)
                 Toggle("Confirm Before Disconnecting", isOn: $settings.settings.confirmDisconnect)

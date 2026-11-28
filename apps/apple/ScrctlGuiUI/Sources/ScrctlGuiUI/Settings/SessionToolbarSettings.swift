@@ -6,7 +6,7 @@ struct SessionToolbarSettings: View {
 
     private var availableItems: [SessionToolbarItem] {
         #if os(macOS)
-        SessionToolbarItem.allCases.filter { $0 != .keyboard }
+        SessionToolbarItem.allCases.filter { $0 != .keyboard && $0 != .pointer }
         #else
         SessionToolbarItem.allCases
         #endif

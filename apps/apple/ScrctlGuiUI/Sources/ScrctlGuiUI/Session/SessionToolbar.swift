@@ -29,9 +29,9 @@ struct SessionToolbar: View {
                 !model.isObserving && (model.isAppleRemote || model.profile.platform == .macos)
             case .download:
                 model.supportsFileTransfer
-            case .pointer, .commands:
+            case .commands:
                 !model.isObserving
-            case .keyboard:
+            case .pointer, .keyboard:
                 #if os(macOS)
                 false
                 #else
@@ -131,7 +131,9 @@ private struct SessionToolbarControl: View {
     var body: some View {
         switch item {
         case .pointer:
+            #if os(iOS)
             cursorMenu
+            #endif
         case .displays:
             displayPickerMenu
         case .keyboard:
@@ -235,6 +237,7 @@ private struct SessionToolbarControl: View {
         }
     }
 
+    #if os(iOS)
     private var cursorMenu: some View {
         Menu {
             Picker("Cursor Mode", selection: cursorModeBinding) {
@@ -251,6 +254,8 @@ private struct SessionToolbarControl: View {
         .accessibilityLabel("Cursor mode")
         .accessibilityValue(model.cursorMode.title)
     }
+
+    #endif
 
     /// Chooses between the host's displays. Only offered when the host reports
     /// more than one screen.
@@ -390,12 +395,15 @@ private struct SessionToolbarControl: View {
         .accessibilityValue(model.scaling.title)
     }
 
+    #if os(iOS)
     private var cursorModeBinding: Binding<CursorMode> {
         Binding(
             get: { model.cursorMode },
             set: { model.setCursorMode($0) }
         )
     }
+
+    #endif
 
     private var scalingBinding: Binding<RemoteContentMode> {
         Binding(

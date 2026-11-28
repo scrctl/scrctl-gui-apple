@@ -204,7 +204,11 @@ public final class SessionViewModel {
         self.readClipboard = readClipboard
         self.writeClipboard = writeClipboard
         self.sharedClipboard = profile.controls.sharedClipboard
+        #if os(macOS)
+        self.cursorMode = .trackpadAndMouse
+        #else
         self.cursorMode = connectionStore?.cursorMode(for: profile) ?? profile.controls.cursorMode
+        #endif
         self.isObserving = profile.controls.startInObserveMode
         self.scaling = profile.controls.scaling
         let renderer = RemoteCanvasRenderer()
@@ -218,7 +222,9 @@ public final class SessionViewModel {
         guard credentialChallenge == nil, eventTask == nil, connectTask == nil else { return }
         if let store {
             self.store = store
+            #if os(iOS)
             cursorMode = store.cursorMode(for: profile)
+            #endif
         }
         previewRecorder.store = self.store
         recordedConnection = false

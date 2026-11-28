@@ -715,6 +715,7 @@ public struct ConnectionEditorView: View {
 
     @ViewBuilder
     private var controlsSection: some View {
+        #if os(iOS)
         Section {
             Picker("Cursor Mode", selection: $draft.controls.cursorMode) {
                 ForEach(CursorMode.allCases) { mode in
@@ -726,6 +727,7 @@ public struct ConnectionEditorView: View {
         } footer: {
             Text(draft.controls.cursorMode.help)
         }
+        #endif
 
         Section {
             if DisconnectAction.options(for: draft.platform).count > 1 {

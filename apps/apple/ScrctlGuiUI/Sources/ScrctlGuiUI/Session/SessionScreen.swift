@@ -803,11 +803,15 @@ public struct SessionScreen: View {
     // MARK: - State helpers
 
     private var accessibilityStatus: String {
+        #if os(macOS)
+        model.state.label
+        #else
         String(
             format: NSLocalizedString("%@, %@ cursor mode", comment: "Session accessibility value"),
             model.state.label,
             model.cursorMode.title
         )
+        #endif
     }
 
     // MARK: - Drop to send
