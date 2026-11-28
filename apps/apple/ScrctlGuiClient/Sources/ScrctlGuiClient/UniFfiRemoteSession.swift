@@ -86,6 +86,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     /// Crop retained in the render texture.
     private var viewport: ScrctlGuiUI.RemoteViewport?
     private var needsViewportBaseline = false
+    private var lastFrameSequence: UInt64?
     #if DEBUG
     private var receivedDesktopLayout = false
     #endif
@@ -422,6 +423,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         guard id == nil || displayID != nil else {
             throw SessionSetupError(NSLocalizedString("Invalid display ID.", comment: "Display switch error"))
         }
+        lastFrameSequence = nil
         try await session.selectDisplay(displayId: displayID)
         selectedDisplayID = displayID
         try await refreshDisplaySubscription(session)
@@ -513,13 +515,29 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             "viewport \(next.x),\(next.y) \(next.width)x\(next.height) sampling 1/\(next.scale)"
         )
 
-        do {
-            // A crop change needs an initial refresh. Keep receiving damage
-            // across the selected display while the local view is zoomed.
-            try await refreshDisplaySubscription(session)
-        } catch {
-            logger.warning("set viewport failed: \(error.localizedDescription, privacy: .public)")
+        if let sequence = lastFrameSequence {
+            publishViewportBaseline(next, sequence: sequence, session: session)
         }
+    }
+
+    private func publishViewportBaseline(
+        _ viewport: ScrctlGuiUI.RemoteViewport,
+        sequence: UInt64,
+        session: ScrctlGuiCore.RemoteSession
+    ) {
+        guard let data = session.copyRegionScaled(
+            rect: ScrctlGuiCore.Rect(
+                x: UInt16(viewport.x), y: UInt16(viewport.y),
+                width: UInt16(viewport.width), height: UInt16(viewport.height)
+            ),
+            scale: UInt16(viewport.scale)
+        ) else { return }
+
+        needsViewportBaseline = false
+        continuation.yield(.frame(RemoteFrame(
+            width: viewport.bufferWidth, height: viewport.bufferHeight,
+            data: data, sequence: sequence, viewport: viewport
+        )))
     }
 
     // MARK: - File upload
@@ -924,23 +942,11 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 logger.info("Received first RFB pixel update with \(rects.count) damage rectangles")
             }
             #endif
-            guard width > 0, height > 0 else { return }
+            guard width > 0, height > 0, !rects.isEmpty else { return }
+            lastFrameSequence = sequence
             if let viewport {
                 if needsViewportBaseline {
-                    // A server can split the refresh into several rectangles. Build
-                    // the complete crop before replacing the texture and its geometry.
-                    guard !rects.isEmpty, let data = session.copyRegionScaled(
-                        rect: ScrctlGuiCore.Rect(
-                            x: UInt16(viewport.x), y: UInt16(viewport.y),
-                            width: UInt16(viewport.width), height: UInt16(viewport.height)
-                        ),
-                        scale: UInt16(viewport.scale)
-                    ) else { return }
-                    needsViewportBaseline = false
-                    continuation.yield(.frame(RemoteFrame(
-                        width: viewport.bufferWidth, height: viewport.bufferHeight,
-                        data: data, sequence: sequence, viewport: viewport
-                    )))
+                    publishViewportBaseline(viewport, sequence: sequence, session: session)
                     return
                 }
                 let scale = viewport.scale
@@ -1022,6 +1028,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             }
 
         case .resized(let width, let height):
+            lastFrameSequence = nil
             self.width = width
             self.height = height
             viewport = nil
@@ -1036,13 +1043,16 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 receivedDesktopLayout = true
             }
             #endif
-            let sizeChanged = self.width != width || self.height != height
+            let previousWidth = self.width
+            let previousHeight = self.height
+            let sizeChanged = previousWidth != width || previousHeight != height
             let previousDisplay = remoteDisplays.first { $0.id == selectedDisplayID }
             self.width = width
             self.height = height
             remoteDisplays = screens
             let display = screens.first { $0.id == selectedDisplayID }
             if sizeChanged {
+                lastFrameSequence = nil
                 viewport = nil
                 needsViewportBaseline = false
             }
@@ -1060,9 +1070,13 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                     origin: CGPoint(x: Int(screen.x), y: Int(screen.y))
                 )
             }))
-            if selectedDisplayID != nil && (sizeChanged || display != previousDisplay) {
-                // The first request may have been clipped to the previous
-                // display's dimensions. Reapply it after the server resizes.
+            let subscriptionExpanded = display.map {
+                min($0.width, width) > min($0.width, previousWidth)
+                    || min($0.height, height) > min($0.height, previousHeight)
+            } ?? false
+            if selectedDisplayID != nil && (subscriptionExpanded || display != previousDisplay) {
+                // Core refreshes a new layout. Reapply the subscription only
+                // when its requested region was clipped by the previous size.
                 do {
                     try await refreshDisplaySubscription(session)
                 } catch {

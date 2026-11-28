@@ -72,18 +72,16 @@ final class StaticFirstFrameTests: XCTestCase {
         try await Self.expectRequest(peer, incremental: false, side: 240)
         let initial = Self.update([Self.rawRectangle(width: 240, height: 240, pixels: Data(repeating: 255, count: 240 * 240 * 4))])
         try peer.write(contentsOf: initial)
-        try await Self.expectRequest(peer, incremental: true, side: 240)
+        try await Self.expectRequest(peer, incremental: false, side: 240)
+        let auto = try await Task.detached { try peer.readExactly(16) }.value
+        XCTAssertEqual(auto, Data([9, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 240, 0, 240]))
         try await wait { model.receivedFrames == 1 }
 
         let size = CGSize(width: 240, height: 240)
         let center = CGPoint(x: 120, y: 120)
         model.applyPinch(scale: 4, startZoom: 1, startPan: .zero, startFocal: center, currentFocal: center, in: size)
         model.scheduleViewportUpdate(in: size, screenPixelWidth: 240)
-        try await Self.expectRequest(peer, incremental: false, side: 240)
-        // A sparse update can arrive while the full refresh is still pending.
-        let patch = Self.rawRectangle(x: 120, y: 120, width: 1, height: 1, pixels: Data([0, 255, 0, 255]))
-        try peer.write(contentsOf: Self.update([patch]))
-        try await Self.expectRequest(peer, incremental: true, side: 240)
+        // Zooming a stationary desktop immediately copies the cached pixels.
         try await wait { model.viewport != nil && model.receivedFrames == 2 }
         let viewport = try XCTUnwrap(model.viewport)
         XCTAssertLessThan(viewport.width, 240, "Keep the local zoom crop")
@@ -98,7 +96,6 @@ final class StaticFirstFrameTests: XCTestCase {
         for (index, pixel) in [Data([0, 0, 0, 255]), Data([0, 0, 255, 255])].enumerated() {
             let patch = Self.rawRectangle(x: 120, y: 120, width: 1, height: 1, pixels: pixel)
             try peer.write(contentsOf: Self.update([patch]))
-            try await Self.expectRequest(peer, incremental: true, side: 240)
             try await wait { model.receivedFrames == 3 + index }
             let image = try XCTUnwrap(model.renderer.snapshot())
             let bytes = try XCTUnwrap(image.dataProvider?.data) as Data
@@ -141,7 +138,6 @@ final class StaticFirstFrameTests: XCTestCase {
         try await expectPacket([3, 0, 0, 0, 0, 0, 0, 80, 0, 100])
 
         await session.setViewport(CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5), screenPixelWidth: 180)
-        try await expectPacket([3, 0, 0, 0, 0, 0, 0, 80, 0, 100])
 
         try await session.selectDisplay(2)
         try await expectPacket([13, 0, 0, 0, 0, 0, 0, 2])
