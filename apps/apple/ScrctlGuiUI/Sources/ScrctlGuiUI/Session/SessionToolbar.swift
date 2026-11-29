@@ -124,7 +124,6 @@ struct SessionToolbar: View {
                 displayRow("Scale to Fill", icon: "arrow.up.left.and.arrow.down.right") { model.zoomToFill() }
                 displayRow("Actual Size (1:1)", icon: "1.magnifyingglass") { model.zoomToActualSize() }
 
-                Divider().padding(.vertical, 6)
                 displayHeading("Picture Quality")
                 ForEach(ConnectionQuality.allCases) { quality in
                     displayRow(LocalizedStringKey(quality.title), selected: quality == model.quality) {
