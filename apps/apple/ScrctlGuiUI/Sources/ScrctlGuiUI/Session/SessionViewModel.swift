@@ -58,6 +58,13 @@ import SwiftUI
 public final class SessionViewModel {
     public let profile: ConnectionProfile
     private var qualityOverride: ConnectionQuality?
+    private var frameUpdatePolicyOverride: FrameUpdatePolicy?
+    private(set) var frameUpdateMode: FrameUpdateMode?
+    private(set) var changingFrameUpdatePolicy = false
+
+    var frameUpdatePolicy: FrameUpdatePolicy {
+        frameUpdatePolicyOverride ?? (store?.connection(id: profile.id) ?? profile).initialFrameUpdatePolicy
+    }
     private(set) var changingQuality = false
     private(set) var isAppleRemote = false
     public private(set) var supportsFileUpload = false
@@ -398,6 +405,7 @@ public final class SessionViewModel {
 
         var profile = profile
         profile.quality = qualityOverride ?? saved.quality
+        profile.frameUpdatePolicy = frameUpdatePolicyOverride ?? saved.frameUpdatePolicy
         profile.controls.startInObserveMode = isObserving
         profile.username = loginUsername
         let password = sessionPassword
@@ -436,6 +444,7 @@ public final class SessionViewModel {
         cancelDisconnectConfirmation()
         supportsCurtainMode = false
         isAppleRemote = false
+        frameUpdateMode = nil
         supportsFileUpload = false
         supportsFileDownload = false
         releasePointerInput()
@@ -496,6 +505,9 @@ public final class SessionViewModel {
             isAppleRemote = appleRemote
             supportsFileUpload = fileUpload
             supportsFileDownload = fileDownload
+
+        case .frameUpdateMode(let mode):
+            frameUpdateMode = mode
 
         case .framebufferSize(let width, let height):
             let size = CGSize(width: width, height: height)
@@ -1603,6 +1615,24 @@ public final class SessionViewModel {
                 pan = canPanZoom(in: canvasSize) ? clampedPan(pan, in: canvasSize) : .zero
             }
             scheduleCurrentViewport()
+        }
+    }
+
+    func setFrameUpdatePolicy(_ policy: FrameUpdatePolicy) {
+        guard state.isConnected, frameUpdateMode != nil, frameUpdatePolicy != policy,
+              let session, !changingFrameUpdatePolicy else { return }
+        changingFrameUpdatePolicy = true
+        Task {
+            defer { changingFrameUpdatePolicy = false }
+            do {
+                let mode = try await session.setFrameUpdatePolicy(policy)
+                guard state.isConnected else { return }
+                frameUpdateMode = mode
+                frameUpdatePolicyOverride = policy
+                store?.setFrameUpdatePolicy(policy, for: profile.id)
+            } catch {
+                showMessage(NSLocalizedString("Could not change frame update mode.", comment: "Frame update mode"))
+            }
         }
     }
 

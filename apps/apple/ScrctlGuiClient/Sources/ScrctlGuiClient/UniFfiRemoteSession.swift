@@ -255,7 +255,14 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         } else {
             target = nil
         }
+        #if os(iOS)
+        let frameUpdateMode = profile.initialFrameUpdatePolicy.initialMode
+        let attempt = frameUpdateMode == .onDemand
+            ? ScrctlGuiCore.ConnectionAttempt.withOnDemandUpdates()
+            : ScrctlGuiCore.ConnectionAttempt()
+        #else
         let attempt = ScrctlGuiCore.ConnectionAttempt()
+        #endif
         connecting = attempt
         defer { connecting = nil }
         do {
@@ -274,6 +281,11 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 fileUpload: session.supportsFileUpload(),
                 fileDownload: session.supportsFileDownload()
             ))
+            #if os(iOS)
+            if session.isAppleRemote() {
+                continuation.yield(.frameUpdateMode(frameUpdateMode))
+            }
+            #endif
             updateSize(session.size())
             pendingFrameBatch = nil
             continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))
@@ -405,6 +417,14 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     public func setObserveMode(_ observing: Bool) async {
         self.observing = observing
         try? await session?.setClipboardSharing(enabled: sharedClipboard && !observing)
+    }
+
+    public func setFrameUpdatePolicy(_ policy: FrameUpdatePolicy) async throws -> FrameUpdateMode {
+        guard let session, !finished else { throw RemoteTransferError.notConnected }
+        let mode = policy.initialMode
+        try await session.setOnDemandUpdates(enabled: mode == .onDemand)
+        guard self.session === session, !finished else { throw RemoteTransferError.notConnected }
+        return mode
     }
 
     public func setQuality(_ quality: ConnectionQuality) async throws {

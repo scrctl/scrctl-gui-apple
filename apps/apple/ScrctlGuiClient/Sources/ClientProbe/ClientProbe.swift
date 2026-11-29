@@ -29,6 +29,8 @@ struct ClientProbe {
                     print("curtain mode support: \(supported)")
                 case .serverFeatures(let appleRemote, let fileUpload, let fileDownload):
                     print("apple remote: \(appleRemote), upload: \(fileUpload), download: \(fileDownload)")
+                case .frameUpdateMode(let mode):
+                    print("frame update mode: \(mode)")
                 case .framebufferSize(let width, let height):
                     print("desktop: \(width)x\(height)")
                 case .displays(let displays):

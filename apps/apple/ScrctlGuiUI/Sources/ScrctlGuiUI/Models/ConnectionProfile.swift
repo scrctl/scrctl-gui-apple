@@ -116,6 +116,25 @@ public struct SSHProfile: Codable, Hashable, Sendable {
     }
 }
 
+public enum FrameUpdateMode: Equatable, Sendable {
+    case live, onDemand
+}
+
+public enum FrameUpdatePolicy: String, Codable, CaseIterable, Identifiable, Sendable {
+    case automatic, live, onDemand
+
+    public var id: String { rawValue }
+    public var initialMode: FrameUpdateMode { self == .live ? .live : .onDemand }
+
+    public var title: String {
+        switch self {
+        case .automatic: NSLocalizedString("Automatic", comment: "Frame update policy")
+        case .live: NSLocalizedString("Live Streaming", comment: "Frame update policy")
+        case .onDemand: NSLocalizedString("On-Demand Frames", comment: "Frame update policy")
+        }
+    }
+}
+
 /// Initial JPEG quality for RFB encodings that support it.
 public enum ConnectionQuality: String, Codable, CaseIterable, Identifiable, Sendable {
     case low
@@ -169,6 +188,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     public var connectionCount: Int?
     /// Absent in older libraries, which started at high quality.
     public var quality: ConnectionQuality?
+    public var frameUpdatePolicy: FrameUpdatePolicy?
     /// Absent in older libraries. Display memory is enabled by default.
     public var rememberSelectedDisplay: Bool?
     /// Last display explicitly selected while remembering was enabled.
@@ -195,6 +215,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         lastConnectedAt: Date? = nil,
         connectionCount: Int? = nil,
         quality: ConnectionQuality? = nil,
+        frameUpdatePolicy: FrameUpdatePolicy? = nil,
         rememberSelectedDisplay: Bool? = nil,
         preferredDisplayID: Int? = nil
     ) {
@@ -218,6 +239,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         self.lastConnectedAt = lastConnectedAt
         self.connectionCount = connectionCount
         self.quality = quality
+        self.frameUpdatePolicy = frameUpdatePolicy
         self.rememberSelectedDisplay = rememberSelectedDisplay
         self.preferredDisplayID = preferredDisplayID
     }
@@ -233,6 +255,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
 
     public var remembersSelectedDisplay: Bool { rememberSelectedDisplay ?? true }
     public var initialQuality: ConnectionQuality { quality ?? .high }
+    public var initialFrameUpdatePolicy: FrameUpdatePolicy { frameUpdatePolicy ?? .automatic }
 
     public var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     public var trimmedHost: String { host.trimmingCharacters(in: .whitespacesAndNewlines) }

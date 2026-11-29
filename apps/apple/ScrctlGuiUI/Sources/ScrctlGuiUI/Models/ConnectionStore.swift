@@ -330,6 +330,13 @@ public final class ConnectionStore {
         persist()
     }
 
+    func setFrameUpdatePolicy(_ policy: FrameUpdatePolicy, for id: UUID) {
+        guard let index = connections.firstIndex(where: { $0.id == id && !$0.isDiscovered }),
+              connections[index].frameUpdatePolicy != policy else { return }
+        connections[index].frameUpdatePolicy = policy
+        persist()
+    }
+
     func setQuality(_ quality: ConnectionQuality, for id: UUID) {
         guard let index = connections.firstIndex(where: { $0.id == id && !$0.isDiscovered }),
               connections[index].quality != quality else { return }

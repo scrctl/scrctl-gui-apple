@@ -5,6 +5,10 @@ import SwiftUI
 struct SessionToolbar: View {
     @Environment(\.externalDisplayMirroring) private var externalDisplayMirroring
 
+    #if os(iOS)
+    @State private var showingDisplaySettings = false
+    #endif
+
     let model: SessionViewModel
     let orientation: FloatingBarOrientation
     let items: [SessionToolbarItem]
@@ -52,6 +56,12 @@ struct SessionToolbar: View {
             requiresMore: externalDisplayMirroring != nil
         )
         bar(layout: layout, inlineCount: inlineCount)
+            #if os(iOS)
+            .popover(isPresented: $showingDisplaySettings) {
+                mobileDisplaySettings
+                    .presentationCompactAdaptation(.popover)
+            }
+            #endif
     }
 
     private func bar(layout: SessionToolbarLayout, inlineCount: Int) -> some View {
@@ -89,9 +99,101 @@ struct SessionToolbar: View {
     }
 
     private func control(_ item: SessionToolbarItem, inMenu: Bool) -> some View {
+        #if os(iOS)
+        SessionToolbarControl(model: model, item: item, buttonSize: buttonSize, inMenu: inMenu,
+                              onUpload: onUpload, onDownload: onDownload, onDisconnect: onDisconnect,
+                              onDisplaySettings: { showingDisplaySettings = true })
+        #else
         SessionToolbarControl(model: model, item: item, buttonSize: buttonSize, inMenu: inMenu,
                               onUpload: onUpload, onDownload: onDownload, onDisconnect: onDisconnect)
+        #endif
     }
+
+    #if os(iOS)
+    private var mobileDisplaySettings: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if model.state.isConnected && !model.isObserving && model.supportsCurtainMode {
+                    displayHeading("Curtain Mode")
+                    displayRow("Enable Curtain Mode") { model.requestCurtainMode(true) }
+                    displayRow("Disable Curtain Mode") { model.requestCurtainMode(false) }
+                    Divider().padding(.vertical, 6)
+                }
+                displayHeading("Scaling")
+                displayRow("Scale to Fit", icon: "arrow.down.right.and.arrow.up.left") { model.zoomToFit() }
+                displayRow("Scale to Fill", icon: "arrow.up.left.and.arrow.down.right") { model.zoomToFill() }
+                displayRow("Actual Size (1:1)", icon: "1.magnifyingglass") { model.zoomToActualSize() }
+
+                Divider().padding(.vertical, 6)
+                displayHeading("Picture Quality")
+                ForEach(ConnectionQuality.allCases) { quality in
+                    displayRow(LocalizedStringKey(quality.title), selected: quality == model.quality) {
+                        model.setQuality(quality)
+                    }
+                    .disabled(model.changingQuality)
+                }
+
+                if let mode = model.frameUpdateMode {
+                    displayHeading("Frame Update Mode")
+                    ForEach(FrameUpdatePolicy.allCases) { policy in
+                        let selected = policy == model.frameUpdatePolicy
+                        let status: LocalizedStringKey? = selected && policy == .automatic
+                            ? (mode == .onDemand ? " (currently on demand)" : " (currently live)") : nil
+                        displayRow(LocalizedStringKey(policy.title), selected: selected, status: status) {
+                            model.setFrameUpdatePolicy(policy)
+                        }
+                        .disabled(model.changingFrameUpdatePolicy)
+                    }
+                }
+            }
+            .padding(14)
+        }
+        .frame(width: 246, height: model.frameUpdateMode == nil ? 326 : 478)
+    }
+
+    private func displayHeading(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.top, 8)
+            .padding(.bottom, 3)
+    }
+
+    private func displayRow(
+        _ title: LocalizedStringKey,
+        icon: String? = nil,
+        selected: Bool = false,
+        status: LocalizedStringKey? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            showingDisplaySettings = false
+            action()
+        } label: {
+            HStack(spacing: 5) {
+                if let icon {
+                    Image(systemName: icon)
+                        .frame(width: 17)
+                        .accessibilityHidden(true)
+                }
+                Text(title)
+                if let status {
+                    Text(status).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if selected {
+                    Image(systemName: "checkmark").accessibilityHidden(true)
+                }
+            }
+            .font(.subheadline)
+            .frame(minHeight: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+    #endif
 
     /// Grab area for moving the floating toolbar between screen edges.
     private struct ToolbarDragHandle: View {
@@ -126,6 +228,9 @@ private struct SessionToolbarControl: View {
     let onUpload: () -> Void
     let onDownload: () -> Void
     let onDisconnect: () -> Void
+    #if os(iOS)
+    let onDisplaySettings: () -> Void
+    #endif
 
     @ViewBuilder
     var body: some View {
@@ -166,7 +271,15 @@ private struct SessionToolbarControl: View {
             .buttonStyle(.plain)
             .accessibilityLabel("File Transfers")
         case .display:
+            #if os(iOS)
+            Button(action: onDisplaySettings) {
+                menuIcon("display", title: "Display options")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Display options")
+            #else
             displayMenu
+            #endif
         case .hotCorners:
             hotCornersMenu
         case .commands:
@@ -357,6 +470,7 @@ private struct SessionToolbarControl: View {
         .accessibilityLabel("Hot Corners")
     }
 
+    #if os(macOS)
     private var displayMenu: some View {
         Menu {
             if model.state.isConnected && !model.isObserving && model.supportsCurtainMode {
@@ -366,11 +480,6 @@ private struct SessionToolbarControl: View {
                 }
             }
             Section("Scaling") {
-                #if os(iOS)
-                Button("Scale to Fit", systemImage: "arrow.down.right.and.arrow.up.left") { model.zoomToFit() }
-                Button("Scale to Fill", systemImage: "arrow.up.left.and.arrow.down.right") { model.zoomToFill() }
-                Button("Actual Size (1:1)", systemImage: "1.magnifyingglass") { model.zoomToActualSize() }
-                #else
                 Button("Actual Size (1:1)", systemImage: "1.magnifyingglass") { model.showActualSize() }
                 Button("Fit Entire Desktop", systemImage: "arrow.up.left.and.arrow.down.right") { model.resetZoom() }
                 Picker("Scaling", selection: scalingBinding) {
@@ -378,7 +487,6 @@ private struct SessionToolbarControl: View {
                         Text(mode.title).tag(mode)
                     }
                 }
-                #endif
             }
             Section("Picture Quality") {
                 Picker("Picture Quality", selection: Binding(
@@ -398,10 +506,10 @@ private struct SessionToolbarControl: View {
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .accessibilityLabel("Display options")
-        #if os(macOS)
         .accessibilityValue(model.scaling.title)
-        #endif
     }
+
+    #endif
 
     #if os(iOS)
     private var cursorModeBinding: Binding<CursorMode> {

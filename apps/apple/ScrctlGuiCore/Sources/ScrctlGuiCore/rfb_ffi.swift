@@ -723,6 +723,17 @@ public convenience init() {
     }
 
 
+    /**
+     * Requests Apple framebuffer data at the rate the decoder can consume it.
+     */
+public static func withOnDemandUpdates() -> ConnectionAttempt  {
+    return try!  FfiConverterTypeConnectionAttempt_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_constructor_connectionattempt_with_on_demand_updates(uniffiCallStatus
+    )
+})
+}
+
 
 
 open func cancel()  {try! rustCall() {
@@ -864,6 +875,11 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     func serverName()  -> String
     
     func setClipboardSharing(enabled: Bool) async throws 
+
+    /**
+     * Changes Apple's frame subscription without reconnecting.
+     */
+    func setOnDemandUpdates(enabled: Bool) async throws
     
     /**
      * Sets a fixed Tight JPEG quality (0 through 9) and refreshes the
@@ -1311,6 +1327,25 @@ open func setClipboardSharing(enabled: Bool)async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_rfb_ffi_fn_method_remotesession_set_clipboard_sharing(
+                        self.uniffiCloneHandle(),FfiConverterBool.lower(enabled)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
+    /**
+     * Changes Apple's frame subscription without reconnecting.
+     */
+open func setOnDemandUpdates(enabled: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_set_on_demand_updates(
                         self.uniffiCloneHandle(),FfiConverterBool.lower(enabled)
                 )
             },
@@ -3574,6 +3609,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_remotesession_set_clipboard_sharing() != 23849) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_set_on_demand_updates() != 34990) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_remotesession_set_quality() != 15466) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3614,6 +3652,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_constructor_connectionattempt_new() != 58578) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_constructor_connectionattempt_with_on_demand_updates() != 11367) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_constructor_remotesession_connect() != 42150) {

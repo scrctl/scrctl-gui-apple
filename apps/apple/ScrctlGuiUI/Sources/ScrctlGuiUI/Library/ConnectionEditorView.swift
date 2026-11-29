@@ -764,6 +764,16 @@ public struct ConnectionEditorView: View {
                     Text(quality.title).tag(quality)
                 }
             }
+            #if os(iOS)
+            Picker("Frame Update Mode", selection: Binding(
+                get: { draft.initialFrameUpdatePolicy },
+                set: { draft.frameUpdatePolicy = $0 }
+            )) {
+                ForEach(FrameUpdatePolicy.allCases) { policy in
+                    Text(policy.title).tag(policy)
+                }
+            }
+            #endif
             Picker("Display Scaling", selection: $draft.controls.scaling) {
                 ForEach([RemoteContentMode.fit, .fill]) { mode in
                     Text(mode.title).tag(mode)

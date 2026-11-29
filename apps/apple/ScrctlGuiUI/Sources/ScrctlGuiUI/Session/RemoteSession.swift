@@ -266,6 +266,7 @@ public enum RemoteSessionEvent: Sendable {
     case state(RemoteSessionState)
     case curtainModeSupport(Bool)
     case serverFeatures(appleRemote: Bool, fileUpload: Bool, fileDownload: Bool)
+    case frameUpdateMode(FrameUpdateMode)
     case framebufferSize(width: Int, height: Int)
     case displays([RemoteDisplay])
     case frame(RemoteFrame)
@@ -397,6 +398,7 @@ public protocol RemoteSessionProtocol: Sendable {
     /// `nil`.
     func requestCurtainMode(_ enabled: Bool) async
     func setQuality(_ quality: ConnectionQuality) async throws
+    func setFrameUpdatePolicy(_ policy: FrameUpdatePolicy) async throws -> FrameUpdateMode
     /// Requests a complete frame when initial pixels have not arrived.
     func requestRefresh() async throws
     func selectDisplay(_ id: Int?) async throws
@@ -427,6 +429,10 @@ public extension RemoteSessionProtocol {
     /// Transports without wheel support ignore the request.
     func sendScroll(at point: CGPoint, stepsX: Int32, stepsY: Int32) async {}
     func requestCurtainMode(_ enabled: Bool) async {}
+    func setFrameUpdatePolicy(_ policy: FrameUpdatePolicy) async throws -> FrameUpdateMode {
+        throw RemoteSessionFailure(kind: .invalidInput, reason: "This session cannot change frame update mode.")
+    }
+
     func setQuality(_ quality: ConnectionQuality) async throws {
         throw RemoteSessionFailure(kind: .invalidInput, reason: "This session cannot change picture quality.")
     }
