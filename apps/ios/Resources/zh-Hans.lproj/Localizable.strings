@@ -511,4 +511,5 @@
 " (currently on demand)" = "（当前按需）";
 " (currently live)" = "（当前实时）";
 "Could not change frame update mode." = "无法切换画面更新方式。";
+"Display Settings" = "画面设置";
 "Automatic" = "自动";

@@ -273,10 +273,10 @@ private struct SessionToolbarControl: View {
         case .display:
             #if os(iOS)
             Button(action: onDisplaySettings) {
-                menuIcon("display", title: "Display options")
+                menuIcon("display", title: "Display Settings")
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Display options")
+            .accessibilityLabel("Display Settings")
             #else
             displayMenu
             #endif
