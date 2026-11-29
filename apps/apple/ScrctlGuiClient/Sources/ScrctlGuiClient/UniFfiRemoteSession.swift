@@ -71,6 +71,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
 
     private var session: ScrctlGuiCore.RemoteSession?
     private var eventTask: Task<Void, Never>?
+    private var pendingFrameBatch: RemoteFrameBatch?
     private var inputTask: Task<Void, Never>?
 
     private var width: UInt16 = 0
@@ -153,6 +154,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         buttonMask = 0
         viewport = nil
         needsViewportBaseline = false
+        pendingFrameBatch = nil
         continuation.yield(.state(.connecting))
 
         let sessionPassword: String?
@@ -273,7 +275,9 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 fileDownload: session.supportsFileDownload()
             ))
             updateSize(session.size())
+            pendingFrameBatch = nil
             continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))
+            pendingFrameBatch = nil
             continuation.yield(.state(.connected))
             startEventPump(session)
             startInputPump(session)
@@ -534,10 +538,30 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         ) else { return }
 
         needsViewportBaseline = false
-        continuation.yield(.frame(RemoteFrame(
+        queueFrame(RemoteFrame(
             width: viewport.bufferWidth, height: viewport.bufferHeight,
             data: data, sequence: sequence, viewport: viewport
-        )))
+        ), session: session)
+    }
+
+    private func queueFrame(_ frame: RemoteFrame, session: ScrctlGuiCore.RemoteSession) {
+        if pendingFrameBatch?.append(frame, snapshot: {
+            let viewport = frame.viewport
+            let rect = ScrctlGuiCore.Rect(
+                x: UInt16(viewport?.x ?? 0),
+                y: UInt16(viewport?.y ?? 0),
+                width: UInt16(viewport?.width ?? Int(width)),
+                height: UInt16(viewport?.height ?? Int(height))
+            )
+            guard let data = session.copyRegionScaled(rect: rect, scale: UInt16(viewport?.scale ?? Int(displayScale)))
+            else { return nil }
+            return RemoteFrame(width: frame.width, height: frame.height, data: data,
+                               sequence: frame.sequence, viewport: viewport)
+        }) == true { return }
+
+        let batch = RemoteFrameBatch(frame)
+        pendingFrameBatch = batch
+        continuation.yield(.frameBatch(batch))
     }
 
     // MARK: - File upload
@@ -933,7 +957,9 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             self.width = width
             self.height = height
             updateDisplayScale()
+            pendingFrameBatch = nil
             continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))
+            pendingFrameBatch = nil
             continuation.yield(.state(.connected))
 
         case .frame(let sequence, let rects):
@@ -984,14 +1010,14 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                         width: destWidth,
                         height: destHeight
                     )
-                    continuation.yield(.frame(RemoteFrame(
+                    queueFrame(RemoteFrame(
                         width: viewport.bufferWidth,
                         height: viewport.bufferHeight,
                         region: region,
                         data: data,
                         sequence: sequence,
                         viewport: viewport
-                    )))
+                    ), session: session)
                 }
                 return
             }
@@ -1018,13 +1044,13 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                         height: bottom - top + 1
                     )
                 }
-                continuation.yield(.frame(RemoteFrame(
+                queueFrame(RemoteFrame(
                     width: scaledWidth,
                     height: scaledHeight,
                     region: region,
                     data: data,
                     sequence: sequence
-                )))
+                ), session: session)
             }
 
         case .resized(let width, let height):
@@ -1034,6 +1060,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             viewport = nil
             needsViewportBaseline = false
             updateDisplayScale()
+            pendingFrameBatch = nil
             continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))
 
         case .desktopLayout(let width, let height, let screens):
@@ -1057,7 +1084,9 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 needsViewportBaseline = false
             }
             updateDisplayScale()
+            pendingFrameBatch = nil
             continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))
+            pendingFrameBatch = nil
             continuation.yield(.displays(screens.map { screen in
                 RemoteDisplay(
                     id: Int(screen.id),
@@ -1227,6 +1256,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         }
         downloadWaiters.removeAll()
         downloadNames.removeAll()
+        pendingFrameBatch = nil
         continuation.yield(.state(.disconnected(reason: reason, kind: kind)))
         continuation.finish()
         eventTask?.cancel()

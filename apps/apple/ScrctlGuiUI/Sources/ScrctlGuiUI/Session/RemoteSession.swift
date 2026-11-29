@@ -124,6 +124,50 @@ public struct RemoteFrame: Sendable {
     }
 }
 
+/// Holds the patches for one pending UI delivery. The producer and consumer
+/// access the buffer under the same lock.
+public final class RemoteFrameBatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var frames: [RemoteFrame]
+    private var consumed = false
+    private static let maxPatches = 8
+
+    public init(_ frame: RemoteFrame) {
+        frames = [frame]
+    }
+
+    /// Returns false when the caller must start a new delivery.
+    public func append(_ frame: RemoteFrame, snapshot: () -> RemoteFrame?) -> Bool {
+        lock.withLock {
+            guard !consumed, let first = frames.first,
+                  first.width == frame.width, first.height == frame.height,
+                  first.viewport == frame.viewport
+            else { return false }
+
+            if frame.region == nil {
+                frames = [frame]
+            } else if frames.count >= Self.maxPatches {
+                // A current full snapshot includes pixels from every skipped patch,
+                // including damage outside the newest update rectangle.
+                guard let fresh = snapshot() else { return false }
+                frames = [fresh]
+            } else {
+                frames.append(frame)
+            }
+            return true
+        }
+    }
+
+    public func take() -> [RemoteFrame] {
+        lock.withLock {
+            consumed = true
+            let result = frames
+            frames = []
+            return result
+        }
+    }
+}
+
 /// A client-side cursor bitmap received through the Cursor pseudo-encoding.
 /// `bgraPixels` is tightly packed BGRA8888 with the cursor mask folded into
 /// the alpha channel.
@@ -225,6 +269,7 @@ public enum RemoteSessionEvent: Sendable {
     case framebufferSize(width: Int, height: Int)
     case displays([RemoteDisplay])
     case frame(RemoteFrame)
+    case frameBatch(RemoteFrameBatch)
     case cursor(RemoteCursorShape)
     /// Pointer position reported by the server, normalized to 0...1.
     case pointerPosition(x: Double, y: Double)

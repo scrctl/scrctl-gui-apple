@@ -520,6 +520,11 @@ public final class SessionViewModel {
             }
             reconcileDisplaySelection()
 
+        case .frameBatch(let batch):
+            for frame in batch.take() {
+                handle(.frame(frame))
+            }
+
         case .frame(let frame):
             if receivedFrames == 0 {
                 connectionDeadlineTask?.cancel()

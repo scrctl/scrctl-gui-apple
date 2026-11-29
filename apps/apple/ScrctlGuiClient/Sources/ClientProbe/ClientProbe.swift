@@ -37,6 +37,12 @@ struct ClientProbe {
                     frames += 1
                     print("frame \(frames): \(frame.width)x\(frame.height) region=\(String(describing: frame.region)) bytes=\(frame.data.count)")
                     if frames >= 2 { exit(0) }
+                case .frameBatch(let batch):
+                    for frame in batch.take() {
+                        frames += 1
+                        print("frame \(frames): \(frame.width)x\(frame.height) region=\(String(describing: frame.region)) bytes=\(frame.data.count)")
+                        if frames >= 2 { exit(0) }
+                    }
                 case .clipboardRequest:
                     print("clipboard requested")
                 case .clipboard(let text):
