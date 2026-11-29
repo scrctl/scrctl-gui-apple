@@ -32,6 +32,7 @@ public struct SessionScreen: View {
     @State private var pressIndicator: PressIndicator?
     @State private var toolbarDrag: CGSize = .zero
     @State private var toolbarSize: CGSize = .zero
+    @State private var isFullscreen = false
 
     #if os(macOS)
     @FocusState private var keyboardFocused: Bool
@@ -117,6 +118,7 @@ public struct SessionScreen: View {
         }
         .background(Theme.Colors.canvas)
         #if os(iOS)
+        .statusBarHidden(isFullscreen && model.state.isConnected)
         .modifier(SessionExternalDisplay(model: model))
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             if model.isKeyboardActive { softwareKeyboardVisible = true }
@@ -598,7 +600,9 @@ public struct SessionScreen: View {
                 showingDownloadDialog = true
             },
             onDisconnect: requestClose,
-            showsDragHandle: isToolbarDockable
+            showsDragHandle: isToolbarDockable,
+            isFullscreen: isFullscreen,
+            onToggleFullscreen: { isFullscreen.toggle() }
         )
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
             guard toolbarSize != size else { return }

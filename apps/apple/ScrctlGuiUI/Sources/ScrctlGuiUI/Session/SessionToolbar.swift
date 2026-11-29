@@ -17,6 +17,8 @@ struct SessionToolbar: View {
     let onDownload: () -> Void
     let onDisconnect: () -> Void
     var showsDragHandle = false
+    var isFullscreen = false
+    var onToggleFullscreen: () -> Void = {}
 
     #if os(iOS)
     private let buttonSize: CGFloat = 44
@@ -119,6 +121,13 @@ struct SessionToolbar: View {
                     displayRow("Disable Curtain Mode") { model.requestCurtainMode(false) }
                     Divider().padding(.vertical, 6)
                 }
+                displayRow(
+                    isFullscreen ? "Exit Full Screen" : "Enter Full Screen",
+                    icon: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+                ) {
+                    showingDisplaySettings = false
+                    onToggleFullscreen()
+                }
                 displayHeading("Scaling")
                 displayRow("Scale to Fit", icon: "arrow.down.right.and.arrow.up.left") { model.zoomToFit() }
                 displayRow("Scale to Fill", icon: "arrow.up.left.and.arrow.down.right") { model.zoomToFill() }
@@ -147,7 +156,7 @@ struct SessionToolbar: View {
             }
             .padding(14)
         }
-        .frame(width: 246, height: model.frameUpdateMode == nil ? 326 : 478)
+        .frame(width: 246, height: model.frameUpdateMode == nil ? 362 : 514)
     }
 
     private func displayHeading(_ title: LocalizedStringKey) -> some View {

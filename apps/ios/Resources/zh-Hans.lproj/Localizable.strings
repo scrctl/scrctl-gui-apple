@@ -513,3 +513,6 @@
 "Could not change frame update mode." = "无法切换画面更新方式。";
 "Display Settings" = "画面设置";
 "Automatic" = "自动";
+
+"Enter Full Screen" = "进入全屏";
+"Exit Full Screen" = "退出全屏";
