@@ -69,7 +69,7 @@ final class SessionKeyboardProxyView: UIView, UIKeyInput {
         }
         guard window != nil else { return }
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.window != nil, !self.isFirstResponder else { return }
+            guard let self, self.wantsKeyboard, self.window != nil, !self.isFirstResponder else { return }
             self.becomeFirstResponder()
         }
     }
@@ -78,7 +78,7 @@ final class SessionKeyboardProxyView: UIView, UIKeyInput {
         super.didMoveToWindow()
         guard wantsKeyboard, window != nil, !isFirstResponder else { return }
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.window != nil, !self.isFirstResponder else { return }
+            guard let self, self.wantsKeyboard, self.window != nil, !self.isFirstResponder else { return }
             self.becomeFirstResponder()
         }
     }

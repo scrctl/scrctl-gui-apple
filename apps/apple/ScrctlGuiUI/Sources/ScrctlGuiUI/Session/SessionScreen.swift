@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 
 #if os(macOS)
 import AppKit
+#elseif os(iOS)
+import UIKit
 #endif
 
 /// Full-screen remote session chrome shared by macOS and iOS.
@@ -33,6 +35,8 @@ public struct SessionScreen: View {
 
     #if os(macOS)
     @FocusState private var keyboardFocused: Bool
+    #elseif os(iOS)
+    @State private var softwareKeyboardVisible = false
     #endif
 
     public init(
@@ -98,7 +102,11 @@ public struct SessionScreen: View {
             }
 
             if model.state.isConnected && model.frameSize != nil {
+                #if os(iOS)
+                if !softwareKeyboardVisible { chrome }
+                #else
                 chrome
+                #endif
                 toast
                 transferStatus
             }
@@ -110,6 +118,14 @@ public struct SessionScreen: View {
         .background(Theme.Colors.canvas)
         #if os(iOS)
         .modifier(SessionExternalDisplay(model: model))
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            if model.isKeyboardActive { softwareKeyboardVisible = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            guard softwareKeyboardVisible else { return }
+            softwareKeyboardVisible = false
+            model.setKeyboardActive(false)
+        }
         #endif
         #if os(macOS)
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
@@ -470,6 +486,9 @@ public struct SessionScreen: View {
 
     #if os(iOS)
     private var toolbarInsets: EdgeInsets {
+        #if os(iOS)
+        guard !softwareKeyboardVisible else { return EdgeInsets() }
+        #endif
         guard model.state.isConnected, model.showsChrome, toolbarSize != .zero else { return EdgeInsets() }
         let dock = isToolbarDockable ? settings.settings.toolbarDock : (usesVerticalToolbar ? .right : .bottom)
         switch dock {
