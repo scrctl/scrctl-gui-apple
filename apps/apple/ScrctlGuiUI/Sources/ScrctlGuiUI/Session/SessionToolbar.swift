@@ -366,6 +366,11 @@ private struct SessionToolbarControl: View {
                 }
             }
             Section("Scaling") {
+                #if os(iOS)
+                Button("Scale to Fit", systemImage: "arrow.down.right.and.arrow.up.left") { model.zoomToFit() }
+                Button("Scale to Fill", systemImage: "arrow.up.left.and.arrow.down.right") { model.zoomToFill() }
+                Button("Actual Size (1:1)", systemImage: "1.magnifyingglass") { model.zoomToActualSize() }
+                #else
                 Button("Actual Size (1:1)", systemImage: "1.magnifyingglass") { model.showActualSize() }
                 Button("Fit Entire Desktop", systemImage: "arrow.up.left.and.arrow.down.right") { model.resetZoom() }
                 Picker("Scaling", selection: scalingBinding) {
@@ -373,6 +378,7 @@ private struct SessionToolbarControl: View {
                         Text(mode.title).tag(mode)
                     }
                 }
+                #endif
             }
             Section("Picture Quality") {
                 Picker("Picture Quality", selection: Binding(
@@ -392,7 +398,9 @@ private struct SessionToolbarControl: View {
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .accessibilityLabel("Display options")
+        #if os(macOS)
         .accessibilityValue(model.scaling.title)
+        #endif
     }
 
     #if os(iOS)
@@ -405,12 +413,14 @@ private struct SessionToolbarControl: View {
 
     #endif
 
+    #if os(macOS)
     private var scalingBinding: Binding<RemoteContentMode> {
         Binding(
             get: { model.scaling },
             set: { model.setScaling($0) }
         )
     }
+    #endif
 
     @ViewBuilder
     private func menuIcon(_ systemImage: String, title: String) -> some View {

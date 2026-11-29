@@ -1097,7 +1097,12 @@ public final class SessionViewModel {
         // UIKit already measures the local canvas in logical points.
         let remoteScale = CGFloat(max(1, profile.controls.remoteScalePercent ?? 100)) / 100
         let actual = framebuffer.width / remoteScale / base.width
+        #if os(iOS)
+        let fill = max(size.width / base.width, size.height / base.height)
+        return (minimum, actual, max(fill, actual * Self.maxLogicalZoom))
+        #else
         return (minimum, actual, max(minimum, actual * Self.maxLogicalZoom))
+        #endif
     }
 
     func canPanZoom(in size: CGSize) -> Bool {
@@ -1111,6 +1116,27 @@ public final class SessionViewModel {
     func showActualSize() {
         setViewZoom(zoomBounds(in: canvasSize).actual)
     }
+
+    #if os(iOS)
+    func zoomToFit() {
+        scaling = .fit
+        resetZoom()
+    }
+
+    func zoomToFill() {
+        scaling = .fit
+        guard let base = remoteImageRect(in: canvasSize) else {
+            resetZoom()
+            return
+        }
+        setViewZoom(max(canvasSize.width / base.width, canvasSize.height / base.height))
+    }
+
+    func zoomToActualSize() {
+        scaling = .fit
+        showActualSize()
+    }
+    #endif
 
     private func setViewZoom(_ newZoom: CGFloat) {
         stopRecentering()
