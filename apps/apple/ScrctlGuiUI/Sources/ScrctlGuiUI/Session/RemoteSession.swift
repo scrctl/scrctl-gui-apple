@@ -388,11 +388,12 @@ public struct FrameDiagnosticsSnapshot: Sendable {
     public let received: UInt64
     public let published: UInt64
     public let pendingTcpBytes: UInt64?
-
-    public init(received: UInt64, published: UInt64, pendingTcpBytes: UInt64?) {
+    public let receivedBytes: UInt64
+    public init(received: UInt64, published: UInt64, pendingTcpBytes: UInt64?, receivedBytes: UInt64) {
         self.received = received
         self.published = published
         self.pendingTcpBytes = pendingTcpBytes
+        self.receivedBytes = receivedBytes
     }
 }
 

@@ -11,6 +11,7 @@ struct SessionDiagnosticsPanel: View {
     @State private var presented: Double?
     @State private var replaced: Double?
     @State private var pendingBytes: UInt64?
+    @State private var bytesPerSecond: Double?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -18,7 +19,8 @@ struct SessionDiagnosticsPanel: View {
             row("Received RFB updates/s", value: rate(received))
             row("Core updates published/s", value: rate(published))
             row("Distinct frames presented/s", value: rate(presented))
-            row("Receive queue (TCP)", value: pendingBytes.map(queueSize))
+            row("Receive speed", value: bytesPerSecond.map { "\(byteSize($0))/s" })
+            row("Receive queue (TCP)", value: pendingBytes.map { byteSize(Double($0)) })
             row("Updates replaced before presentation/s", value: rate(replaced))
         }
         .font(.caption2.monospacedDigit())
@@ -39,12 +41,12 @@ struct SessionDiagnosticsPanel: View {
         value?.formatted(.number.precision(.fractionLength(0...1)))
     }
 
-    private func queueSize(_ bytes: UInt64) -> String {
+    private func byteSize(_ bytes: Double) -> String {
         let (size, unit): (Double, String) = switch bytes {
-        case 1_000_000_000...: (Double(bytes) / 1_000_000_000, "GB")
-        case 1_000_000...: (Double(bytes) / 1_000_000, "MB")
-        case 1_000...: (Double(bytes) / 1_000, "KB")
-        default: (Double(bytes), "B")
+        case 1_000_000_000...: (bytes / 1_000_000_000, "GB")
+        case 1_000_000...: (bytes / 1_000_000, "MB")
+        case 1_000...: (bytes / 1_000, "KB")
+        default: (bytes, "B")
         }
         return "\(size.formatted(.number.precision(.fractionLength(0...1)))) \(unit)"
     }
@@ -74,6 +76,7 @@ struct SessionDiagnosticsPanel: View {
             presented = perSecond(currentPresented, previousPresented)
             replaced = perSecond(currentReplaced, previousReplaced)
             pendingBytes = current?.pendingTcpBytes
+            bytesPerSecond = perSecond(current?.receivedBytes, previous?.receivedBytes)
             previous = current
             previousPresented = currentPresented
             previousReplaced = currentReplaced

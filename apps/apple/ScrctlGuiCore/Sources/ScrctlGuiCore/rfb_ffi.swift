@@ -1734,13 +1734,15 @@ public struct FrameDiagnostics: Equatable, Hashable {
     public var receivedUpdates: UInt64
     public var publishedUpdates: UInt64
     public var pendingTcpBytes: UInt64?
+    public var receivedBytes: UInt64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(receivedUpdates: UInt64, publishedUpdates: UInt64, pendingTcpBytes: UInt64?) {
+    public init(receivedUpdates: UInt64, publishedUpdates: UInt64, pendingTcpBytes: UInt64?, receivedBytes: UInt64) {
         self.receivedUpdates = receivedUpdates
         self.publishedUpdates = publishedUpdates
         self.pendingTcpBytes = pendingTcpBytes
+        self.receivedBytes = receivedBytes
     }
 
 
@@ -1761,7 +1763,8 @@ public struct FfiConverterTypeFrameDiagnostics: FfiConverterRustBuffer {
             try FrameDiagnostics(
                 receivedUpdates: FfiConverterUInt64.read(from: &buf),
                 publishedUpdates: FfiConverterUInt64.read(from: &buf),
-                pendingTcpBytes: FfiConverterOptionUInt64.read(from: &buf)
+                pendingTcpBytes: FfiConverterOptionUInt64.read(from: &buf),
+                receivedBytes: FfiConverterUInt64.read(from: &buf)
         )
     }
 
@@ -1769,6 +1772,7 @@ public struct FfiConverterTypeFrameDiagnostics: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.receivedUpdates, into: &buf)
         FfiConverterUInt64.write(value.publishedUpdates, into: &buf)
         FfiConverterOptionUInt64.write(value.pendingTcpBytes, into: &buf)
+        FfiConverterUInt64.write(value.receivedBytes, into: &buf)
     }
 }
 

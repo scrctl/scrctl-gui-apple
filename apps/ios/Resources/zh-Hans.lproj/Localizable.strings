@@ -522,6 +522,7 @@
 "Received RFB updates/s" = "收到的 RFB 更新/秒";
 "Core updates published/s" = "Core 发布更新/秒";
 "Distinct frames presented/s" = "实际呈现的不同画面（帧/秒）";
+"Receive speed" = "接收速度";
 "Receive queue (TCP)" = "接收队列（TCP）";
 "Updates replaced before presentation/s" = "呈现前被替换的更新（次/秒）";
 "Unknown" = "未知";
