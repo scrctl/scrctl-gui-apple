@@ -137,8 +137,14 @@ public enum ToolbarDock: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public enum VideoDecoding: String, Codable, Sendable {
+    case software
+    case hardware
+}
+
 public struct AppSettings: Codable, Hashable, Sendable {
     public var appearance: AppAppearance
+    public var videoDecoding: VideoDecoding
     public var showSessionPreviews: Bool
     public var tileDensity: TileDensity
     public var librarySort: LibrarySortOrder
@@ -158,6 +164,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
 
     public init(
         appearance: AppAppearance = .system,
+        videoDecoding: VideoDecoding = .software,
         showSessionPreviews: Bool = true,
         tileDensity: TileDensity = .comfortable,
         librarySort: LibrarySortOrder = .name,
@@ -174,6 +181,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         requireBiometrics: Bool = false
     ) {
         self.appearance = appearance
+        self.videoDecoding = videoDecoding
         self.showSessionPreviews = showSessionPreviews
         self.tileDensity = tileDensity
         self.librarySort = librarySort
@@ -193,12 +201,13 @@ public struct AppSettings: Codable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case appearance, tileDensity, librarySort, libraryLayout, defaultCursorMode, sharedClipboard
         case autoReconnect, confirmDisconnect, updateChannel, showToolbarOnLaunch, toolbarItems
-        case toolbarDock, discoverNearby, requireBiometrics, showSessionPreviews
+        case toolbarDock, discoverNearby, requireBiometrics, showSessionPreviews, videoDecoding
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         appearance = try container.decode(AppAppearance.self, forKey: .appearance)
+        videoDecoding = try container.decodeIfPresent(VideoDecoding.self, forKey: .videoDecoding) ?? .software
         showSessionPreviews = try container.decodeIfPresent(Bool.self, forKey: .showSessionPreviews) ?? true
         tileDensity = try container.decode(TileDensity.self, forKey: .tileDensity)
         librarySort = try container.decodeIfPresent(LibrarySortOrder.self, forKey: .librarySort) ?? .name

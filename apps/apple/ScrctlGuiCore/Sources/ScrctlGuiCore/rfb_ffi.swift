@@ -902,6 +902,11 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
 
     func setClipboardSharing(enabled: Bool) async throws 
 
+    /**
+     * Consume a one-shot native backend token; zero selects software.
+     */
+    func setDctBackend(token: UInt64)  -> Bool
+
     func setFrameDiagnosticsEnabled(enabled: Bool)
 
     /**
@@ -1403,6 +1408,19 @@ open func setClipboardSharing(enabled: Bool)async throws   {
             liftFunc: { $0 },
             errorHandler: FfiConverterTypeSessionFailure_lift
         )
+}
+
+    /**
+     * Consume a one-shot native backend token; zero selects software.
+     */
+open func setDctBackend(token: UInt64) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_remotesession_set_dct_backend(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(token),uniffiCallStatus
+    )
+})
 }
 
 open func setFrameDiagnosticsEnabled(enabled: Bool)  {try! rustCall() {
@@ -3852,6 +3870,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_set_clipboard_sharing() != 23849) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_set_dct_backend() != 33640) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_set_frame_diagnostics_enabled() != 51971) {

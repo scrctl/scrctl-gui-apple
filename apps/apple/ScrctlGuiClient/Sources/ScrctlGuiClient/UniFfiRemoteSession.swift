@@ -41,10 +41,15 @@ private extension ScrctlGuiCore.SessionFailureKind {
 }
 
 public struct UniFfiSessionService: ScrctlGuiUI.RemoteSessionService {
-    public init() {}
+    private let videoDecoding: @MainActor @Sendable () -> VideoDecoding
 
+    public init(videoDecoding: @escaping @MainActor @Sendable () -> VideoDecoding = { .software }) {
+        self.videoDecoding = videoDecoding
+    }
+
+    @MainActor
     public func makeSession() -> any ScrctlGuiUI.RemoteSessionProtocol {
-        UniFfiRemoteSession()
+        UniFfiRemoteSession(videoDecoding: videoDecoding())
     }
 }
 
@@ -100,6 +105,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     private var connecting: ScrctlGuiCore.ConnectionAttempt?
     private var finished = false
     private var sharedClipboard = true
+    private let videoDecoding: VideoDecoding
     /// Callers waiting for the 0x20 drag info that answers a 0x0E drag-out.
     private var dragOutWaiters: [UInt32: CheckedContinuation<[ScrctlGuiUI.RemoteFile], Never>] = [:]
     private var dragOutTimeouts: [UInt32: Task<Void, Never>] = [:]
@@ -131,12 +137,13 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
 
     private let downloadDirectory: URL?
 
-    public init() {
-        self.init(downloadDirectory: nil)
+    public init(videoDecoding: VideoDecoding = .software) {
+        self.init(downloadDirectory: nil, videoDecoding: videoDecoding)
     }
 
-    init(downloadDirectory: URL?) {
+    init(downloadDirectory: URL?, videoDecoding: VideoDecoding = .software) {
         self.downloadDirectory = downloadDirectory
+        self.videoDecoding = videoDecoding
         let (stream, continuation) = AsyncStream.makeStream(
             of: ScrctlGuiUI.RemoteSessionEvent.self,
             bufferingPolicy: .unbounded
@@ -272,6 +279,17 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 attempt.cancel()
             }
             guard !finished, !Task.isCancelled else { throw CancellationError() }
+            if videoDecoding == .hardware {
+                let token = AppleDctDecoding.registerHardware()
+                if token != 0 {
+                    if !session.setDctBackend(token: token) {
+                        AppleDctDecoding.discardHardware(token)
+                        logger.notice("Metal Adaptive DCT backend could not be attached")
+                    }
+                } else {
+                    logger.notice("Metal Adaptive DCT backend is unavailable")
+                }
+            }
             try await session.setClipboardSharing(enabled: sharedClipboard && !observing)
             guard !finished, !Task.isCancelled else { throw CancellationError() }
             self.session = session

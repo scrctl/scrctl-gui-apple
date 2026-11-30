@@ -532,3 +532,11 @@
 "Pixel encodings (last 1 s)" = "画面编码（近 1 秒）";
 "No pixel updates" = "无像素更新";
 "Unknown" = "未知";
+
+/* Video decoding settings */
+"Performance" = "性能";
+"Video Decoding" = "画面解码";
+"Software" = "软件";
+"Hardware (Metal)" = "硬件（Metal）";
+"Applies on the next connection. Metal accelerates eligible Adaptive DCT updates. Other encodings use software decoding." = "下次连接时生效。Metal 加速符合条件的 Adaptive DCT 更新，其他编码使用软件解码。";
+"Hardware decoding is unavailable on this device." = "此设备无法使用硬件解码。";

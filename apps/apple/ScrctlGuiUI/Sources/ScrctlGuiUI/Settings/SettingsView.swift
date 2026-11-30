@@ -1,3 +1,4 @@
+import ScrctlGuiCore
 import SwiftUI
 
 /// Settings form shared by the macOS Settings scene and the iOS settings sheet.
@@ -71,6 +72,25 @@ public struct SettingsView: View {
                 Text("Session Defaults")
             } footer: {
                 Text("Defaults apply to new connections. Existing connections keep their own settings.")
+            }
+
+            Section {
+                if AppleDctDecoding.hardwareAvailable {
+                    Picker("Video Decoding", selection: $settings.settings.videoDecoding) {
+                        Text("Software").tag(VideoDecoding.software)
+                        Text("Hardware (Metal)").tag(VideoDecoding.hardware)
+                    }
+                } else {
+                    LabeledContent("Video Decoding", value: "Software")
+                }
+            } header: {
+                Text("Performance")
+            } footer: {
+                if AppleDctDecoding.hardwareAvailable {
+                    Text("Applies on the next connection. Metal accelerates eligible Adaptive DCT updates. Other encodings use software decoding.")
+                } else {
+                    Text("Hardware decoding is unavailable on this device.")
+                }
             }
 
             Section {

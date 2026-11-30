@@ -62,7 +62,9 @@ struct PhoneLibraryView: View {
             }
         }
         .fullScreenCover(item: $activeSession) { session in
-            IOSSessionPresenter(profile: session.profile, store: store, asGuest: session.asGuest)
+            IOSSessionPresenter(
+                profile: session.profile, store: store, settings: settings, asGuest: session.asGuest
+            )
                 .environment(settings)
         }
         .alert(

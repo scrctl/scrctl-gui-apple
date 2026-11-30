@@ -11,9 +11,14 @@ let package = Package(
     targets: [
         .binaryTarget(name: "rfb_ffiFFI", path: "ScrctlGuiCore.xcframework"),
         .target(
+            name: "ScrctlMetalDct",
+            linkerSettings: [.linkedFramework("Foundation"), .linkedFramework("Metal")]
+        ),
+        .target(
             name: "ScrctlGuiCore",
-            dependencies: ["rfb_ffiFFI"],
-            path: "Sources/ScrctlGuiCore"
+            dependencies: ["rfb_ffiFFI", "ScrctlMetalDct"],
+            path: "Sources/ScrctlGuiCore",
+            resources: [.copy("Shaders/AdaptiveDct.metal")]
         ),
         .executableTarget(
             name: "Probe",

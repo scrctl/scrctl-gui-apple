@@ -19,7 +19,7 @@ struct IOSRootView: View {
             }
         }
         .fullScreenCover(item: $linkProfile) { profile in
-            IOSSessionPresenter(profile: profile, store: store)
+            IOSSessionPresenter(profile: profile, store: store, settings: settings)
         }
         .onOpenURL(perform: openLink)
     }
@@ -46,11 +46,11 @@ struct IOSSessionPresenter: View {
     private let profile: ConnectionProfile
     @State private var model: SessionViewModel
 
-    init(profile: ConnectionProfile, store: ConnectionStore, asGuest: Bool = false) {
+    init(profile: ConnectionProfile, store: ConnectionStore, settings: SettingsStore, asGuest: Bool = false) {
         self.profile = profile
         _model = State(initialValue: SessionViewModel(
             profile: profile,
-            service: UniFfiSessionService(),
+            service: UniFfiSessionService { settings.settings.videoDecoding },
             connectionStore: store,
             initialMacSessionChoice: asGuest ? .guest : nil
         ))
@@ -72,6 +72,7 @@ struct IOSSessionWindow: View {
     @Environment(\.dismissWindow) private var dismissWindow
 
     @Environment(ConnectionStore.self) private var store
+    @Environment(SettingsStore.self) private var settings
     let profile: ConnectionProfile?
     @State private var model: SessionViewModel?
 
@@ -92,7 +93,11 @@ struct IOSSessionWindow: View {
         .onChange(of: profile?.id, initial: true) {
             // A Bonjour advertisement can disappear without ending the session.
             if let profile, model?.profile.id != profile.id {
-                model = SessionViewModel(profile: profile, service: UniFfiSessionService(), connectionStore: store)
+                model = SessionViewModel(
+                    profile: profile,
+                    service: UniFfiSessionService { [settings] in settings.settings.videoDecoding },
+                    connectionStore: store
+                )
             }
         }
     }

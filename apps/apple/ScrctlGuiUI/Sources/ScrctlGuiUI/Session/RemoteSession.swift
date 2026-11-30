@@ -482,5 +482,5 @@ public extension RemoteSessionProtocol {
 }
 
 public protocol RemoteSessionService: Sendable {
-    func makeSession() -> any RemoteSessionProtocol
+    @MainActor func makeSession() -> any RemoteSessionProtocol
 }

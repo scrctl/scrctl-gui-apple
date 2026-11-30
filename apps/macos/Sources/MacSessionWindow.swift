@@ -6,6 +6,7 @@ struct MacSessionWindow: View {
     let route: SessionRoute
 
     @Environment(ConnectionStore.self) private var store
+    @Environment(SettingsStore.self) private var settings
     @Environment(\.dismissWindow) private var dismissWindow
 
     @State private var model: SessionViewModel?
@@ -40,7 +41,7 @@ struct MacSessionWindow: View {
         guard model == nil, let profile = store.connection(id: route.profileID) else { return }
         model = SessionViewModel(
             profile: profile.forSession(observeOnly: route.observeRequestID != nil),
-            service: UniFfiSessionService(),
+            service: UniFfiSessionService { [settings] in settings.settings.videoDecoding },
             connectionStore: store,
             initialMacSessionChoice: route.guestRequestID != nil ? .guest : nil
         )
