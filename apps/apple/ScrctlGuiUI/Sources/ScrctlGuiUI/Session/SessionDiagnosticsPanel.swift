@@ -9,6 +9,7 @@ struct SessionDiagnosticsPanel: View {
     @State private var received: Double?
     @State private var published: Double?
     @State private var presented: Double?
+    @State private var replaced: Double?
     @State private var pendingBytes: UInt64?
 
     var body: some View {
@@ -18,7 +19,7 @@ struct SessionDiagnosticsPanel: View {
             row("Core updates published/s", value: rate(published))
             row("Distinct frames presented/s", value: rate(presented))
             row("Receive queue (TCP)", value: pendingBytes.map(queueSize))
-            row("Updates replaced before presentation/s", value: nil)
+            row("Updates replaced before presentation/s", value: rate(replaced))
         }
         .font(.caption2.monospacedDigit())
         .padding(.horizontal, 10)
@@ -49,16 +50,18 @@ struct SessionDiagnosticsPanel: View {
     }
 
     private func sample() async {
-        renderer.enableFrameDiagnostics(true)
+        let diagnosticsID = renderer.startFrameDiagnostics()
         await session.setFrameDiagnosticsEnabled(true)
         let clock = ContinuousClock()
         var previousTime = clock.now
         var previous = await session.frameDiagnostics()
         var previousPresented = renderer.distinctPresentedUpdates
+        var previousReplaced = renderer.replacedFrameUpdates
         while !Task.isCancelled {
             do { try await clock.sleep(for: .seconds(1)) } catch { break }
             let current = await session.frameDiagnostics()
             let currentPresented = renderer.distinctPresentedUpdates
+            let currentReplaced = renderer.replacedFrameUpdates
             let time = clock.now
             let elapsed = (time - previousTime).components
             let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
@@ -69,13 +72,16 @@ struct SessionDiagnosticsPanel: View {
             received = perSecond(current?.received, previous?.received)
             published = perSecond(current?.published, previous?.published)
             presented = perSecond(currentPresented, previousPresented)
+            replaced = perSecond(currentReplaced, previousReplaced)
             pendingBytes = current?.pendingTcpBytes
             previous = current
             previousPresented = currentPresented
+            previousReplaced = currentReplaced
             previousTime = time
         }
-        renderer.enableFrameDiagnostics(false)
-        await session.setFrameDiagnosticsEnabled(false)
+        if renderer.stopFrameDiagnostics(diagnosticsID) {
+            await session.setFrameDiagnosticsEnabled(false)
+        }
     }
 }
 #endif

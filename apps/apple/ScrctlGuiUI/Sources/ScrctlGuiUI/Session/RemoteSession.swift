@@ -113,6 +113,10 @@ public struct RemoteFrame: Sendable {
     /// All rectangles from one engine framebuffer update share this sequence.
     public var sequence: UInt64?
     public var viewport: RemoteViewport?
+    #if os(iOS)
+    /// Consecutive UI-bound updates while presentation diagnostics are enabled.
+    public var presentationSequence: UInt64?
+    #endif
 
     public init(width: Int, height: Int, region: RemoteRegion? = nil, data: Data, sequence: UInt64? = nil, viewport: RemoteViewport? = nil) {
         self.width = width

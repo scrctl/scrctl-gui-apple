@@ -72,6 +72,11 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     private var session: ScrctlGuiCore.RemoteSession?
     private var eventTask: Task<Void, Never>?
     private var pendingFrameBatch: RemoteFrameBatch?
+    #if os(iOS)
+    private var measuresPresentation = false
+    private var presentationSequence: UInt64 = 0
+    private var lastMeasuredFrame: UInt64?
+    #endif
     private var inputTask: Task<Void, Never>?
 
     private var width: UInt16 = 0
@@ -428,6 +433,10 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     }
 
     public func setFrameDiagnosticsEnabled(_ enabled: Bool) async {
+        #if os(iOS)
+        measuresPresentation = enabled
+        lastMeasuredFrame = nil
+        #endif
         session?.setFrameDiagnosticsEnabled(enabled: enabled)
     }
 
@@ -575,7 +584,19 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         ), session: session)
     }
 
-    private func queueFrame(_ frame: RemoteFrame, session: ScrctlGuiCore.RemoteSession) {
+    private func queueFrame(_ update: RemoteFrame, session: ScrctlGuiCore.RemoteSession) {
+        #if os(iOS)
+        var frame = update
+        if measuresPresentation, let sequence = frame.sequence {
+            if sequence != lastMeasuredFrame {
+                presentationSequence += 1
+                lastMeasuredFrame = sequence
+            }
+            frame.presentationSequence = presentationSequence
+        }
+        #else
+        let frame = update
+        #endif
         if pendingFrameBatch?.append(frame, snapshot: {
             let viewport = frame.viewport
             let rect = ScrctlGuiCore.Rect(
@@ -586,8 +607,10 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             )
             guard let data = session.copyRegionScaled(rect: rect, scale: UInt16(viewport?.scale ?? Int(displayScale)))
             else { return nil }
-            return RemoteFrame(width: frame.width, height: frame.height, data: data,
-                               sequence: frame.sequence, viewport: viewport)
+            var snapshot = frame
+            snapshot.region = nil
+            snapshot.data = data
+            return snapshot
         }) == true { return }
 
         let batch = RemoteFrameBatch(frame)

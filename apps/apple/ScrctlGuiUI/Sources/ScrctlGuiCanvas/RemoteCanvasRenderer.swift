@@ -38,12 +38,25 @@ public final class RemoteCanvasRenderer {
     #if os(iOS)
     private var frameDiagnostics: FramePresentationMeter?
 
-    public func enableFrameDiagnostics(_ enabled: Bool) {
-        frameDiagnostics = enabled ? FramePresentationMeter() : nil
-        if enabled { requestRedraw() }
+    public func startFrameDiagnostics() -> UUID {
+        let meter = FramePresentationMeter()
+        frameDiagnostics = meter
+        requestRedraw()
+        return meter.id
+    }
+
+    public func stopFrameDiagnostics(_ id: UUID) -> Bool {
+        guard frameDiagnostics?.id == id else { return false }
+        frameDiagnostics = nil
+        return true
     }
 
     public var distinctPresentedUpdates: UInt64? { frameDiagnostics?.count }
+    public var replacedFrameUpdates: UInt64? { frameDiagnostics?.replaced }
+
+    public func recordFrameUpdate(_ sequence: UInt64?) {
+        frameDiagnostics?.sequence = sequence
+    }
     #endif
 
     private static let logger = Logger(subsystem: "app.openscreens.canvas", category: "RemoteCanvas")
@@ -214,6 +227,9 @@ public final class RemoteCanvasRenderer {
     /// Discards the current frame, e.g. when a session disconnects.
     public func reset() {
         textureCrop = nil
+        #if os(iOS)
+        frameDiagnostics?.resetFrame()
+        #endif
         #if DEBUG
         presentation?.generation += 1
         presentation?.stage = .waiting
@@ -348,10 +364,15 @@ public final class RemoteCanvasRenderer {
             let visible = CGRect(x: CGFloat(u0) * CGFloat(frameWidth), y: CGFloat(v0) * CGFloat(frameHeight),
                                  width: CGFloat(u1 - u0) * CGFloat(frameWidth), height: CGFloat(v1 - v0) * CGFloat(frameHeight))
             if let fingerprint = meter.fingerprint(texture, visible: visible, revision: frameRevision) {
+                let sequence = meter.sequence
+                let generation = meter.generation
                 drawable.addPresentedHandler { [weak meter] drawable in
                     let time = drawable.presentedTime
                     guard time > 0 else { return }
-                    Task { @MainActor in meter?.presented(fingerprint, at: time) }
+                    Task { @MainActor in
+                        guard let meter, meter.generation == generation else { return }
+                        meter.presented(fingerprint, sequence: sequence, at: time)
+                    }
                 }
             }
         }
@@ -512,40 +533,68 @@ public final class RemoteCanvasRenderer {
 #if os(iOS)
 @MainActor
 private final class FramePresentationMeter {
+    let id = UUID()
+    private(set) var generation = 0
     private var storage: [UInt8] = []
-    private var cached: (revision: UInt64, bounds: CGRect, value: SHA256.Digest)?
-    private var lastPresented: SHA256.Digest?
+    private var cached: (revision: UInt64, bounds: CGRect, value: Fingerprint)?
+    private var lastSequence: UInt64?
+    var sequence: UInt64?
+
+    struct Fingerprint: Equatable {
+        let width: Int
+        let height: Int
+        let digest: SHA256.Digest
+    }
+    private var lastPresented: Fingerprint?
     private var lastTime: CFTimeInterval = 0
     private var seen: UInt64 = 0
-    private var available = false
+    private var skipped: UInt64 = 0
 
-    var count: UInt64? { available && lastPresented != nil ? seen : nil }
+    var count: UInt64? { lastPresented == nil ? nil : seen }
+    var replaced: UInt64? { lastSequence == nil ? nil : skipped }
 
-    func fingerprint(_ texture: any MTLTexture, visible: CGRect, revision: UInt64) -> SHA256.Digest? {
+    func resetFrame() {
+        generation += 1
+        sequence = nil
+        lastSequence = nil
+        lastPresented = nil
+        cached = nil
+    }
+
+    func fingerprint(_ texture: any MTLTexture, visible: CGRect, revision: UInt64) -> Fingerprint? {
         let bounds = visible.integral.intersection(CGRect(x: 0, y: 0, width: texture.width, height: texture.height))
-        guard !bounds.isNull, !bounds.isEmpty else { available = false; return nil }
-        let width = Int(bounds.width), height = Int(bounds.height)
-        let bytesPerRow = width * 4
-        let byteCount = bytesPerRow * height
-        // Bound the extra readback during diagnostics on very large viewports.
-        guard byteCount <= 8 * 1024 * 1024 else { available = false; return nil }
-        available = true
+        guard !bounds.isNull, !bounds.isEmpty else { return nil }
         if let cached, cached.revision == revision, cached.bounds == bounds {
             return cached.value
         }
-        if storage.count != byteCount { storage = [UInt8](repeating: 0, count: byteCount) }
-        let region = MTLRegionMake2D(Int(bounds.minX), Int(bounds.minY), width, height)
-        let value = storage.withUnsafeMutableBytes { bytes in
-            texture.getBytes(bytes.baseAddress!, bytesPerRow: bytesPerRow, from: region, mipmapLevel: 0)
-            return SHA256.hash(data: Data(bytesNoCopy: bytes.baseAddress!, count: byteCount, deallocator: .none))
+        let width = Int(bounds.width), height = Int(bounds.height)
+        let bytesPerRow = width * 4
+        let rowsPerRead = max(1, min(height, 256 * 1024 / bytesPerRow))
+        let capacity = bytesPerRow * rowsPerRead
+        if storage.count < capacity { storage = [UInt8](repeating: 0, count: capacity) }
+        var hash = SHA256()
+        storage.withUnsafeMutableBytes { bytes in
+            let base = bytes.baseAddress!
+            for row in stride(from: 0, to: height, by: rowsPerRead) {
+                let rows = min(rowsPerRead, height - row)
+                let region = MTLRegionMake2D(Int(bounds.minX), Int(bounds.minY) + row, width, rows)
+                texture.getBytes(base, bytesPerRow: bytesPerRow, from: region, mipmapLevel: 0)
+                hash.update(bufferPointer: UnsafeRawBufferPointer(start: base, count: bytesPerRow * rows))
+            }
         }
+        let value = Fingerprint(width: width, height: height, digest: hash.finalize())
         cached = (revision, bounds, value)
         return value
     }
 
-    func presented(_ fingerprint: SHA256.Digest, at time: CFTimeInterval) {
+    func presented(_ fingerprint: Fingerprint, sequence: UInt64?, at time: CFTimeInterval) {
         guard time > lastTime else { return }
         lastTime = time
+        if let sequence, sequence > (lastSequence ?? 0) {
+            // Ordinals advance only for updates accepted for this viewport.
+            if let lastSequence { skipped += sequence - lastSequence - 1 }
+            lastSequence = sequence
+        }
         if lastPresented != fingerprint {
             lastPresented = fingerprint
             seen += 1
