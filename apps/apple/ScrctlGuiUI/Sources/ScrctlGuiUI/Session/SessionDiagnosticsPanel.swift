@@ -17,7 +17,7 @@ struct SessionDiagnosticsPanel: View {
             row("Received RFB updates/s", value: rate(received))
             row("Core updates published/s", value: rate(published))
             row("Distinct frames presented/s", value: rate(presented))
-            row("Receive queue (TCP)", value: pendingBytes.map { "\($0.formatted()) B" })
+            row("Receive queue (TCP)", value: pendingBytes.map(queueSize))
             row("Updates replaced before presentation/s", value: nil)
         }
         .font(.caption2.monospacedDigit())
@@ -36,6 +36,16 @@ struct SessionDiagnosticsPanel: View {
 
     private func rate(_ value: Double?) -> String? {
         value?.formatted(.number.precision(.fractionLength(0...1)))
+    }
+
+    private func queueSize(_ bytes: UInt64) -> String {
+        let (size, unit): (Double, String) = switch bytes {
+        case 1_000_000_000...: (Double(bytes) / 1_000_000_000, "GB")
+        case 1_000_000...: (Double(bytes) / 1_000_000, "MB")
+        case 1_000...: (Double(bytes) / 1_000, "KB")
+        default: (Double(bytes), "B")
+        }
+        return "\(size.formatted(.number.precision(.fractionLength(0...1)))) \(unit)"
     }
 
     private func sample() async {
