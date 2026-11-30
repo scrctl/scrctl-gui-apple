@@ -246,8 +246,15 @@ final class SessionDisplayTests: XCTestCase {
 
         let reloaded = ConnectionStore(fileURL: file, seedDemoData: false)
         let rediscovered = ConnectionProfile(name: "Nearby", host: "nearby.local")
+        XCTAssertEqual(reloaded.cursorMode(for: saved), .touch)
+        XCTAssertEqual(reloaded.cursorMode(for: rediscovered), .trackpad)
+        #if os(macOS)
+        XCTAssertEqual(SessionViewModel(profile: saved, connectionStore: reloaded).cursorMode, .trackpadAndMouse)
+        XCTAssertEqual(SessionViewModel(profile: rediscovered, connectionStore: reloaded).cursorMode, .trackpadAndMouse)
+        #else
         XCTAssertEqual(SessionViewModel(profile: saved, connectionStore: reloaded).cursorMode, .touch)
         XCTAssertEqual(SessionViewModel(profile: rediscovered, connectionStore: reloaded).cursorMode, .trackpad)
+        #endif
         XCTAssertEqual(reloaded.connections.count, 1)
         reloaded.syncDiscovered([DiscoveredComputer(name: "Nearby", host: "NEARBY.local.", port: 5900)])
         let discovered = try? XCTUnwrap(reloaded.connections.first { $0.isDiscovered })
