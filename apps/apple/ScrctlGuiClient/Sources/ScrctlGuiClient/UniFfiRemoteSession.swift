@@ -256,8 +256,11 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             target = nil
         }
         #if os(iOS)
-        let frameUpdateMode = profile.initialFrameUpdatePolicy.initialMode
-        let attempt = ScrctlGuiCore.ConnectionAttempt.withFrameUpdates(onDemand: frameUpdateMode == .onDemand)
+        let frameUpdatePolicy = profile.initialFrameUpdatePolicy
+        let frameUpdateMode = frameUpdatePolicy.initialMode
+        let attempt = frameUpdatePolicy == .automatic
+            ? ScrctlGuiCore.ConnectionAttempt.withAutomaticFrameUpdates()
+            : ScrctlGuiCore.ConnectionAttempt.withFrameUpdates(onDemand: frameUpdateMode == .onDemand)
         #else
         let attempt = ScrctlGuiCore.ConnectionAttempt()
         #endif
@@ -421,7 +424,11 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     public func setFrameUpdatePolicy(_ policy: FrameUpdatePolicy) async throws -> FrameUpdateMode {
         guard let session, !finished else { throw RemoteTransferError.notConnected }
         let mode = policy.initialMode
-        try await session.setOnDemandUpdates(enabled: mode == .onDemand)
+        if policy == .automatic {
+            try await session.setAutomaticFrameUpdates()
+        } else {
+            try await session.setOnDemandUpdates(enabled: mode == .onDemand)
+        }
         guard self.session === session, !finished else { throw RemoteTransferError.notConnected }
         return mode
     }

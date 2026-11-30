@@ -723,6 +723,14 @@ public convenience init() {
     }
 
 
+public static func withAutomaticFrameUpdates() -> ConnectionAttempt  {
+    return try!  FfiConverterTypeConnectionAttempt_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_constructor_connectionattempt_with_automatic_frame_updates(uniffiCallStatus
+    )
+})
+}
+
 public static func withFrameUpdates(onDemand: Bool) -> ConnectionAttempt  {
     return try!  FfiConverterTypeConnectionAttempt_lift(try! rustCall() {
         uniffiCallStatus in
@@ -883,10 +891,12 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     
     func serverName()  -> String
     
+    func setAutomaticFrameUpdates() async throws
+
     func setClipboardSharing(enabled: Bool) async throws 
 
     /**
-     * Changes Apple's frame subscription without reconnecting.
+     * Selects manual delivery without reconnecting.
      */
     func setOnDemandUpdates(enabled: Bool) async throws
     
@@ -1331,6 +1341,22 @@ open func serverName() -> String  {
 })
 }
     
+open func setAutomaticFrameUpdates()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_set_automatic_frame_updates(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
 open func setClipboardSharing(enabled: Bool)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -1348,7 +1374,7 @@ open func setClipboardSharing(enabled: Bool)async throws   {
 }
 
     /**
-     * Changes Apple's frame subscription without reconnecting.
+     * Selects manual delivery without reconnecting.
      */
 open func setOnDemandUpdates(enabled: Bool)async throws   {
     return
@@ -3625,10 +3651,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_remotesession_server_name() != 53654) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_set_automatic_frame_updates() != 8496) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_remotesession_set_clipboard_sharing() != 23849) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_rfb_ffi_checksum_method_remotesession_set_on_demand_updates() != 34990) {
+    if (uniffi_rfb_ffi_checksum_method_remotesession_set_on_demand_updates() != 22380) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_set_quality() != 15466) {
@@ -3671,6 +3700,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_constructor_connectionattempt_new() != 58578) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_constructor_connectionattempt_with_automatic_frame_updates() != 31867) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_constructor_connectionattempt_with_frame_updates() != 44855) {
