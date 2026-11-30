@@ -1,7 +1,5 @@
 import CoreGraphics
-#if os(iOS)
 import CryptoKit
-#endif
 import Foundation
 import Metal
 import MetalKit
@@ -35,7 +33,6 @@ public final class RemoteCanvasRenderer {
     #if DEBUG
     public let presentation = CanvasPresentation.isEnabled ? CanvasPresentation() : nil
     #endif
-    #if os(iOS)
     private var frameDiagnostics: FramePresentationMeter?
 
     public func startFrameDiagnostics() -> UUID {
@@ -57,7 +54,6 @@ public final class RemoteCanvasRenderer {
     public func recordFrameUpdate(_ sequence: UInt64?) {
         frameDiagnostics?.sequence = sequence
     }
-    #endif
 
     private static let logger = Logger(subsystem: "app.openscreens.canvas", category: "RemoteCanvas")
     /// Conservative 2D texture limit (the simulator aborts above 8192).
@@ -227,9 +223,7 @@ public final class RemoteCanvasRenderer {
     /// Discards the current frame, e.g. when a session disconnects.
     public func reset() {
         textureCrop = nil
-        #if os(iOS)
         frameDiagnostics?.resetFrame()
-        #endif
         #if DEBUG
         presentation?.generation += 1
         presentation?.stage = .waiting
@@ -353,7 +347,7 @@ public final class RemoteCanvasRenderer {
             #endif
         }
         #endif
-        #if os(iOS) && !targetEnvironment(simulator)
+        #if !targetEnvironment(simulator)
         if !asMirror, let meter = frameDiagnostics, uniforms.size.x > 0, uniforms.size.y > 0 {
             let origin = uniforms.origin
             let size = uniforms.size
@@ -530,7 +524,6 @@ public final class RemoteCanvasRenderer {
     """
 }
 
-#if os(iOS)
 @MainActor
 private final class FramePresentationMeter {
     let id = UUID()
@@ -601,4 +594,3 @@ private final class FramePresentationMeter {
         }
     }
 }
-#endif

@@ -571,9 +571,7 @@ public final class SessionViewModel {
             }
 
             guard renderer.frameRevision != revision else { return }
-            #if os(iOS)
             renderer.recordFrameUpdate(frame.presentationSequence)
-            #endif
             if viewport != frame.viewport {
                 viewport = frame.viewport
                 renderer.textureCrop = frame.viewport.map {
@@ -1816,8 +1814,6 @@ public final class SessionViewModel {
     }
 }
 
-#if os(iOS)
 extension SessionViewModel {
     var diagnosticsSession: (any RemoteSessionProtocol)? { session }
 }
-#endif

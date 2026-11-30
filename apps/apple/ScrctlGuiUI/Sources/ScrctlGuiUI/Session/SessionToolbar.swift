@@ -109,7 +109,11 @@ struct SessionToolbar: View {
                               onDisplaySettings: { showingDisplaySettings = true })
         #else
         SessionToolbarControl(model: model, item: item, buttonSize: buttonSize, inMenu: inMenu,
-                              onUpload: onUpload, onDownload: onDownload, onDisconnect: onDisconnect)
+                              onUpload: onUpload, onDownload: onDownload, onDisconnect: onDisconnect,
+                              diagnosticsEnabled: Binding(
+                                  get: { showsDiagnostics },
+                                  set: { if $0 != showsDiagnostics { onToggleDiagnostics() } }
+                              ))
         #endif
     }
 
@@ -246,6 +250,8 @@ private struct SessionToolbarControl: View {
     let onDisconnect: () -> Void
     #if os(iOS)
     let onDisplaySettings: () -> Void
+    #else
+    let diagnosticsEnabled: Binding<Bool>
     #endif
 
     @ViewBuilder
@@ -525,6 +531,11 @@ private struct SessionToolbarControl: View {
                         ))
                         .disabled(!available || model.changingFrameUpdatePolicy)
                     }
+                }
+            }
+            if model.state.isConnected, model.diagnosticsSession != nil {
+                Section {
+                    Toggle("Debug information", isOn: diagnosticsEnabled)
                 }
             }
         } label: {

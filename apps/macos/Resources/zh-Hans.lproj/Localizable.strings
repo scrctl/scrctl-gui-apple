@@ -519,3 +519,16 @@
 "Live Streaming (Unavailable)" = "实时推流（不可用）";
 "Could not change frame update mode." = "无法切换画面更新方式。";
 "Live streaming requires server support. Other servers use on-demand updates." = "实时推流需要服务器支持。其他服务器使用按需取帧。";
+"Debug information" = "调试信息";
+"Received RFB updates/s" = "收到的 RFB 更新/秒";
+"Core updates published/s" = "Core 发布更新/秒";
+"Distinct frames presented/s" = "实际呈现的不同画面（帧/秒）";
+"Receive speed" = "接收速度";
+"Receive queue (TCP)" = "接收队列（TCP）";
+"Core updates coalesced/s" = "Core 合并更新（次/秒）";
+"Updates replaced before presentation/s" = "呈现前被替换的更新（次/秒）";
+"Push pauses (count)" = "推流暂停（次）";
+"Push paused · draining backlog" = "推流已暂停，正在排空积压";
+"Pixel encodings (last 1 s)" = "画面编码（近 1 秒）";
+"No pixel updates" = "无像素更新";
+"Unknown" = "未知";

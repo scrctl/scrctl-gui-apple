@@ -118,7 +118,6 @@ public struct SessionScreen: View {
             }
         }
         .background(Theme.Colors.canvas)
-        #if os(iOS)
         .overlay(alignment: .topLeading) {
             if showsDiagnostics, let session = model.diagnosticsSession, model.state.isConnected {
                 SessionDiagnosticsPanel(session: session, renderer: model.renderer)
@@ -126,6 +125,7 @@ public struct SessionScreen: View {
                     .allowsHitTesting(false)
             }
         }
+        #if os(iOS)
         .statusBarHidden(isFullscreen && model.state.isConnected)
         .modifier(SessionExternalDisplay(model: model))
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in

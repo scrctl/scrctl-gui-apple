@@ -1,4 +1,3 @@
-#if os(iOS)
 import ScrctlGuiCanvas
 import SwiftUI
 
@@ -114,4 +113,3 @@ struct SessionDiagnosticsPanel: View {
         }
     }
 }
-#endif
