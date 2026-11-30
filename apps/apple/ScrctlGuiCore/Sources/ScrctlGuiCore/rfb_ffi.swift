@@ -858,6 +858,11 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     func frameDiagnostics()  -> FrameDiagnostics?
 
     /**
+     * Copies a sampled BGRA region, serializing the pixels in bulk for display.
+     */
+    func framePixelsScaled(rect: Rect, scale: UInt16)  -> Data?
+
+    /**
      * Reports whether the session negotiated Apple's RFB 3.889 variant.
      */
     func isAppleRemote()  -> Bool
@@ -1152,6 +1157,20 @@ open func frameDiagnostics() -> FrameDiagnostics?  {
         uniffiCallStatus in
     uniffi_rfb_ffi_fn_method_remotesession_frame_diagnostics(
             self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Copies a sampled BGRA region, serializing the pixels in bulk for display.
+     */
+open func framePixelsScaled(rect: Rect, scale: UInt16) -> Data?  {
+    return try!  FfiConverterOptionData.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_remotesession_frame_pixels_scaled(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeRect_lower(rect),
+        FfiConverterUInt16.lower(scale),uniffiCallStatus
     )
 })
 }
@@ -3785,6 +3804,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_frame_diagnostics() != 62232) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_frame_pixels_scaled() != 27254) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_is_apple_remote() != 7936) {

@@ -18,7 +18,7 @@ private final class FrameAllocation: @unchecked Sendable {
 extension RemoteSession {
     public func framePixels(rect: Rect, scale: UInt16) -> Data? {
         var status = RustCallStatus()
-        let buffer = uniffi_rfb_ffi_fn_method_remotesession_copy_region_scaled(
+        let buffer = uniffi_rfb_ffi_fn_method_remotesession_frame_pixels_scaled(
             uniffiCloneHandle(), FfiConverterTypeRect_lower(rect), scale, &status)
         guard status.code == 0 else {
             _ = FrameAllocation(status.errorBuf)
