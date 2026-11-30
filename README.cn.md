@@ -70,6 +70,20 @@ DEVELOPER_ID_IDENTITY="Developer ID Application: ..." ./scripts/notarize-macos.s
 
 Android 客户端见 [scrctl-gui-android](https://github.com/scrctl/scrctl-gui-android)。
 
+## 画面设置与真机验收
+
+- iPhone 13 mini 的本地构建 355 使用 Core `f8acbf2`，通过已有 Linux
+  x11vnc 连接验证。进入会话工具栏的「画面设置」，确认「调试信息」默认关闭，
+  开启后播放一段 12 秒的 X11 色块动画。采样时收到的 RFB 更新、Core 发布和
+  实际呈现的不同画面均为约 15.9 次/秒，TCP 接收队列为 0 B。呈现前被替换的
+  更新显示「未知」。关闭开关后浮层消失。
+- macOS 本地调试构建基于 `585f2e9`。使用支持标准连续更新的回环测试服务，
+  在会话内切换按需和实时，确认菜单显示实际模式，关闭再连接后保留所选设置。
+  测试了 2× 屏幕上的「实际大小」和系统原生全屏入口。画面设置中的 Apple
+  实时模式也已在本机屏幕共享回环连接中验证。
+- 编号视频的取帧、实际编码和队列比较记在
+  [Core 验收记录](https://github.com/scrctl/scrctl/blob/main/core/README.md)。
+
 ## 许可证
 
 AGPL-3.0，见 [LICENSE-AGPL](LICENSE-AGPL)。
