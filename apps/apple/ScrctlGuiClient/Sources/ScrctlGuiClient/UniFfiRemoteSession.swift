@@ -568,7 +568,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         sequence: UInt64,
         session: ScrctlGuiCore.RemoteSession
     ) {
-        guard let data = session.copyRegionScaled(
+        guard let data = session.framePixels(
             rect: ScrctlGuiCore.Rect(
                 x: UInt16(viewport.x), y: UInt16(viewport.y),
                 width: UInt16(viewport.width), height: UInt16(viewport.height)
@@ -600,7 +600,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 width: UInt16(viewport?.width ?? Int(width)),
                 height: UInt16(viewport?.height ?? Int(height))
             )
-            guard let data = session.copyRegionScaled(rect: rect, scale: UInt16(viewport?.scale ?? Int(displayScale)))
+            guard let data = session.framePixels(rect: rect, scale: UInt16(viewport?.scale ?? Int(displayScale)))
             else { return nil }
             var snapshot = frame
             snapshot.region = nil
@@ -1040,7 +1040,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                     let destHeight = destBottom - destTop + 1
                     guard destWidth > 0, destHeight > 0 else { continue }
 
-                    guard let data = session.copyRegionScaled(
+                    guard let data = session.framePixels(
                         rect: ScrctlGuiCore.Rect(
                             x: UInt16(left),
                             y: UInt16(top),
@@ -1074,7 +1074,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             guard displayScale > 0 else { return }
             let scale = Int(displayScale)
             for rect in rects where rect.width > 0 && rect.height > 0 {
-                guard let data = session.copyRegionScaled(rect: rect, scale: displayScale)
+                guard let data = session.framePixels(rect: rect, scale: displayScale)
                 else { continue }
                 let coversFrame = rect.x == 0 && rect.y == 0
                     && Int(rect.width) == Int(width) && Int(rect.height) == Int(height)
