@@ -15,10 +15,14 @@ struct SessionDiagnosticsPanel: View {
     @State private var coalesced: Double?
     @State private var livePauseCount: UInt64?
     @State private var livePaused = false
+    @State private var recentPixelEncodings: [String]?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text("Debug information").font(.caption.weight(.semibold))
+            row("Pixel encodings (last 1 s)", value: recentPixelEncodings.map {
+                $0.isEmpty ? String(localized: "No pixel updates") : $0.joined(separator: ", ")
+            })
             row("Received RFB updates/s", value: rate(received))
             row("Core updates published/s", value: rate(published))
             row("Distinct frames presented/s", value: rate(presented))
@@ -88,6 +92,7 @@ struct SessionDiagnosticsPanel: View {
             replaced = perSecond(currentReplaced, previousReplaced)
             coalesced = perSecond(current?.coalescedUpdates, previous?.coalescedUpdates)
             livePaused = current?.livePaused == true
+            recentPixelEncodings = current?.recentPixelEncodings
             if let current {
                 let count = current.livePauseCount
                 let base = min(pauseBaseline ?? count, count)

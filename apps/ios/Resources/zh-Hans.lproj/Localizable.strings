@@ -528,4 +528,6 @@
 "Push paused · draining backlog" = "推流已暂停，正在排空积压";
 "Receive queue (TCP)" = "接收队列（TCP）";
 "Updates replaced before presentation/s" = "呈现前被替换的更新（次/秒）";
+"Pixel encodings (last 1 s)" = "画面编码（近 1 秒）";
+"No pixel updates" = "无像素更新";
 "Unknown" = "未知";

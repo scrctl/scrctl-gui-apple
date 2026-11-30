@@ -445,7 +445,8 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             FrameDiagnosticsSnapshot(received: $0.receivedUpdates, published: $0.publishedUpdates,
                                      pendingTcpBytes: $0.pendingTcpBytes, receivedBytes: $0.receivedBytes,
                                      coalescedUpdates: $0.coalescedUpdates,
-                                     livePauseCount: $0.livePauseCount, livePaused: $0.livePaused)
+                                     livePauseCount: $0.livePauseCount, livePaused: $0.livePaused,
+                                     recentPixelEncodings: $0.recentPixelEncodings)
         }
     }
 

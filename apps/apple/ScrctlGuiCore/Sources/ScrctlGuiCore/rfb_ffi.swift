@@ -1738,10 +1738,11 @@ public struct FrameDiagnostics: Equatable, Hashable {
     public var coalescedUpdates: UInt64
     public var livePauseCount: UInt64
     public var livePaused: Bool?
+    public var recentPixelEncodings: [String]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(receivedUpdates: UInt64, publishedUpdates: UInt64, pendingTcpBytes: UInt64?, receivedBytes: UInt64, coalescedUpdates: UInt64, livePauseCount: UInt64, livePaused: Bool?) {
+    public init(receivedUpdates: UInt64, publishedUpdates: UInt64, pendingTcpBytes: UInt64?, receivedBytes: UInt64, coalescedUpdates: UInt64, livePauseCount: UInt64, livePaused: Bool?, recentPixelEncodings: [String]) {
         self.receivedUpdates = receivedUpdates
         self.publishedUpdates = publishedUpdates
         self.pendingTcpBytes = pendingTcpBytes
@@ -1749,6 +1750,7 @@ public struct FrameDiagnostics: Equatable, Hashable {
         self.coalescedUpdates = coalescedUpdates
         self.livePauseCount = livePauseCount
         self.livePaused = livePaused
+        self.recentPixelEncodings = recentPixelEncodings
     }
 
 
@@ -1773,7 +1775,8 @@ public struct FfiConverterTypeFrameDiagnostics: FfiConverterRustBuffer {
                 receivedBytes: FfiConverterUInt64.read(from: &buf),
                 coalescedUpdates: FfiConverterUInt64.read(from: &buf),
                 livePauseCount: FfiConverterUInt64.read(from: &buf),
-                livePaused: FfiConverterOptionBool.read(from: &buf)
+                livePaused: FfiConverterOptionBool.read(from: &buf),
+                recentPixelEncodings: FfiConverterSequenceString.read(from: &buf)
         )
     }
 
@@ -1785,6 +1788,7 @@ public struct FfiConverterTypeFrameDiagnostics: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.coalescedUpdates, into: &buf)
         FfiConverterUInt64.write(value.livePauseCount, into: &buf)
         FfiConverterOptionBool.write(value.livePaused, into: &buf)
+        FfiConverterSequenceString.write(value.recentPixelEncodings, into: &buf)
     }
 }
 

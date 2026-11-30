@@ -392,8 +392,10 @@ public struct FrameDiagnosticsSnapshot: Sendable {
     public let coalescedUpdates: UInt64
     public let livePauseCount: UInt64
     public let livePaused: Bool?
+    public let recentPixelEncodings: [String]
     public init(received: UInt64, published: UInt64, pendingTcpBytes: UInt64?, receivedBytes: UInt64,
-                coalescedUpdates: UInt64, livePauseCount: UInt64, livePaused: Bool?) {
+                coalescedUpdates: UInt64, livePauseCount: UInt64, livePaused: Bool?,
+                recentPixelEncodings: [String]) {
         self.received = received
         self.published = published
         self.pendingTcpBytes = pendingTcpBytes
@@ -401,6 +403,7 @@ public struct FrameDiagnosticsSnapshot: Sendable {
         self.coalescedUpdates = coalescedUpdates
         self.livePauseCount = livePauseCount
         self.livePaused = livePaused
+        self.recentPixelEncodings = recentPixelEncodings
     }
 }
 
