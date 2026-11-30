@@ -1,4 +1,7 @@
 import CoreGraphics
+#if os(macOS)
+import CoreVideo
+#endif
 #if os(iOS)
 import CryptoKit
 #endif
@@ -153,6 +156,31 @@ public final class RemoteCanvasRenderer {
         }
         didUpload()
     }
+
+    #if os(macOS)
+    /// Uploads the decoder's BGRA output with its native row stride.
+    public func updateFullFrame(pixelBuffer: CVPixelBuffer) {
+        guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA,
+              CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly) == kCVReturnSuccess
+        else { return }
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        guard let base = CVPixelBufferGetBaseAddress(pixelBuffer),
+              let texture = makeTextureIfNeeded(width: width, height: height)
+        else { return }
+
+        texture.replace(
+            region: MTLRegionMake2D(0, 0, width, height),
+            mipmapLevel: 0,
+            withBytes: base,
+            bytesPerRow: bytesPerRow
+        )
+        didUpload()
+    }
+    #endif
 
     /// Uploads a sub-region of the current frame. `width` and `height` are the
     /// dimensions of the *whole* framebuffer; `region` and `pixels` describe the
