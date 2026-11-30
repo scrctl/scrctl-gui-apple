@@ -855,6 +855,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     
     func disconnect() async 
     
+    func frameDiagnostics()  -> FrameDiagnostics?
+
     /**
      * Reports whether the session negotiated Apple's RFB 3.889 variant.
      */
@@ -894,6 +896,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     func setAutomaticFrameUpdates() async throws
 
     func setClipboardSharing(enabled: Bool) async throws 
+
+    func setFrameDiagnosticsEnabled(enabled: Bool)
 
     /**
      * Selects manual delivery without reconnecting.
@@ -1143,6 +1147,15 @@ open func disconnect()async   {
         )
 }
     
+open func frameDiagnostics() -> FrameDiagnostics?  {
+    return try!  FfiConverterOptionTypeFrameDiagnostics.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_remotesession_frame_diagnostics(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
     /**
      * Reports whether the session negotiated Apple's RFB 3.889 variant.
      */
@@ -1371,6 +1384,15 @@ open func setClipboardSharing(enabled: Bool)async throws   {
             liftFunc: { $0 },
             errorHandler: FfiConverterTypeSessionFailure_lift
         )
+}
+
+open func setFrameDiagnosticsEnabled(enabled: Bool)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_remotesession_set_frame_diagnostics_enabled(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(enabled),uniffiCallStatus
+    )
+}
 }
 
     /**
@@ -1705,6 +1727,64 @@ public func FfiConverterTypeDisplayScreen_lift(_ buf: RustBuffer) throws -> Disp
 #endif
 public func FfiConverterTypeDisplayScreen_lower(_ value: DisplayScreen) -> RustBuffer {
     return FfiConverterTypeDisplayScreen.lower(value)
+}
+
+
+public struct FrameDiagnostics: Equatable, Hashable {
+    public var receivedUpdates: UInt64
+    public var publishedUpdates: UInt64
+    public var pendingTcpBytes: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(receivedUpdates: UInt64, publishedUpdates: UInt64, pendingTcpBytes: UInt64?) {
+        self.receivedUpdates = receivedUpdates
+        self.publishedUpdates = publishedUpdates
+        self.pendingTcpBytes = pendingTcpBytes
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension FrameDiagnostics: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFrameDiagnostics: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FrameDiagnostics {
+        return
+            try FrameDiagnostics(
+                receivedUpdates: FfiConverterUInt64.read(from: &buf),
+                publishedUpdates: FfiConverterUInt64.read(from: &buf),
+                pendingTcpBytes: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FrameDiagnostics, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.receivedUpdates, into: &buf)
+        FfiConverterUInt64.write(value.publishedUpdates, into: &buf)
+        FfiConverterOptionUInt64.write(value.pendingTcpBytes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFrameDiagnostics_lift(_ buf: RustBuffer) throws -> FrameDiagnostics {
+    return try FfiConverterTypeFrameDiagnostics.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFrameDiagnostics_lower(_ value: FrameDiagnostics) -> RustBuffer {
+    return FfiConverterTypeFrameDiagnostics.lower(value)
 }
 
 
@@ -3155,6 +3235,30 @@ fileprivate struct FfiConverterOptionUInt32: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
+    typealias SwiftType = UInt64?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt64.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt64.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -3195,6 +3299,30 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterData.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeFrameDiagnostics: FfiConverterRustBuffer {
+    typealias SwiftType = FrameDiagnostics?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFrameDiagnostics.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFrameDiagnostics.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -3612,6 +3740,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_remotesession_disconnect() != 3357) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_frame_diagnostics() != 62232) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_remotesession_is_apple_remote() != 7936) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3655,6 +3786,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_set_clipboard_sharing() != 23849) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_set_frame_diagnostics_enabled() != 51971) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_set_on_demand_updates() != 22380) {

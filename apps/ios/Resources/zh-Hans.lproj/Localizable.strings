@@ -517,3 +517,11 @@
 "Enter Full Screen" = "进入全屏";
 "Exit Full Screen" = "退出全屏";
 "Live Streaming (Unavailable)" = "实时推流（不可用）";
+
+"Debug information" = "调试信息";
+"Received RFB updates/s" = "收到的 RFB 更新/秒";
+"Core updates published/s" = "Core 发布更新/秒";
+"Distinct frames presented/s" = "实际呈现的不同画面/秒";
+"Receive queue (TCP)" = "接收队列（TCP）";
+"Updates replaced before presentation/s" = "呈现前被替换的更新/秒";
+"Unknown" = "未知";

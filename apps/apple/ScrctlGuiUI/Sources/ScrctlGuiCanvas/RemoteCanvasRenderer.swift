@@ -1,4 +1,7 @@
 import CoreGraphics
+#if os(iOS)
+import CryptoKit
+#endif
 import Foundation
 import Metal
 import MetalKit
@@ -32,6 +35,17 @@ public final class RemoteCanvasRenderer {
     #if DEBUG
     public let presentation = CanvasPresentation.isEnabled ? CanvasPresentation() : nil
     #endif
+    #if os(iOS)
+    private var frameDiagnostics: FramePresentationMeter?
+
+    public func enableFrameDiagnostics(_ enabled: Bool) {
+        frameDiagnostics = enabled ? FramePresentationMeter() : nil
+        if enabled { requestRedraw() }
+    }
+
+    public var distinctPresentedUpdates: UInt64? { frameDiagnostics?.count }
+    #endif
+
     private static let logger = Logger(subsystem: "app.openscreens.canvas", category: "RemoteCanvas")
     /// Conservative 2D texture limit (the simulator aborts above 8192).
     private static let maxTextureDimension = 8192
@@ -323,6 +337,25 @@ public final class RemoteCanvasRenderer {
             #endif
         }
         #endif
+        #if os(iOS) && !targetEnvironment(simulator)
+        if !asMirror, let meter = frameDiagnostics, uniforms.size.x > 0, uniforms.size.y > 0 {
+            let origin = uniforms.origin
+            let size = uniforms.size
+            let u0 = min(1, max(0, -origin.x / size.x))
+            let v0 = min(1, max(0, -origin.y / size.y))
+            let u1 = min(1, max(0, (1 - origin.x) / size.x))
+            let v1 = min(1, max(0, (1 - origin.y) / size.y))
+            let visible = CGRect(x: CGFloat(u0) * CGFloat(frameWidth), y: CGFloat(v0) * CGFloat(frameHeight),
+                                 width: CGFloat(u1 - u0) * CGFloat(frameWidth), height: CGFloat(v1 - v0) * CGFloat(frameHeight))
+            if let fingerprint = meter.fingerprint(texture, visible: visible, revision: frameRevision) {
+                drawable.addPresentedHandler { [weak meter] drawable in
+                    let time = drawable.presentedTime
+                    guard time > 0 else { return }
+                    Task { @MainActor in meter?.presented(fingerprint, at: time) }
+                }
+            }
+        }
+        #endif
         commandBuffer.present(drawable)
         commandBuffer.commit()
     }
@@ -475,3 +508,48 @@ public final class RemoteCanvasRenderer {
     }
     """
 }
+
+#if os(iOS)
+@MainActor
+private final class FramePresentationMeter {
+    private var storage: [UInt8] = []
+    private var cached: (revision: UInt64, bounds: CGRect, value: SHA256.Digest)?
+    private var lastPresented: SHA256.Digest?
+    private var lastTime: CFTimeInterval = 0
+    private var seen: UInt64 = 0
+    private var available = false
+
+    var count: UInt64? { available && lastPresented != nil ? seen : nil }
+
+    func fingerprint(_ texture: any MTLTexture, visible: CGRect, revision: UInt64) -> SHA256.Digest? {
+        let bounds = visible.integral.intersection(CGRect(x: 0, y: 0, width: texture.width, height: texture.height))
+        guard !bounds.isNull, !bounds.isEmpty else { available = false; return nil }
+        let width = Int(bounds.width), height = Int(bounds.height)
+        let bytesPerRow = width * 4
+        let byteCount = bytesPerRow * height
+        // Bound the extra readback during diagnostics on very large viewports.
+        guard byteCount <= 8 * 1024 * 1024 else { available = false; return nil }
+        available = true
+        if let cached, cached.revision == revision, cached.bounds == bounds {
+            return cached.value
+        }
+        if storage.count != byteCount { storage = [UInt8](repeating: 0, count: byteCount) }
+        let region = MTLRegionMake2D(Int(bounds.minX), Int(bounds.minY), width, height)
+        let value = storage.withUnsafeMutableBytes { bytes in
+            texture.getBytes(bytes.baseAddress!, bytesPerRow: bytesPerRow, from: region, mipmapLevel: 0)
+            return SHA256.hash(data: Data(bytesNoCopy: bytes.baseAddress!, count: byteCount, deallocator: .none))
+        }
+        cached = (revision, bounds, value)
+        return value
+    }
+
+    func presented(_ fingerprint: SHA256.Digest, at time: CFTimeInterval) {
+        guard time > lastTime else { return }
+        lastTime = time
+        if lastPresented != fingerprint {
+            lastPresented = fingerprint
+            seen += 1
+        }
+    }
+}
+#endif

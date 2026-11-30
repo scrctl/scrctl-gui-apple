@@ -19,6 +19,8 @@ struct SessionToolbar: View {
     var showsDragHandle = false
     var isFullscreen = false
     var onToggleFullscreen: () -> Void = {}
+    var showsDiagnostics = false
+    var onToggleDiagnostics: () -> Void = {}
 
     #if os(iOS)
     private let buttonSize: CGFloat = 44
@@ -128,6 +130,7 @@ struct SessionToolbar: View {
                     showingDisplaySettings = false
                     onToggleFullscreen()
                 }
+                displayRow("Debug information", selected: showsDiagnostics, action: onToggleDiagnostics)
                 displayHeading("Scaling")
                 displayRow("Scale to Fit", icon: "arrow.down.right.and.arrow.up.left") { model.zoomToFit() }
                 displayRow("Scale to Fill", icon: "arrow.up.left.and.arrow.down.right") { model.zoomToFill() }
@@ -161,7 +164,7 @@ struct SessionToolbar: View {
             }
             .padding(14)
         }
-        .frame(width: 246, height: model.frameUpdateMode == nil ? 362 : 514)
+        .frame(width: 246, height: model.frameUpdateMode == nil ? 398 : 550)
     }
 
     private func displayHeading(_ title: LocalizedStringKey) -> some View {

@@ -1,0 +1,71 @@
+#if os(iOS)
+import ScrctlGuiCanvas
+import SwiftUI
+
+struct SessionDiagnosticsPanel: View {
+    let session: any RemoteSessionProtocol
+    let renderer: RemoteCanvasRenderer
+
+    @State private var received: Double?
+    @State private var published: Double?
+    @State private var presented: Double?
+    @State private var pendingBytes: UInt64?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Debug information").font(.caption.weight(.semibold))
+            row("Received RFB updates/s", value: rate(received))
+            row("Core updates published/s", value: rate(published))
+            row("Distinct frames presented/s", value: rate(presented))
+            row("Receive queue (TCP)", value: pendingBytes.map { "\($0.formatted()) B" })
+            row("Updates replaced before presentation/s", value: nil)
+        }
+        .font(.caption2.monospacedDigit())
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11))
+        .task { await sample() }
+    }
+
+    private func row(_ label: LocalizedStringKey, value: String?) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+            if let value { Text(value).bold() } else { Text("Unknown").foregroundStyle(.secondary) }
+        }
+    }
+
+    private func rate(_ value: Double?) -> String? {
+        value?.formatted(.number.precision(.fractionLength(0...1)))
+    }
+
+    private func sample() async {
+        renderer.enableFrameDiagnostics(true)
+        await session.setFrameDiagnosticsEnabled(true)
+        let clock = ContinuousClock()
+        var previousTime = clock.now
+        var previous = await session.frameDiagnostics()
+        var previousPresented = renderer.distinctPresentedUpdates
+        while !Task.isCancelled {
+            do { try await clock.sleep(for: .seconds(1)) } catch { break }
+            let current = await session.frameDiagnostics()
+            let currentPresented = renderer.distinctPresentedUpdates
+            let time = clock.now
+            let elapsed = (time - previousTime).components
+            let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+            func perSecond(_ value: UInt64?, _ base: UInt64?) -> Double? {
+                guard let value, let base, value >= base, seconds > 0 else { return nil }
+                return Double(value - base) / seconds
+            }
+            received = perSecond(current?.received, previous?.received)
+            published = perSecond(current?.published, previous?.published)
+            presented = perSecond(currentPresented, previousPresented)
+            pendingBytes = current?.pendingTcpBytes
+            previous = current
+            previousPresented = currentPresented
+            previousTime = time
+        }
+        renderer.enableFrameDiagnostics(false)
+        await session.setFrameDiagnosticsEnabled(false)
+    }
+}
+#endif

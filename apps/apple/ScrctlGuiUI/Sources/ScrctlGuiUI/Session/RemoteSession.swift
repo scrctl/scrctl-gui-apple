@@ -380,7 +380,21 @@ public struct RemoteKeyEvent: Sendable {
 /// The transport surface the UI depends on. A UniFFI-backed implementation only
 /// needs to conform to this protocol and to `RemoteSessionService`; no shared
 /// view or app target changes are required.
+public struct FrameDiagnosticsSnapshot: Sendable {
+    public let received: UInt64
+    public let published: UInt64
+    public let pendingTcpBytes: UInt64?
+
+    public init(received: UInt64, published: UInt64, pendingTcpBytes: UInt64?) {
+        self.received = received
+        self.published = published
+        self.pendingTcpBytes = pendingTcpBytes
+    }
+}
+
 public protocol RemoteSessionProtocol: Sendable {
+    func setFrameDiagnosticsEnabled(_ enabled: Bool) async
+    func frameDiagnostics() async -> FrameDiagnosticsSnapshot?
     var events: AsyncStream<RemoteSessionEvent> { get }
     func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?) async throws
     func disconnect() async
@@ -422,6 +436,9 @@ public protocol RemoteSessionProtocol: Sendable {
 }
 
 public extension RemoteSessionProtocol {
+    func setFrameDiagnosticsEnabled(_ enabled: Bool) async {}
+    func frameDiagnostics() async -> FrameDiagnosticsSnapshot? { nil }
+
     func connect(profile: ConnectionProfile) async throws {
         try await connect(profile: profile, password: nil, macSessionChoice: nil)
     }

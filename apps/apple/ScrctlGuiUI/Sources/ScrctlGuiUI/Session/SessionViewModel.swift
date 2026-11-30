@@ -1812,3 +1812,9 @@ public final class SessionViewModel {
         }
     }
 }
+
+#if os(iOS)
+extension SessionViewModel {
+    var diagnosticsSession: (any RemoteSessionProtocol)? { session }
+}
+#endif

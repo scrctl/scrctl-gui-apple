@@ -33,6 +33,7 @@ public struct SessionScreen: View {
     @State private var toolbarDrag: CGSize = .zero
     @State private var toolbarSize: CGSize = .zero
     @State private var isFullscreen = false
+    @State private var showsDiagnostics = false
 
     #if os(macOS)
     @FocusState private var keyboardFocused: Bool
@@ -118,6 +119,13 @@ public struct SessionScreen: View {
         }
         .background(Theme.Colors.canvas)
         #if os(iOS)
+        .overlay(alignment: .topLeading) {
+            if showsDiagnostics, let session = model.diagnosticsSession, model.state.isConnected {
+                SessionDiagnosticsPanel(session: session, renderer: model.renderer)
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
         .statusBarHidden(isFullscreen && model.state.isConnected)
         .modifier(SessionExternalDisplay(model: model))
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
@@ -602,7 +610,9 @@ public struct SessionScreen: View {
             onDisconnect: requestClose,
             showsDragHandle: isToolbarDockable,
             isFullscreen: isFullscreen,
-            onToggleFullscreen: { isFullscreen.toggle() }
+            onToggleFullscreen: { isFullscreen.toggle() },
+            showsDiagnostics: showsDiagnostics,
+            onToggleDiagnostics: { showsDiagnostics.toggle() }
         )
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
             guard toolbarSize != size else { return }

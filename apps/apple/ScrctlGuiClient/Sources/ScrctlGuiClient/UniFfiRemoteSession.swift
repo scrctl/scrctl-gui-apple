@@ -427,6 +427,17 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         return mode
     }
 
+    public func setFrameDiagnosticsEnabled(_ enabled: Bool) async {
+        session?.setFrameDiagnosticsEnabled(enabled: enabled)
+    }
+
+    public func frameDiagnostics() async -> FrameDiagnosticsSnapshot? {
+        session?.frameDiagnostics().map {
+            FrameDiagnosticsSnapshot(received: $0.receivedUpdates, published: $0.publishedUpdates,
+                                     pendingTcpBytes: $0.pendingTcpBytes)
+        }
+    }
+
     public func setQuality(_ quality: ConnectionQuality) async throws {
         guard let session else { throw RemoteSessionFailure(kind: .closed, reason: "The session is closed.") }
         try await session.setQuality(level: quality.jpegLevel)
