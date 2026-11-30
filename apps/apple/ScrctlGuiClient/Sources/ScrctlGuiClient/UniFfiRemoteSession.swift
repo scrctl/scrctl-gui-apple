@@ -443,7 +443,9 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     public func frameDiagnostics() async -> FrameDiagnosticsSnapshot? {
         session?.frameDiagnostics().map {
             FrameDiagnosticsSnapshot(received: $0.receivedUpdates, published: $0.publishedUpdates,
-                                     pendingTcpBytes: $0.pendingTcpBytes, receivedBytes: $0.receivedBytes)
+                                     pendingTcpBytes: $0.pendingTcpBytes, receivedBytes: $0.receivedBytes,
+                                     coalescedUpdates: $0.coalescedUpdates,
+                                     livePauseCount: $0.livePauseCount, livePaused: $0.livePaused)
         }
     }
 

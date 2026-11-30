@@ -12,6 +12,9 @@ struct SessionDiagnosticsPanel: View {
     @State private var replaced: Double?
     @State private var pendingBytes: UInt64?
     @State private var bytesPerSecond: Double?
+    @State private var coalesced: Double?
+    @State private var livePauseCount: UInt64?
+    @State private var livePaused = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -21,7 +24,14 @@ struct SessionDiagnosticsPanel: View {
             row("Distinct frames presented/s", value: rate(presented))
             row("Receive speed", value: bytesPerSecond.map { "\(byteSize($0))/s" })
             row("Receive queue (TCP)", value: pendingBytes.map { byteSize(Double($0)) })
+            row("Core updates coalesced/s", value: rate(coalesced))
             row("Updates replaced before presentation/s", value: rate(replaced))
+            if let livePauseCount {
+                row("Push pauses (count)", value: livePauseCount.formatted())
+            }
+            if livePaused {
+                Text("Push paused · draining backlog").foregroundStyle(Color.accentColor)
+            }
         }
         .font(.caption2.monospacedDigit())
         .padding(.horizontal, 10)
@@ -57,6 +67,7 @@ struct SessionDiagnosticsPanel: View {
         let clock = ContinuousClock()
         var previousTime = clock.now
         var previous = await session.frameDiagnostics()
+        var pauseBaseline = previous?.livePauseCount
         var previousPresented = renderer.distinctPresentedUpdates
         var previousReplaced = renderer.replacedFrameUpdates
         while !Task.isCancelled {
@@ -75,6 +86,17 @@ struct SessionDiagnosticsPanel: View {
             published = perSecond(current?.published, previous?.published)
             presented = perSecond(currentPresented, previousPresented)
             replaced = perSecond(currentReplaced, previousReplaced)
+            coalesced = perSecond(current?.coalescedUpdates, previous?.coalescedUpdates)
+            livePaused = current?.livePaused == true
+            if let current {
+                let count = current.livePauseCount
+                let base = min(pauseBaseline ?? count, count)
+                pauseBaseline = base
+                let pauses = count - base
+                livePauseCount = current.livePaused != nil || pauses > 0 ? pauses : nil
+            } else {
+                livePauseCount = nil
+            }
             pendingBytes = current?.pendingTcpBytes
             bytesPerSecond = perSecond(current?.receivedBytes, previous?.receivedBytes)
             previous = current

@@ -389,11 +389,18 @@ public struct FrameDiagnosticsSnapshot: Sendable {
     public let published: UInt64
     public let pendingTcpBytes: UInt64?
     public let receivedBytes: UInt64
-    public init(received: UInt64, published: UInt64, pendingTcpBytes: UInt64?, receivedBytes: UInt64) {
+    public let coalescedUpdates: UInt64
+    public let livePauseCount: UInt64
+    public let livePaused: Bool?
+    public init(received: UInt64, published: UInt64, pendingTcpBytes: UInt64?, receivedBytes: UInt64,
+                coalescedUpdates: UInt64, livePauseCount: UInt64, livePaused: Bool?) {
         self.received = received
         self.published = published
         self.pendingTcpBytes = pendingTcpBytes
         self.receivedBytes = receivedBytes
+        self.coalescedUpdates = coalescedUpdates
+        self.livePauseCount = livePauseCount
+        self.livePaused = livePaused
     }
 }
 

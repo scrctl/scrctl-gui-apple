@@ -1735,14 +1735,20 @@ public struct FrameDiagnostics: Equatable, Hashable {
     public var publishedUpdates: UInt64
     public var pendingTcpBytes: UInt64?
     public var receivedBytes: UInt64
+    public var coalescedUpdates: UInt64
+    public var livePauseCount: UInt64
+    public var livePaused: Bool?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(receivedUpdates: UInt64, publishedUpdates: UInt64, pendingTcpBytes: UInt64?, receivedBytes: UInt64) {
+    public init(receivedUpdates: UInt64, publishedUpdates: UInt64, pendingTcpBytes: UInt64?, receivedBytes: UInt64, coalescedUpdates: UInt64, livePauseCount: UInt64, livePaused: Bool?) {
         self.receivedUpdates = receivedUpdates
         self.publishedUpdates = publishedUpdates
         self.pendingTcpBytes = pendingTcpBytes
         self.receivedBytes = receivedBytes
+        self.coalescedUpdates = coalescedUpdates
+        self.livePauseCount = livePauseCount
+        self.livePaused = livePaused
     }
 
 
@@ -1764,7 +1770,10 @@ public struct FfiConverterTypeFrameDiagnostics: FfiConverterRustBuffer {
                 receivedUpdates: FfiConverterUInt64.read(from: &buf),
                 publishedUpdates: FfiConverterUInt64.read(from: &buf),
                 pendingTcpBytes: FfiConverterOptionUInt64.read(from: &buf),
-                receivedBytes: FfiConverterUInt64.read(from: &buf)
+                receivedBytes: FfiConverterUInt64.read(from: &buf),
+                coalescedUpdates: FfiConverterUInt64.read(from: &buf),
+                livePauseCount: FfiConverterUInt64.read(from: &buf),
+                livePaused: FfiConverterOptionBool.read(from: &buf)
         )
     }
 
@@ -1773,6 +1782,9 @@ public struct FfiConverterTypeFrameDiagnostics: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.publishedUpdates, into: &buf)
         FfiConverterOptionUInt64.write(value.pendingTcpBytes, into: &buf)
         FfiConverterUInt64.write(value.receivedBytes, into: &buf)
+        FfiConverterUInt64.write(value.coalescedUpdates, into: &buf)
+        FfiConverterUInt64.write(value.livePauseCount, into: &buf)
+        FfiConverterOptionBool.write(value.livePaused, into: &buf)
     }
 }
 
@@ -3255,6 +3267,30 @@ fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterUInt64.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionBool: FfiConverterRustBuffer {
+    typealias SwiftType = Bool?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterBool.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterBool.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
