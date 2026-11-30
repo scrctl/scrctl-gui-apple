@@ -257,9 +257,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         }
         #if os(iOS)
         let frameUpdateMode = profile.initialFrameUpdatePolicy.initialMode
-        let attempt = frameUpdateMode == .onDemand
-            ? ScrctlGuiCore.ConnectionAttempt.withOnDemandUpdates()
-            : ScrctlGuiCore.ConnectionAttempt()
+        let attempt = ScrctlGuiCore.ConnectionAttempt.withFrameUpdates(onDemand: frameUpdateMode == .onDemand)
         #else
         let attempt = ScrctlGuiCore.ConnectionAttempt()
         #endif
@@ -282,9 +280,10 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 fileDownload: session.supportsFileDownload()
             ))
             #if os(iOS)
-            if session.isAppleRemote() {
-                continuation.yield(.frameUpdateMode(frameUpdateMode))
-            }
+            continuation.yield(.frameUpdateMode(
+                session.isAppleRemote() ? frameUpdateMode : .onDemand,
+                liveAvailable: session.isAppleRemote()
+            ))
             #endif
             updateSize(session.size())
             pendingFrameBatch = nil
@@ -1139,6 +1138,9 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         case .clipboardRequest:
             guard sharedClipboard, !observing else { return }
             continuation.yield(.clipboardRequest)
+
+        case .continuousUpdates(let live):
+            continuation.yield(.frameUpdateMode(live ? .live : .onDemand, liveAvailable: true))
 
         case .bell:
             continuation.yield(.bell)

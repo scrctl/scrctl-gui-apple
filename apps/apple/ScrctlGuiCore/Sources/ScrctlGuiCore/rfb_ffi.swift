@@ -723,6 +723,15 @@ public convenience init() {
     }
 
 
+public static func withFrameUpdates(onDemand: Bool) -> ConnectionAttempt  {
+    return try!  FfiConverterTypeConnectionAttempt_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_constructor_connectionattempt_with_frame_updates(
+        FfiConverterBool.lower(onDemand),uniffiCallStatus
+    )
+})
+}
+
     /**
      * Requests Apple framebuffer data at the rate the decoder can consume it.
      */
@@ -2383,6 +2392,8 @@ public enum SessionEvent: Equatable, Hashable {
      */
     case clipboardRequest
     case bell
+    case continuousUpdates(live: Bool
+    )
     case cursor(hotspotX: UInt16, hotspotY: UInt16, width: UInt16, height: UInt16, pixels: Data
     )
     case pointerPosition(x: UInt16, y: UInt16
@@ -2442,28 +2453,31 @@ public struct FfiConverterTypeSessionEvent: FfiConverterRustBuffer {
         
         case 7: return .bell
         
-        case 8: return .cursor(hotspotX: try FfiConverterUInt16.read(from: &buf), hotspotY: try FfiConverterUInt16.read(from: &buf), width: try FfiConverterUInt16.read(from: &buf), height: try FfiConverterUInt16.read(from: &buf), pixels: try FfiConverterData.read(from: &buf)
+        case 8: return .continuousUpdates(live: try FfiConverterBool.read(from: &buf)
         )
         
-        case 9: return .pointerPosition(x: try FfiConverterUInt16.read(from: &buf), y: try FfiConverterUInt16.read(from: &buf)
+        case 9: return .cursor(hotspotX: try FfiConverterUInt16.read(from: &buf), hotspotY: try FfiConverterUInt16.read(from: &buf), width: try FfiConverterUInt16.read(from: &buf), height: try FfiConverterUInt16.read(from: &buf), pixels: try FfiConverterData.read(from: &buf)
         )
         
-        case 10: return .uploadRequest(handle: try FfiConverterUInt32.read(from: &buf), path: try FfiConverterString.read(from: &buf)
+        case 10: return .pointerPosition(x: try FfiConverterUInt16.read(from: &buf), y: try FfiConverterUInt16.read(from: &buf)
         )
         
-        case 11: return .dragOutInfo(handle: try FfiConverterUInt32.read(from: &buf), files: try FfiConverterSequenceTypeRemoteFileInfo.read(from: &buf)
+        case 11: return .uploadRequest(handle: try FfiConverterUInt32.read(from: &buf), path: try FfiConverterString.read(from: &buf)
         )
         
-        case 12: return .fileTransfer(subtype: try FfiConverterUInt16.read(from: &buf), handle: try FfiConverterUInt32.read(from: &buf), payload: try FfiConverterData.read(from: &buf)
+        case 12: return .dragOutInfo(handle: try FfiConverterUInt32.read(from: &buf), files: try FfiConverterSequenceTypeRemoteFileInfo.read(from: &buf)
         )
         
-        case 13: return .downloadProgress(handle: try FfiConverterUInt32.read(from: &buf), name: try FfiConverterOptionString.read(from: &buf), bytes: try FfiConverterUInt64.read(from: &buf), total: try FfiConverterUInt64.read(from: &buf)
+        case 13: return .fileTransfer(subtype: try FfiConverterUInt16.read(from: &buf), handle: try FfiConverterUInt32.read(from: &buf), payload: try FfiConverterData.read(from: &buf)
         )
         
-        case 14: return .downloadComplete(handle: try FfiConverterUInt32.read(from: &buf), files: try FfiConverterUInt32.read(from: &buf), directories: try FfiConverterUInt32.read(from: &buf), bytes: try FfiConverterUInt64.read(from: &buf), error: try FfiConverterOptionString.read(from: &buf)
+        case 14: return .downloadProgress(handle: try FfiConverterUInt32.read(from: &buf), name: try FfiConverterOptionString.read(from: &buf), bytes: try FfiConverterUInt64.read(from: &buf), total: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 15: return .disconnected(kind: try FfiConverterTypeSessionFailureKind.read(from: &buf), reason: try FfiConverterString.read(from: &buf)
+        case 15: return .downloadComplete(handle: try FfiConverterUInt32.read(from: &buf), files: try FfiConverterUInt32.read(from: &buf), directories: try FfiConverterUInt32.read(from: &buf), bytes: try FfiConverterUInt64.read(from: &buf), error: try FfiConverterOptionString.read(from: &buf)
+        )
+
+        case 16: return .disconnected(kind: try FfiConverterTypeSessionFailureKind.read(from: &buf), reason: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -2513,8 +2527,13 @@ public struct FfiConverterTypeSessionEvent: FfiConverterRustBuffer {
             writeInt(&buf, Int32(7))
         
         
-        case let .cursor(hotspotX,hotspotY,width,height,pixels):
+        case let .continuousUpdates(live):
             writeInt(&buf, Int32(8))
+            FfiConverterBool.write(live, into: &buf)
+
+
+        case let .cursor(hotspotX,hotspotY,width,height,pixels):
+            writeInt(&buf, Int32(9))
             FfiConverterUInt16.write(hotspotX, into: &buf)
             FfiConverterUInt16.write(hotspotY, into: &buf)
             FfiConverterUInt16.write(width, into: &buf)
@@ -2523,32 +2542,32 @@ public struct FfiConverterTypeSessionEvent: FfiConverterRustBuffer {
             
         
         case let .pointerPosition(x,y):
-            writeInt(&buf, Int32(9))
+            writeInt(&buf, Int32(10))
             FfiConverterUInt16.write(x, into: &buf)
             FfiConverterUInt16.write(y, into: &buf)
             
         
         case let .uploadRequest(handle,path):
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(11))
             FfiConverterUInt32.write(handle, into: &buf)
             FfiConverterString.write(path, into: &buf)
             
         
         case let .dragOutInfo(handle,files):
-            writeInt(&buf, Int32(11))
+            writeInt(&buf, Int32(12))
             FfiConverterUInt32.write(handle, into: &buf)
             FfiConverterSequenceTypeRemoteFileInfo.write(files, into: &buf)
             
         
         case let .fileTransfer(subtype,handle,payload):
-            writeInt(&buf, Int32(12))
+            writeInt(&buf, Int32(13))
             FfiConverterUInt16.write(subtype, into: &buf)
             FfiConverterUInt32.write(handle, into: &buf)
             FfiConverterData.write(payload, into: &buf)
             
         
         case let .downloadProgress(handle,name,bytes,total):
-            writeInt(&buf, Int32(13))
+            writeInt(&buf, Int32(14))
             FfiConverterUInt32.write(handle, into: &buf)
             FfiConverterOptionString.write(name, into: &buf)
             FfiConverterUInt64.write(bytes, into: &buf)
@@ -2556,7 +2575,7 @@ public struct FfiConverterTypeSessionEvent: FfiConverterRustBuffer {
             
         
         case let .downloadComplete(handle,files,directories,bytes,error):
-            writeInt(&buf, Int32(14))
+            writeInt(&buf, Int32(15))
             FfiConverterUInt32.write(handle, into: &buf)
             FfiConverterUInt32.write(files, into: &buf)
             FfiConverterUInt32.write(directories, into: &buf)
@@ -2565,7 +2584,7 @@ public struct FfiConverterTypeSessionEvent: FfiConverterRustBuffer {
             
         
         case let .disconnected(kind,reason):
-            writeInt(&buf, Int32(15))
+            writeInt(&buf, Int32(16))
             FfiConverterTypeSessionFailureKind.write(kind, into: &buf)
             FfiConverterString.write(reason, into: &buf)
             
@@ -3652,6 +3671,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_constructor_connectionattempt_new() != 58578) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_constructor_connectionattempt_with_frame_updates() != 44855) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_constructor_connectionattempt_with_on_demand_updates() != 11367) {

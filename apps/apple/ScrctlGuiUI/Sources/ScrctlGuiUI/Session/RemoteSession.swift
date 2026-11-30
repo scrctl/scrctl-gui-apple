@@ -266,7 +266,7 @@ public enum RemoteSessionEvent: Sendable {
     case state(RemoteSessionState)
     case curtainModeSupport(Bool)
     case serverFeatures(appleRemote: Bool, fileUpload: Bool, fileDownload: Bool)
-    case frameUpdateMode(FrameUpdateMode)
+    case frameUpdateMode(FrameUpdateMode, liveAvailable: Bool)
     case framebufferSize(width: Int, height: Int)
     case displays([RemoteDisplay])
     case frame(RemoteFrame)

@@ -60,6 +60,7 @@ public final class SessionViewModel {
     private var qualityOverride: ConnectionQuality?
     private var frameUpdatePolicyOverride: FrameUpdatePolicy?
     private(set) var frameUpdateMode: FrameUpdateMode?
+    private(set) var liveUpdatesAvailable = false
     private(set) var changingFrameUpdatePolicy = false
 
     var frameUpdatePolicy: FrameUpdatePolicy {
@@ -445,6 +446,7 @@ public final class SessionViewModel {
         supportsCurtainMode = false
         isAppleRemote = false
         frameUpdateMode = nil
+        liveUpdatesAvailable = false
         supportsFileUpload = false
         supportsFileDownload = false
         releasePointerInput()
@@ -506,8 +508,9 @@ public final class SessionViewModel {
             supportsFileUpload = fileUpload
             supportsFileDownload = fileDownload
 
-        case .frameUpdateMode(let mode):
+        case .frameUpdateMode(let mode, let liveAvailable):
             frameUpdateMode = mode
+            liveUpdatesAvailable = liveAvailable
 
         case .framebufferSize(let width, let height):
             let size = CGSize(width: width, height: height)
@@ -1627,7 +1630,7 @@ public final class SessionViewModel {
             do {
                 let mode = try await session.setFrameUpdatePolicy(policy)
                 guard state.isConnected else { return }
-                frameUpdateMode = mode
+                if isAppleRemote { frameUpdateMode = mode }
                 frameUpdatePolicyOverride = policy
                 store?.setFrameUpdatePolicy(policy, for: profile.id)
             } catch {

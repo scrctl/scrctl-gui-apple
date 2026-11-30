@@ -147,10 +147,15 @@ struct SessionToolbar: View {
                         let selected = policy == model.frameUpdatePolicy
                         let status: LocalizedStringKey? = selected && policy == .automatic
                             ? (mode == .onDemand ? " (currently on demand)" : " (currently live)") : nil
-                        displayRow(LocalizedStringKey(policy.title), selected: selected, status: status) {
+                        let unavailable = policy == .live && !model.liveUpdatesAvailable
+                        displayRow(
+                            unavailable ? "Live Streaming (Unavailable)" : LocalizedStringKey(policy.title),
+                            selected: selected,
+                            status: status
+                        ) {
                             model.setFrameUpdatePolicy(policy)
                         }
-                        .disabled(model.changingFrameUpdatePolicy)
+                        .disabled(model.changingFrameUpdatePolicy || unavailable)
                     }
                 }
             }
