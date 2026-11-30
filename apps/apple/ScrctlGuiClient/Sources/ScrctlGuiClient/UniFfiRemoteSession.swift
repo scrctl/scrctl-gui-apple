@@ -255,15 +255,11 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         } else {
             target = nil
         }
-        #if os(iOS)
         let frameUpdatePolicy = profile.initialFrameUpdatePolicy
         let frameUpdateMode = frameUpdatePolicy.initialMode
         let attempt = frameUpdatePolicy == .automatic
             ? ScrctlGuiCore.ConnectionAttempt.withAutomaticFrameUpdates()
             : ScrctlGuiCore.ConnectionAttempt.withFrameUpdates(onDemand: frameUpdateMode == .onDemand)
-        #else
-        let attempt = ScrctlGuiCore.ConnectionAttempt()
-        #endif
         connecting = attempt
         defer { connecting = nil }
         do {
@@ -282,12 +278,10 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 fileUpload: session.supportsFileUpload(),
                 fileDownload: session.supportsFileDownload()
             ))
-            #if os(iOS)
             continuation.yield(.frameUpdateMode(
                 session.isAppleRemote() ? frameUpdateMode : .onDemand,
                 liveAvailable: session.isAppleRemote()
             ))
-            #endif
             updateSize(session.size())
             pendingFrameBatch = nil
             continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))

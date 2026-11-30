@@ -186,6 +186,9 @@ public final class SessionViewModel {
     @ObservationIgnored private var canvasSize: CGSize = .zero
     @ObservationIgnored private var renderBounds: CGRect = .zero
     @ObservationIgnored private var canvasPixelWidth = 0
+    #if os(macOS)
+    @ObservationIgnored private var desktopSubfitZoom: CGFloat?
+    #endif
     @ObservationIgnored private var lastViewportRect: CGRect?
     @ObservationIgnored private var lastViewportPixelWidth = 0
 
@@ -1116,7 +1119,7 @@ public final class SessionViewModel {
         let fill = max(size.width / base.width, size.height / base.height)
         return (minimum, actual, max(fill, actual * Self.maxLogicalZoom))
         #else
-        return (minimum, actual, max(minimum, actual * Self.maxLogicalZoom))
+        return (min(minimum, desktopSubfitZoom ?? minimum), actual, max(minimum, actual * Self.maxLogicalZoom))
         #endif
     }
 
@@ -1125,6 +1128,9 @@ public final class SessionViewModel {
     }
 
     public func resetZoom() {
+        #if os(macOS)
+        desktopSubfitZoom = nil
+        #endif
         setViewZoom(zoomBounds(in: canvasSize).minimum)
     }
 
@@ -1150,6 +1156,22 @@ public final class SessionViewModel {
     func zoomToActualSize() {
         scaling = .fit
         showActualSize()
+    }
+    #elseif os(macOS)
+    func zoomToActualSize() {
+        scaling = .fit
+        guard let base = remoteImageRect(in: canvasSize),
+              let framebuffer = serverSize ?? framebufferSize,
+              canvasPixelWidth > 0 else {
+            resetZoom()
+            return
+        }
+        // The canvas is measured in points. Use its backing scale for 1:1
+        // framebuffer pixels, including when the remote desktop is smaller.
+        let displayScale = CGFloat(canvasPixelWidth) / canvasSize.width
+        let nativeZoom = framebuffer.width / (base.width * displayScale)
+        desktopSubfitZoom = nativeZoom < 1 ? nativeZoom : nil
+        setViewZoom(nativeZoom)
     }
     #endif
 
@@ -1655,6 +1677,9 @@ public final class SessionViewModel {
     }
 
     public func setScaling(_ mode: RemoteContentMode) {
+        #if os(macOS)
+        desktopSubfitZoom = nil
+        #endif
         scaling = mode
         setViewZoom(1)
     }

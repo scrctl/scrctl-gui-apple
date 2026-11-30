@@ -508,3 +508,14 @@
 "Choose how to connect to this Mac." = "选择连接这台 Mac 的方式。";
 "The Mac did not grant screen sharing permission." = "Mac 未允许屏幕共享请求。";
 "Ask to Share as Guest" = "以访客身份请求共享";
+
+"Display Settings" = "画面设置";
+"Frame Update Mode" = "画面更新方式";
+"Automatic" = "自动";
+"Live Streaming" = "实时推流";
+"On-Demand Frames" = "按需取帧";
+"Currently Live Streaming" = "当前实时推流";
+"Currently On Demand" = "当前按需取帧";
+"Live Streaming (Unavailable)" = "实时推流（不可用）";
+"Could not change frame update mode." = "无法切换画面更新方式。";
+"Live streaming requires server support. Other servers use on-demand updates." = "实时推流需要服务器支持。其他服务器使用按需取帧。";

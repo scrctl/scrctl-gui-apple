@@ -41,7 +41,9 @@ final class StaticFirstFrameTests: XCTestCase {
             XCTAssertNil(model.renderer.snapshot(), "Metadata and an old session's texture cannot supply the baseline")
 
             try peer.write(contentsOf: Self.update([firstRectangle]))
-            try await Self.expectRequest(peer, incremental: true)
+            try await Self.expectRequest(peer, incremental: false)
+            let cursorOnly = try await Task.detached { try peer.readExactly(16) }.value
+            XCTAssertEqual(cursorOnly, Data([9, 0, 0, 1, 0, 0x98, 0x96, 0x80, 0, 0, 0, 0, 0, 0, 0, 0]))
             try await wait { model.receivedFrames == 1 }
             XCTAssertEqual(try textureBytes(model), pixels)
 
@@ -63,6 +65,7 @@ final class StaticFirstFrameTests: XCTestCase {
         let listener = try LoopbackListener()
         var profile = ConnectionProfile(name: "Zoom fixture", host: "127.0.0.1", port: listener.port)
         profile.controls.autoReconnect = false
+        profile.frameUpdatePolicy = .live
         let model = SessionViewModel(profile: profile, service: UniFfiSessionService())
         defer { model.stop() }
 
@@ -148,6 +151,56 @@ final class StaticFirstFrameTests: XCTestCase {
         try await session.selectDisplay(nil)
         try await expectPacket([13, 1, 0, 0, 255, 255, 255, 255])
         try await Self.expectRequest(peer, incremental: false, side: 240)
+    }
+
+    @MainActor
+    func testConfiguredLiveWaitsForStandardContinuousUpdatesAndReportsEffectiveMode() async throws {
+        let listener = try LoopbackListener()
+        let profile = ConnectionProfile(name: "Continuous fixture", host: "127.0.0.1",
+                                        port: listener.port, frameUpdatePolicy: .live)
+        let session = UniFfiSessionService().makeSession()
+        var mode: FrameUpdateMode?
+        var supported = false
+        let events = Task {
+            for await event in session.events {
+                if case .frameUpdateMode(let next, let available) = event {
+                    mode = next
+                    supported = available
+                }
+            }
+        }
+        defer { events.cancel() }
+
+        let connection = Task { try await session.connect(profile: profile, password: nil, macSessionChoice: nil) }
+        let peer = try await Task.detached {
+            let handle = try listener.accept()
+            try RFBTestPeer(handle: handle).handshake()
+            return handle
+        }.value
+        defer { try? peer.close() }
+        try await connection.value
+        try await wait { mode == .onDemand }
+        XCTAssertFalse(supported)
+
+        // The server advertises the extension, but the first update must
+        // still be fetched before the Core starts streaming.
+        try peer.write(contentsOf: Data([150]))
+        try await wait { supported }
+        XCTAssertEqual(mode, .onDemand)
+        let rectangle = Self.rawRectangle(width: 1, height: 1, pixels: Data([0, 0, 0, 255]))
+        try peer.write(contentsOf: Self.update([rectangle]))
+        let enable = try await Task.detached { try peer.readExactly(10) }.value
+        XCTAssertEqual(enable, Data([150, 1, 0, 0, 0, 0, 0, 1, 0, 1]))
+        try await wait { mode == .live }
+
+        _ = try await session.setFrameUpdatePolicy(.onDemand)
+        let disable = try await Task.detached { try peer.readExactly(10) }.value
+        XCTAssertEqual(disable, Data([150, 0, 0, 0, 0, 0, 0, 1, 0, 1]))
+        XCTAssertEqual(mode, .live)
+        try peer.write(contentsOf: Data([150]))
+        try await wait { mode == .onDemand }
+        XCTAssertTrue(supported)
+        await session.disconnect()
     }
 
     @MainActor

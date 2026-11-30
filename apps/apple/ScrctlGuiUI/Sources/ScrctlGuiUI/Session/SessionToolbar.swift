@@ -493,13 +493,9 @@ private struct SessionToolbarControl: View {
                 }
             }
             Section("Scaling") {
-                Button("Actual Size (1:1)", systemImage: "1.magnifyingglass") { model.showActualSize() }
-                Button("Fit Entire Desktop", systemImage: "arrow.up.left.and.arrow.down.right") { model.resetZoom() }
-                Picker("Scaling", selection: scalingBinding) {
-                    ForEach([RemoteContentMode.fit, .fill]) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
+                Button("Scale to Fit", systemImage: "arrow.down.right.and.arrow.up.left") { model.setScaling(.fit) }
+                Button("Scale to Fill", systemImage: "arrow.up.left.and.arrow.down.right") { model.setScaling(.fill) }
+                Button("Actual Size (1:1)", systemImage: "1.magnifyingglass") { model.zoomToActualSize() }
             }
             Section("Picture Quality") {
                 Picker("Picture Quality", selection: Binding(
@@ -512,14 +508,29 @@ private struct SessionToolbarControl: View {
                 }
                 .disabled(model.changingQuality)
             }
+            if let mode = model.frameUpdateMode, model.state.isConnected {
+                Section("Frame Update Mode") {
+                    Text(LocalizedStringKey(mode == .live ? "Currently Live Streaming" : "Currently On Demand"))
+                    ForEach(FrameUpdatePolicy.allCases) { policy in
+                        let available = policy != .live || model.liveUpdatesAvailable
+                        let title = available ? policy.title : NSLocalizedString(
+                            "Live Streaming (Unavailable)", comment: "Unsupported frame update policy"
+                        )
+                        Toggle(title, isOn: Binding(
+                            get: { model.frameUpdatePolicy == policy },
+                            set: { if $0 { model.setFrameUpdatePolicy(policy) } }
+                        ))
+                        .disabled(!available || model.changingFrameUpdatePolicy)
+                    }
+                }
+            }
         } label: {
-            menuIcon("display", title: "Display options")
+            menuIcon("display", title: "Display Settings")
         }
         .menuOrder(.fixed)
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
-        .accessibilityLabel("Display options")
-        .accessibilityValue(model.scaling.title)
+        .accessibilityLabel("Display Settings")
     }
 
     #endif
@@ -532,15 +543,6 @@ private struct SessionToolbarControl: View {
         )
     }
 
-    #endif
-
-    #if os(macOS)
-    private var scalingBinding: Binding<RemoteContentMode> {
-        Binding(
-            get: { model.scaling },
-            set: { model.setScaling($0) }
-        )
-    }
     #endif
 
     @ViewBuilder

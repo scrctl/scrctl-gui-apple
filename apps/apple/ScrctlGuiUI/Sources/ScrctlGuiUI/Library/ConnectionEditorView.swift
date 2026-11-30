@@ -764,7 +764,6 @@ public struct ConnectionEditorView: View {
                     Text(quality.title).tag(quality)
                 }
             }
-            #if os(iOS)
             Picker("Frame Update Mode", selection: Binding(
                 get: { draft.initialFrameUpdatePolicy },
                 set: { draft.frameUpdatePolicy = $0 }
@@ -773,6 +772,8 @@ public struct ConnectionEditorView: View {
                     Text(policy.title).tag(policy)
                 }
             }
+            #if os(macOS)
+            .help("Live streaming requires server support. Other servers use on-demand updates.")
             #endif
             Picker("Display Scaling", selection: $draft.controls.scaling) {
                 ForEach([RemoteContentMode.fit, .fill]) { mode in

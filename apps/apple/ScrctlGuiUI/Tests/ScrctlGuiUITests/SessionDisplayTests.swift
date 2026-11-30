@@ -309,6 +309,33 @@ final class SessionDisplayTests: XCTestCase {
         XCTAssertEqual(model.displayedImageRect(in: canvas), CGRect(x: 0, y: 100, width: 400, height: 200))
     }
 
+    #if os(macOS)
+    func testActualSizeCanShowOneRemotePixelPerBackingPixelBelowFit() async throws {
+        let transport = DisplayTestTransport()
+        let model = SessionViewModel(
+            profile: ConnectionProfile(name: "Retina fixture", host: "localhost"),
+            service: DisplayTestService(transport: transport)
+        )
+        model.start()
+        defer { model.stop() }
+        transport.emit(.framebufferSize(width: 800, height: 400))
+        await waitUntil { model.state.isConnected && model.serverSize != nil }
+
+        let window = CGSize(width: 800, height: 600)
+        model.scheduleViewportUpdate(in: window, screenPixelWidth: 1600)
+        model.zoomToActualSize()
+        XCTAssertEqual(model.displayedImageRect(in: window), CGRect(x: 200, y: 200, width: 400, height: 200))
+
+        model.scheduleViewportUpdate(in: window, screenPixelWidth: 1600)
+        XCTAssertEqual(model.displayedImageRect(in: window), CGRect(x: 200, y: 200, width: 400, height: 200))
+
+        model.setScaling(.fill)
+        XCTAssertEqual(model.displayedImageRect(in: window), CGRect(x: -200, y: 0, width: 1200, height: 600))
+        model.setScaling(.fit)
+        XCTAssertEqual(model.displayedImageRect(in: window), CGRect(x: 0, y: 100, width: 800, height: 400))
+    }
+    #endif
+
     func testAppleTouchScrollUsesCursorDisplayOrSelectedDisplay() async {
         let transport = DisplayTestTransport()
         let model = SessionViewModel(profile: ConnectionProfile(), service: DisplayTestService(transport: transport))
