@@ -64,6 +64,13 @@ public final class RemoteCanvasRenderer {
     private let pipeline: (any MTLRenderPipelineState)?
     private var recordedDirectPresentation = false
     private var directFrame: RemoteCanvasTexture?
+    // A GPU-owned copy of a leased baseline. Patch blits and host/mirror draws
+    // are ordered on the same queue. The CPU only waits for explicit readback.
+    // Only GPU commands write this cache. Committed draws retain resources,
+    // and every subsequent overwrite is submitted on the same Metal queue.
+    private(set) var compositeTarget: (any MTLTexture)?
+    private var compositeCommand: (any MTLCommandBuffer)?
+    private var compositeReadbackRevision: UInt64?
     private var texture: (any MTLTexture)?
     public private(set) var frameRevision: UInt64 = 0
     private(set) var frameWidth = 0
@@ -152,7 +159,10 @@ public final class RemoteCanvasRenderer {
               source.pixelFormat == .bgra8Unorm,
               source.width <= Self.maxTextureDimension, source.height <= Self.maxTextureDimension
         else { return false }
+        discardCompositeTargetIfResized(width: source.width, height: source.height)
         directFrame = frame
+        compositeCommand = nil
+        compositeReadbackRevision = nil
         texture = source
         frameWidth = source.width
         frameHeight = source.height
@@ -199,10 +209,18 @@ public final class RemoteCanvasRenderer {
               pixels.count >= bytesPerRow * region.height
         else { return }
 
-        // Preserve undamaged pixels if an independent caller patches a leased frame.
-        if let directFrame, width == frameWidth, height == frameHeight {
-            updateFullFrame(width: width, height: height, pixels: directFrame.pixels())
-            guard self.directFrame == nil else { return }
+        if width == frameWidth, height == frameHeight, directFrame != nil || compositeCommand != nil {
+            if composePatch(region: region, width: width, height: height,
+                            bytesPerRow: bytesPerRow, pixels: pixels) { return }
+
+            // Preserve the established software recovery path when allocating
+            // or encoding a GPU composition command fails.
+            guard let texture, waitForCompositeReadback(),
+                  let image = Self.image(from: texture, opaque: false),
+                  let baseline = image.dataProvider?.data
+            else { return }
+            updateFullFrame(width: width, height: height, pixels: baseline as Data)
+            guard directFrame == nil, compositeCommand == nil else { return }
         }
         let needsInitialization = texture == nil || frameWidth != width || frameHeight != height
         guard let texture = makeTextureIfNeeded(width: width, height: height) else { return }
@@ -226,6 +244,100 @@ public final class RemoteCanvasRenderer {
             texture.replace(region: metalRegion, mipmapLevel: 0, withBytes: base, bytesPerRow: bytesPerRow)
         }
         didUpload()
+    }
+
+    private func composePatch(
+        region: RemoteRegion, width: Int, height: Int, bytesPerRow: Int, pixels: Data
+    ) -> Bool {
+        guard let device, let commandQueue, let current = texture else { return false }
+        let leasedBaseline = directFrame
+        let destination: any MTLTexture
+        if leasedBaseline != nil {
+            if let compositeTarget {
+                destination = compositeTarget
+            } else {
+                guard let target = allocateFramebufferTexture(
+                    device: device, width: width, height: height, forComposition: true
+                ) else { return false }
+                destination = target
+            }
+        } else {
+            destination = current
+        }
+
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm, width: region.width, height: region.height, mipmapped: false)
+        descriptor.storageMode = destination.storageMode
+        guard let patch = device.makeTexture(descriptor: descriptor),
+              let command = commandQueue.makeCommandBuffer()
+        else { return false }
+        patch.label = "RemoteCanvasPatch"
+        pixels.withUnsafeBytes { buffer in
+            patch.replace(region: MTLRegionMake2D(0, 0, region.width, region.height), mipmapLevel: 0,
+                          withBytes: buffer.baseAddress!, bytesPerRow: bytesPerRow)
+        }
+
+        command.label = "RemoteCanvasComposite"
+        if let leasedBaseline {
+            guard encodeCompositeBaseline(leasedBaseline.texture, into: destination, command: command)
+            else { return false }
+            command.addCompletedHandler { _ in withExtendedLifetime(leasedBaseline) {} }
+        }
+        guard encodeCompositePatch(patch, into: destination, region: region, command: command)
+        else { return false }
+
+        command.commit()
+        compositeTarget = destination
+        texture = destination
+        directFrame = nil
+        compositeCommand = command
+        compositeReadbackRevision = nil
+        didUpload()
+        return true
+    }
+
+    private func encodeCompositeBaseline(
+        _ source: any MTLTexture, into destination: any MTLTexture, command: any MTLCommandBuffer
+    ) -> Bool {
+        guard let blit = command.makeBlitCommandEncoder() else { return false }
+        blit.label = "RemoteCanvasCompositeBaseline"
+        blit.copy(from: source, to: destination)
+        blit.endEncoding()
+        return true
+    }
+
+    private func encodeCompositePatch(
+        _ source: any MTLTexture, into destination: any MTLTexture,
+        region: RemoteRegion, command: any MTLCommandBuffer
+    ) -> Bool {
+        guard let blit = command.makeBlitCommandEncoder() else { return false }
+        blit.label = "RemoteCanvasCompositePatch"
+        blit.copy(from: source, sourceSlice: 0, sourceLevel: 0, sourceOrigin: .init(),
+                  sourceSize: MTLSize(width: region.width, height: region.height, depth: 1),
+                  to: destination, destinationSlice: 0, destinationLevel: 0,
+                  destinationOrigin: MTLOrigin(x: region.x, y: region.y, z: 0))
+        blit.endEncoding()
+        return true
+    }
+
+    private func waitForCompositeReadback() -> Bool {
+        guard let command = compositeCommand else { return true }
+        if compositeReadbackRevision == frameRevision { return true }
+        command.waitUntilCompleted()
+        guard command.status == .completed else { return false }
+        #if os(macOS)
+        if let texture, texture.storageMode == .managed {
+            guard let sync = commandQueue?.makeCommandBuffer(),
+                  let blit = sync.makeBlitCommandEncoder() else { return false }
+            blit.synchronize(resource: texture)
+            blit.endEncoding()
+            sync.commit()
+            sync.waitUntilCompleted()
+            guard sync.status == .completed else { return false }
+        }
+        #endif
+        compositeReadbackRevision = frameRevision
+        return true
     }
 
     private func didUpload() {
@@ -253,8 +365,11 @@ public final class RemoteCanvasRenderer {
         presentation?.stage = .waiting
         #endif
         texture = nil
+        compositeTarget = nil
         recordedDirectPresentation = false
         directFrame = nil
+        compositeCommand = nil
+        compositeReadbackRevision = nil
         frameWidth = 0
         frameHeight = 0
         framePixelSize = nil
@@ -264,7 +379,7 @@ public final class RemoteCanvasRenderer {
     /// Copies the latest frame into an immutable image, or returns nil when no
     /// frame has arrived yet.
     public func snapshot() -> CGImage? {
-        guard let texture, frameWidth > 0, frameHeight > 0 else { return nil }
+        guard let texture, frameWidth > 0, frameHeight > 0, waitForCompositeReadback() else { return nil }
 
         return Self.image(from: texture, opaque: false)
     }
@@ -273,7 +388,10 @@ public final class RemoteCanvasRenderer {
     public func thumbnail(maxDimension: Int) -> CGImage? {
         guard let texture, let device, let commandQueue, maxDimension > 0 else { return nil }
         let longest = max(frameWidth, frameHeight)
-        if longest <= maxDimension { return Self.image(from: texture, opaque: true) }
+        if longest <= maxDimension {
+            guard waitForCompositeReadback() else { return nil }
+            return Self.image(from: texture, opaque: true)
+        }
         let width = max(1, frameWidth * maxDimension / longest)
         let height = max(1, frameHeight * maxDimension / longest)
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
@@ -383,7 +501,8 @@ public final class RemoteCanvasRenderer {
             let v1 = min(1, max(0, (1 - origin.y) / size.y))
             let visible = CGRect(x: CGFloat(u0) * CGFloat(frameWidth), y: CGFloat(v0) * CGFloat(frameHeight),
                                  width: CGFloat(u1 - u0) * CGFloat(frameWidth), height: CGFloat(v1 - v0) * CGFloat(frameHeight))
-            if let fingerprint = meter.fingerprint(texture, visible: visible, revision: frameRevision) {
+            if waitForCompositeReadback(),
+               let fingerprint = meter.fingerprint(texture, visible: visible, revision: frameRevision) {
                 let sequence = meter.sequence
                 let generation = meter.generation
                 drawable.addPresentedHandler { [weak meter] drawable in
@@ -462,10 +581,32 @@ public final class RemoteCanvasRenderer {
             )
             return nil
         }
-        if directFrame == nil, let texture, frameWidth == width, frameHeight == height {
+        if directFrame == nil, compositeCommand == nil, let texture, frameWidth == width, frameHeight == height {
             return texture
         }
 
+        guard let newTexture = allocateFramebufferTexture(device: device, width: width, height: height)
+        else { return nil }
+        discardCompositeTargetIfResized(width: width, height: height)
+        directFrame = nil
+        compositeCommand = nil
+        compositeReadbackRevision = nil
+        texture = newTexture
+        frameWidth = width
+        frameHeight = height
+        framePixelSize = CGSize(width: width, height: height)
+        return newTexture
+    }
+
+    private func discardCompositeTargetIfResized(width: Int, height: Int) {
+        if let compositeTarget, compositeTarget.width != width || compositeTarget.height != height {
+            self.compositeTarget = nil
+        }
+    }
+
+    private func allocateFramebufferTexture(
+        device: any MTLDevice, width: Int, height: Int, forComposition: Bool = false
+    ) -> (any MTLTexture)? {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm,
             width: width,
@@ -474,7 +615,7 @@ public final class RemoteCanvasRenderer {
         )
         descriptor.usage = [.shaderRead]
         #if os(macOS)
-        descriptor.storageMode = .managed
+        descriptor.storageMode = forComposition && device.hasUnifiedMemory ? .shared : .managed
         #else
         descriptor.storageMode = .shared
         #endif
@@ -484,11 +625,6 @@ public final class RemoteCanvasRenderer {
             return nil
         }
         newTexture.label = "RemoteFramebuffer"
-        directFrame = nil
-        texture = newTexture
-        frameWidth = width
-        frameHeight = height
-        framePixelSize = CGSize(width: width, height: height)
         return newTexture
     }
 

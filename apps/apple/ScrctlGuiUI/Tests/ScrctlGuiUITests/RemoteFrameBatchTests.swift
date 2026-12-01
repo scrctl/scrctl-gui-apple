@@ -1,6 +1,6 @@
 import Foundation
 import Metal
-import ScrctlGuiCanvas
+@testable import ScrctlGuiCanvas
 import XCTest
 @testable import ScrctlGuiUI
 
@@ -9,12 +9,17 @@ final class RemoteFrameBatchTests: XCTestCase {
     func testSoftwarePatchAfterMetalFramePreservesOtherPixelsAndLeasedSurface() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal unavailable") }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .bgra8Unorm, width: 2, height: 1, mipmapped: false)
+            pixelFormat: .bgra8Unorm, width: 2, height: 2, mipmapped: false)
         descriptor.storageMode = .shared
-        let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
-        let original = Data([1, 2, 3, 255, 4, 5, 6, 255])
+        descriptor.usage = .shaderRead
+        let alignment = device.minimumLinearTextureAlignment(for: .bgra8Unorm)
+        guard alignment > 0 else { throw XCTSkip("Buffer-backed Metal textures unavailable") }
+        let stride = ((8 + alignment - 1) / alignment) * alignment
+        let buffer = try XCTUnwrap(device.makeBuffer(length: stride * 2, options: .storageModeShared))
+        let texture = try XCTUnwrap(buffer.makeTexture(descriptor: descriptor, offset: 0, bytesPerRow: stride))
+        let original = Data([1, 2, 3, 255, 4, 5, 6, 255, 10, 11, 12, 255, 13, 14, 15, 255])
         original.withUnsafeBytes {
-            texture.replace(region: MTLRegionMake2D(0, 0, 2, 1), mipmapLevel: 0,
+            texture.replace(region: MTLRegionMake2D(0, 0, 2, 2), mipmapLevel: 0,
                             withBytes: $0.baseAddress!, bytesPerRow: 8)
         }
         final class Lease: Sendable {}
@@ -22,11 +27,72 @@ final class RemoteFrameBatchTests: XCTestCase {
         let renderer = RemoteCanvasRenderer()
         XCTAssertTrue(renderer.updateFullFrame(texture: surface))
         XCTAssertEqual(RemoteFrame(texture: surface, sequence: 12).data, original)
-        renderer.update(region: RemoteRegion(x: 1, y: 0, width: 1, height: 1),
-                        width: 2, height: 1, pixels: Data([7, 8, 9, 255]))
+        let baselineRevision = renderer.frameRevision
+        renderer.update(region: RemoteRegion(x: 1, y: 0, width: 1, height: 2),
+                        width: 2, height: 2, bytesPerRow: 8,
+                        pixels: Data([7, 8, 9, 255, 0, 0, 0, 0, 16, 17, 18, 255, 0, 0, 0, 0]))
+        XCTAssertEqual(renderer.frameRevision, baselineRevision + 1)
+        renderer.update(region: RemoteRegion(x: 1, y: 1, width: 1, height: 1),
+                        width: 2, height: 2, pixels: Data([19, 20, 21, 255]))
+        XCTAssertEqual(renderer.frameRevision, baselineRevision + 2)
         let snapshot = try XCTUnwrap(renderer.snapshot()?.dataProvider?.data)
-        XCTAssertEqual(snapshot as Data, Data([1, 2, 3, 255, 7, 8, 9, 255]))
+        XCTAssertEqual(snapshot as Data, Data([1, 2, 3, 255, 7, 8, 9, 255, 10, 11, 12, 255, 19, 20, 21, 255]))
+        XCTAssertNotNil(renderer.thumbnail(maxDimension: 1))
+        XCTAssertEqual(try XCTUnwrap(renderer.thumbnail(maxDimension: 2)?.dataProvider?.data) as Data,
+                       snapshot as Data)
         XCTAssertEqual(surface.pixels(), original)
+        renderer.updateFullFrame(width: 2, height: 2, pixels: original)
+        XCTAssertEqual(try XCTUnwrap(renderer.snapshot()?.dataProvider?.data) as Data, original)
+        renderer.reset()
+        XCTAssertNil(renderer.snapshot())
+    }
+
+    @MainActor
+    func testCompositeTargetSurvivesSameSizeDirectAndCPUFramesUntilResizeOrReset() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal unavailable") }
+        final class Lease: Sendable {}
+
+        func surface(width: Int, height: Int, pixel: UInt8) throws -> RemoteCanvasTexture {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+            descriptor.storageMode = .shared
+            let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+            Data(repeating: pixel, count: width * height * 4).withUnsafeBytes {
+                texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+                                withBytes: $0.baseAddress!, bytesPerRow: width * 4)
+            }
+            return RemoteCanvasTexture(texture: texture, lease: Lease())
+        }
+
+        func patch(_ renderer: RemoteCanvasRenderer, width: Int) {
+            renderer.update(region: RemoteRegion(x: 1, y: 0, width: 1, height: 1),
+                            width: width, height: 1, pixels: Data([9, 8, 7, 255]))
+        }
+
+        let renderer = RemoteCanvasRenderer()
+        XCTAssertTrue(renderer.updateFullFrame(texture: try surface(width: 2, height: 1, pixel: 6)))
+        patch(renderer, width: 2)
+        let originalTarget = try XCTUnwrap(renderer.compositeTarget)
+
+        // Switch immediately while the first composition may still be in flight.
+        renderer.updateFullFrame(width: 2, height: 1, pixels: Data(repeating: 1, count: 8))
+        XCTAssertEqual(try XCTUnwrap(renderer.snapshot()?.dataProvider?.data) as Data,
+                       Data(repeating: 1, count: 8))
+        XCTAssertTrue(renderer.compositeTarget === originalTarget)
+        for pixel in [UInt8(2), 3, 4] {
+            XCTAssertTrue(renderer.updateFullFrame(texture: try surface(width: 2, height: 1, pixel: pixel)))
+            patch(renderer, width: 2)
+            XCTAssertTrue(renderer.compositeTarget === originalTarget)
+        }
+
+        XCTAssertEqual(try XCTUnwrap(renderer.snapshot()?.dataProvider?.data) as Data,
+                       Data([4, 4, 4, 4, 9, 8, 7, 255]))
+        XCTAssertTrue(renderer.updateFullFrame(texture: try surface(width: 3, height: 1, pixel: 5)))
+        XCTAssertNil(renderer.compositeTarget)
+        patch(renderer, width: 3)
+        XCTAssertFalse(renderer.compositeTarget === originalTarget)
+        renderer.reset()
+        XCTAssertNil(renderer.compositeTarget)
     }
 
     func testOverflowUsesLatestSnapshotWithoutLosingDisjointDamage() {

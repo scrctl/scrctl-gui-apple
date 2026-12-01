@@ -76,7 +76,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
 
     private var session: ScrctlGuiCore.RemoteSession?
     private var dctFrameSource: AppleDctFrameSource?
-    private var deliveredDirectFrame = false
+    private var hasDecoderBaseline = false
     private var eventTask: Task<Void, Never>?
     private var pendingFrameBatch: RemoteFrameBatch?
     private var measuresPresentation = false
@@ -161,7 +161,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     public func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?) async throws {
         guard session == nil, connecting == nil, !finished else { return }
         dctFrameSource = nil
-        deliveredDirectFrame = false
+        hasDecoderBaseline = false
         observing = profile.controls.startInObserveMode
         sharedClipboard = profile.controls.sharedClipboard
         cursor = CGPoint(x: 0.5, y: 0.5)
@@ -588,6 +588,37 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         }
     }
 
+    /// A leased desktop and subsequent patches use the decoder's 1:1 pixel grid.
+    private var decoderViewport: ScrctlGuiUI.RemoteViewport? {
+        guard var frameViewport = viewport else { return nil }
+        frameViewport.scale = 1
+        frameViewport.bufferWidth = Int(width)
+        frameViewport.bufferHeight = Int(height)
+        return frameViewport
+    }
+
+    private func queueDecoderBaselinePatches(
+        _ rects: [ScrctlGuiCore.Rect], sequence: UInt64, session: ScrctlGuiCore.RemoteSession
+    ) -> Bool {
+        // A sampled full upload is cheaper than expanding a large update to 1:1.
+        let fullUploadPixels = viewport.map { $0.bufferWidth * $0.bufferHeight } ?? scaledWidth * scaledHeight
+        var patchPixels = 0
+        for rect in rects {
+            guard Int(rect.x) + Int(rect.width) <= Int(width),
+                  Int(rect.y) + Int(rect.height) <= Int(height) else { return false }
+            patchPixels += Int(rect.width) * Int(rect.height)
+            if patchPixels >= fullUploadPixels { return false }
+        }
+        let frameViewport = decoderViewport
+        for rect in rects where rect.width > 0 && rect.height > 0 {
+            guard let pixels = session.framePixels(rect: rect, scale: 1) else { return false }
+            let region = RemoteRegion(x: Int(rect.x), y: Int(rect.y), width: Int(rect.width), height: Int(rect.height))
+            queueFrame(RemoteFrame(width: Int(width), height: Int(height), region: region,
+                                   data: pixels, sequence: sequence, viewport: frameViewport), session: session)
+        }
+        return true
+    }
+
     private func publishViewportBaseline(
         _ viewport: ScrctlGuiUI.RemoteViewport,
         sequence: UInt64,
@@ -602,7 +633,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         ) else { return }
 
         needsViewportBaseline = false
-        deliveredDirectFrame = false
+        hasDecoderBaseline = false
         queueFrame(RemoteFrame(
             width: viewport.bufferWidth, height: viewport.bufferHeight,
             data: data, sequence: sequence, viewport: viewport
@@ -626,7 +657,8 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 width: UInt16(viewport?.width ?? Int(width)),
                 height: UInt16(viewport?.height ?? Int(height))
             )
-            guard let data = session.framePixels(rect: rect, scale: UInt16(viewport?.scale ?? Int(displayScale)))
+            let scale = viewport.map { UInt16($0.scale) } ?? (hasDecoderBaseline ? 1 : displayScale)
+            guard let data = session.framePixels(rect: rect, scale: scale)
             else { return nil }
             var snapshot = frame
             snapshot.region = nil
@@ -1044,6 +1076,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             }
             #endif
             guard width > 0, height > 0, !rects.isEmpty else { return }
+            let followsBaseline = lastFrameSequence.map { $0 &+ 1 == sequence } ?? false
             lastFrameSequence = sequence
             // The native publication describes the whole desktop, even when Core
             // reports several dirty regions. Cropped views keep their sampled path.
@@ -1053,27 +1086,26 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             if fullView, Int(width) <= Self.maxTextureDimension, Int(height) <= Self.maxTextureDimension,
                let lease = dctFrameSource?.lease(sequence: sequence),
                lease.texture.width == Int(width), lease.texture.height == Int(height) {
-                deliveredDirectFrame = true
+                hasDecoderBaseline = true
                 needsViewportBaseline = false
                 var frame = RemoteFrame(texture: RemoteCanvasTexture(texture: lease.texture, lease: lease),
                                         sequence: sequence)
-                if var fullViewport = viewport {
-                    fullViewport.scale = 1
-                    fullViewport.bufferWidth = frame.width
-                    fullViewport.bufferHeight = frame.height
-                    frame.viewport = fullViewport
-                }
+                frame.viewport = decoderViewport
                 queueFrame(frame, session: session)
                 return
             }
-            // A software patch must not target a leased surface or an old baseline.
-            if deliveredDirectFrame {
+            if hasDecoderBaseline {
+                if fullView, followsBaseline, !needsViewportBaseline,
+                   queueDecoderBaselinePatches(rects, sequence: sequence, session: session) {
+                    return
+                }
+                // Geometry changes and gaps need a fresh baseline.
                 if let viewport {
                     publishViewportBaseline(viewport, sequence: sequence, session: session)
                 } else if let pixels = session.framePixels(
                     rect: ScrctlGuiCore.Rect(x: 0, y: 0, width: width, height: height), scale: displayScale
                 ) {
-                    deliveredDirectFrame = false
+                    hasDecoderBaseline = false
                     queueFrame(RemoteFrame(width: scaledWidth, height: scaledHeight,
                                            data: pixels, sequence: sequence), session: session)
                 }
@@ -1348,7 +1380,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         guard !finished else { return }
         finished = true
         dctFrameSource = nil
-        deliveredDirectFrame = false
+        hasDecoderBaseline = false
         viewport = nil
         needsViewportBaseline = false
         pendingUploads.removeAll()
