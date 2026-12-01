@@ -54,6 +54,19 @@ An iPhone 13 mini used Metal decoding with baseline build 392 (A) and patch comp
 
 A native-resolution desktop seed occupies 20.36 MB. Counters measure logical pixel bytes. Physical memory traffic was unmeasured and server rectangle mixes could vary between runs. With diagnostics enabled in separate 32-second runs, the baseline showed 42.8 visible changes/s and the candidate showed 21.3 and 20.0. The candidate waits for outstanding GPU work before its diagnostic fingerprint readback.
 
+### Asynchronous diagnostics fingerprints
+
+QA build 395 used experimental commit `0ce45dd` and recorded drawable presentation times and animation markers on the iPhone 13 mini. The same Apple Adaptive DCT connection replayed the animation four times with diagnostics on, off, off, then on. All four runs had direct clock calibration over seconds 5–32. The last run lacked direct calibration after the planned 37-second endpoint, so the table uses the same 27-second window throughout. All 271 visible-age samples per run had identifiable markers. The widest clock-offset interval was 6.9 ms. The rate counts visible marker transitions. Visible age includes the time a picture remains displayed after presentation.
+
+| Panel | Visible changes/s | Visible age P50 (ms) | Visible age P90 (ms) | Holds >100 ms | Longest hold (ms) |
+|---|---:|---:|---:|---:|---:|
+| On | 39.0 | 143–159 | 226–243 | 35 | 167 |
+| Off | 38.8 | 151–168 | 234–251 | 38 | 183 |
+| Off | 37.8 | 175 | 259 | 47 | 200 |
+| On | 38.7 | 182 | 249 | 39 | 217 |
+
+The panel reported live values in both enabled runs. The drop to roughly 20–21 visible changes/s previously observed with diagnostics enabled on build 393 did not recur. Long holds remained. Preliminary runs that fell back to ZRLE or overlapped movement of the phone, wireless debugging loss and retransmissions on the old VNC connection were excluded. Server output and network conditions can still vary within one connection.
+
 ## Layout
 
 ```
