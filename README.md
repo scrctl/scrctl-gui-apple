@@ -23,6 +23,20 @@ Planned:
 
 - [ ] macOS Screen Sharing guest requests. Offer a request option in the connection authentication prompt without requiring a remote Mac username or password. The remote Mac must allow screen control requests, and its user must approve before the session starts. Verify approval, denial, cancellation, and the message shown when guest requests are disabled on a real Mac.
 
+## Metal presentation on iPhone
+
+Build 387 on iPhone 13 mini (Core `67f4e1a`) connected to an M2 Max as the only client. Both modes received Adaptive DCT on the same 3008 × 1692 external display at High quality with manual live streaming. The Mac played the same 60 Hz numbered animation. A temporary instrumented build read one marker row from each drawable and matched its presentation timestamp to the source draw. Each mode ran once, with seconds 5–37 used for comparison.
+
+| Metric | Software | Metal |
+|---|---:|---:|
+| Visible marker changes per second | 37.0 | 42.0 |
+| First presentation of changed marker, P50 | 191–196 ms | 177–183 ms |
+| First presentation of changed marker, P90 | 241–247 ms | 227–233 ms |
+| Interval between changes, P90 | 50 ms | 33 ms |
+| Holds over 100 ms | 29 | 32 |
+
+Of 1,345 changed markers in the Metal run, 348 first appeared on a drawable sampling the decoder texture directly. The others used the pixel upload path. The ordinary signed build was also checked separately using its diagnostics panel. Typical latency was lower in this comparison, while long holds persisted. The software sample includes one backward marker transition. Software decoding remains the default.
+
 ## Layout
 
 ```
