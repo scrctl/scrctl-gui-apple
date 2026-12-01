@@ -41,6 +41,19 @@ A subsequent attribution run on Core `94461b9` joined presented drawable IDs to 
 
 A temporary prototype accepted tile-aligned partial base rectangles of at least 65,536 pixels. In its 32-second window, all 326 direct presentations out of 459 distinct marker transitions came from full base rectangles. The other transitions comprised 115 partial base rectangles below the cutoff and 18 refinements. The new path accounted for zero transitions in that window. Visible marker changes measured 14.3/s versus 30.4/s at baseline, with a different mix of incoming updates. These runs do not justify integrating the prototype.
 
+### GPU patch composition experiment
+
+An iPhone 13 mini used Metal decoding with baseline build 392 (A) and patch composition build 393 (B), both on Core `94461b9`. Runs in B1, A1, A2, B2 order used the same M2 Max, 3008 × 1692 display, High quality, manual live mode and 60 Hz numbered animation. Connections were checked before, during and after each run. With the diagnostics panel off, drawable presentations were matched to source markers over seconds 5–37. Visible-image age was sampled every 100 ms. Copy rates use complete counter intervals within the window and decimal MB/s.
+
+| Run | CPU full | CPU patch | GPU full copy | Visible changes/s | Visible age P90 (ms) | Holds >100 ms | Longest hold (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A1 | 144.9 | 13.1 | 0.0 | 31.8 | 248–248 | 45 | 317 |
+| A2 | 100.9 | 3.7 | 0.0 | 25.0 | 239–239 | 47 | 683 |
+| B1 | 0.0 | 23.8 | 798.1 | 40.0 | 212–212 | 16 | 183 |
+| B2 | 4.2 | 51.3 | 892.3 | 42.0 | 188–188 | 12 | 133 |
+
+A native-resolution desktop seed occupies 20.36 MB. Counters measure logical pixel bytes. Physical memory traffic was unmeasured and server rectangle mixes could vary between runs. With diagnostics enabled in separate 32-second runs, the baseline showed 42.8 visible changes/s and the candidate showed 21.3 and 20.0. The candidate waits for outstanding GPU work before its diagnostic fingerprint readback.
+
 ## Layout
 
 ```
