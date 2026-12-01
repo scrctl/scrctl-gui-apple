@@ -67,6 +67,12 @@ QA build 395 used experimental commit `0ce45dd` and recorded drawable presentati
 
 The panel reported live values in both enabled runs. The drop to roughly 20–21 visible changes/s previously observed with diagnostics enabled on build 393 did not recur. Long holds remained. Preliminary runs that fell back to ZRLE or overlapped movement of the phone, wireless debugging loss and retransmissions on the old VNC connection were excluded. Server output and network conditions can still vary within one connection.
 
+## Foreground connection recovery on iPhone
+
+An iPhone 13 mini displayed numbered color markers from a temporary standard RFB server. After two frames about 320 ms apart, the server left the old TCP connection open and silent in both directions while continuing to accept new connections. Build 389 still showed the old marker after more than 60 seconds of silence. Build 396 (Apple GUI `b007613`, same Core) established a second connection after 38.2 seconds of silence. The phone displayed its new color and marker. With the new desktop held still, the server answered one full refresh with identical pixels and the connection remained healthy for the following 41 seconds of observation. In a separate healthy session, confirming a manual disconnect produced EOF and no new connection during the next 12 seconds.
+
+This device test covered an unresponsive foreground session with a reachable server. A physical handoff between Wi-Fi access points was not reproduced under controlled conditions.
+
 ## Layout
 
 ```
