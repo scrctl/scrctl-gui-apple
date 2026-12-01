@@ -4,17 +4,20 @@
 
 #ifdef __OBJC__
 #import <Metal/Metal.h>
+@class NSBundle;
 #endif
 
 typedef struct ScrctlMetalDctLease ScrctlMetalDctLease;
 
+#ifdef __OBJC__
 // Compiling the actual Adaptive DCT pipeline verifies more than GPU presence.
-uint8_t scrctl_metal_dct_available(const char * _Nonnull shader_source);
-void * _Nullable scrctl_metal_dct_create(const char * _Nonnull shader_source);
+uint8_t scrctl_metal_dct_available(NSBundle * _Nonnull resource_bundle);
+void * _Nullable scrctl_metal_dct_create(NSBundle * _Nonnull resource_bundle);
+// Register a decoder without retaining a source for frame lookup.
+uint64_t scrctl_metal_dct_register(NSBundle * _Nonnull resource_bundle);
+#endif
 void scrctl_metal_dct_release(void * _Nonnull source);
 uint64_t scrctl_metal_dct_take_token(void * _Nonnull source);
-// Register a decoder without retaining a source for frame lookup.
-uint64_t scrctl_metal_dct_register(const char * _Nonnull shader_source);
 void scrctl_metal_dct_discard(uint64_t token);
 
 ScrctlMetalDctLease * _Nullable scrctl_metal_dct_acquire(

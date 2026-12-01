@@ -54,11 +54,23 @@ enum {
     uint32_t height;
     bool failed;
 }
-- (instancetype)initWithShaderSource:(const char *)source;
+- (instancetype)initWithResourceBundle:(NSBundle *)bundle;
 @end
 
 @implementation ScrctlMetalDct
-- (instancetype)initWithShaderSource:(const char *)source {
+- (id<MTLComputePipelineState>)newDecodePipelineWithLibrary:(id<MTLLibrary>)library {
+    id<MTLFunction> function = [library newFunctionWithName:@"decodeAdaptiveDct"];
+    id<MTLComputePipelineState> result =
+        function ? [device newComputePipelineStateWithFunction:function error:NULL] : nil;
+    SCRCTL_RELEASE(function);
+    if (result.maxTotalThreadsPerThreadgroup < ThreadsPerGroup) {
+        SCRCTL_RELEASE(result);
+        return nil;
+    }
+    return result;
+}
+
+- (instancetype)initWithResourceBundle:(NSBundle *)bundle {
     self = [super init];
     if (!self) {
         return nil;
@@ -68,16 +80,25 @@ enum {
     completedSurface = NoSurface;
     publishedSurface = NoSurface;
     device = MTLCreateSystemDefaultDevice();
-    NSString *shader = [NSString stringWithUTF8String:source];
-    id<MTLLibrary> library = [device newLibraryWithSource:shader options:nil error:NULL];
-    id<MTLFunction> function = [library newFunctionWithName:@"decodeAdaptiveDct"];
-    if (function) {
-        pipeline = [device newComputePipelineStateWithFunction:function error:NULL];
-    }
-    SCRCTL_RELEASE(function);
+    // Xcode can compile the package resource into default.metallib.
+    id<MTLLibrary> library = [device newDefaultLibraryWithBundle:bundle error:NULL];
+    pipeline = [self newDecodePipelineWithLibrary:library];
     SCRCTL_RELEASE(library);
+
+    if (device && !pipeline) {
+        // SwiftPM and some Xcode builds copy the source into the resource bundle.
+        NSURL *url = [bundle URLForResource:@"AdaptiveDct" withExtension:@"metal"];
+        NSString *shader = url ? [NSString stringWithContentsOfURL:url
+                                                         encoding:NSUTF8StringEncoding error:NULL] : nil;
+        if (shader) {
+            library = [device newLibraryWithSource:shader options:nil error:NULL];
+            pipeline = [self newDecodePipelineWithLibrary:library];
+            SCRCTL_RELEASE(library);
+        }
+    }
+
     queue = [device newCommandQueue];
-    if (!queue || !pipeline || pipeline.maxTotalThreadsPerThreadgroup < ThreadsPerGroup) {
+    if (!queue || !pipeline) {
         SCRCTL_RELEASE(self);
         return nil;
     }
@@ -289,18 +310,18 @@ static void destroy(void *context) {
     }
 }
 
-uint8_t scrctl_metal_dct_available(const char *source) {
+uint8_t scrctl_metal_dct_available(NSBundle *bundle) {
     @autoreleasepool {
-        ScrctlMetalDct *backend = [[ScrctlMetalDct alloc] initWithShaderSource:source];
+        ScrctlMetalDct *backend = [[ScrctlMetalDct alloc] initWithResourceBundle:bundle];
         uint8_t available = backend != nil;
         SCRCTL_RELEASE(backend);
         return available;
     }
 }
 
-void *scrctl_metal_dct_create(const char *source) {
+void *scrctl_metal_dct_create(NSBundle *bundle) {
     @autoreleasepool {
-        ScrctlMetalDct *backend = [[ScrctlMetalDct alloc] initWithShaderSource:source];
+        ScrctlMetalDct *backend = [[ScrctlMetalDct alloc] initWithResourceBundle:bundle];
         if (!backend) {
             return NULL;
         }
@@ -336,8 +357,8 @@ uint64_t scrctl_metal_dct_take_token(void *source) {
     return token;
 }
 
-uint64_t scrctl_metal_dct_register(const char *source) {
-    void *backend = scrctl_metal_dct_create(source);
+uint64_t scrctl_metal_dct_register(NSBundle *bundle) {
+    void *backend = scrctl_metal_dct_create(bundle);
     if (!backend) {
         return 0;
     }
