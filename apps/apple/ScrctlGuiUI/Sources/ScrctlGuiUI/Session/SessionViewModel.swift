@@ -1,5 +1,8 @@
 import CoreGraphics
 import Foundation
+#if os(iOS)
+import Network
+#endif
 import Observation
 
 /// Screen-edge pointer targets: the four hot corners and the Dock edge.
@@ -181,6 +184,19 @@ public final class SessionViewModel {
     @ObservationIgnored private var lastHoverPixel: CGPoint?
     @ObservationIgnored private var sceneIsActive = true
     @ObservationIgnored private var backgroundedAt: Date?
+    @ObservationIgnored var recoveryTiming = SessionRecoveryTiming.platform
+    @ObservationIgnored private var recovery = SessionRecoveryPolicy()
+    @ObservationIgnored private var recoveryWatchTask: Task<Void, Never>?
+    @ObservationIgnored private var recoveryProbeTask: Task<Void, Never>?
+    @ObservationIgnored private var recoveryWriteTask: Task<Void, Never>?
+    @ObservationIgnored private var pathAvailable: Bool?
+    @ObservationIgnored private var lastTransferProgressAt: TimeInterval?
+    @ObservationIgnored private var lastDownloadProgressBytes: Int64 = 0
+    #if os(iOS)
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var pathMonitorGeneration: UInt64 = 0
+    @ObservationIgnored private var pathMonitorHasUpdate = false
+    #endif
     @ObservationIgnored private var scrollRemainder = CGSize.zero
     @ObservationIgnored private var viewportTask: Task<Void, Never>?
     @ObservationIgnored private var canvasSize: CGSize = .zero
@@ -242,6 +258,7 @@ public final class SessionViewModel {
         isStopping = false
         reconnectAttempts = 0
         failureMessage = nil
+        startPathMonitoring()
         beginSession(isReconnect: false)
     }
 
@@ -250,6 +267,7 @@ public final class SessionViewModel {
     public func stop() {
         stopRecentering()
         isStopping = true
+        stopPathMonitoring()
         clearCredentials()
         isKeyboardActive = false
         reconnectTask?.cancel()
@@ -293,6 +311,7 @@ public final class SessionViewModel {
 
     public func disconnect() {
         isStopping = true
+        stopPathMonitoring()
         clearCredentials()
         isKeyboardActive = false
         reconnectTask?.cancel()
@@ -331,30 +350,139 @@ public final class SessionViewModel {
         sceneIsActive = phase == .active
         if !sceneIsActive { cancelClipboardFetch() }
         if phase == .background { previewRecorder.flush() }
-        #if os(iOS)
-        switch phase {
-        case .background:
-            backgroundedAt = Date()
-        case .active:
-            guard let backgroundedAt else { return }
-            self.backgroundedAt = nil
-            let away = Date().timeIntervalSince(backgroundedAt)
-            let needsRestart: Bool
-            switch state {
-            case .disconnected, .reconnecting:
-                needsRestart = true
-            case .connected:
-                needsRestart = away >= Self.resumeReconnectDelay
-            case .idle, .connecting:
-                needsRestart = false
-            }
-            if needsRestart && credentialChallenge == nil && !needsMacSessionChoice {
-                restartTransport()
-            }
-        default:
-            break
+        guard recoveryTiming.enabled else { return }
+        if phase == .background { backgroundedAt = Date() }
+        if !sceneIsActive {
+            stopPathMonitoring()
+            cancelRecovery()
+            return
         }
+        startPathMonitoring()
+        if case .reconnecting = state, session == nil, reconnectTask == nil { scheduleReconnect() }
+        if let backgroundedAt {
+            self.backgroundedAt = nil
+            if Date().timeIntervalSince(backgroundedAt) >= Self.resumeReconnectDelay {
+                probeExistingTransport()
+            }
+        }
+    }
+
+    private func startPathMonitoring() {
+        #if os(iOS)
+        guard recoveryTiming.enabled, pathMonitor == nil, !isStopping, sceneIsActive else { return }
+        pathMonitorGeneration &+= 1
+        let generation = pathMonitorGeneration
+        let monitor = NWPathMonitor()
+        pathMonitor = monitor
+        pathMonitorHasUpdate = false
+        monitor.pathUpdateHandler = { [weak self] path in
+            let available = path.status == .satisfied
+            Task { @MainActor in
+                guard let self, generation == self.pathMonitorGeneration else { return }
+                let isInitial = !self.pathMonitorHasUpdate
+                self.pathMonitorHasUpdate = true
+                self.handleRecoveryPath(available: available, isInitial: isInitial)
+            }
+        }
+        monitor.start(queue: DispatchQueue.global(qos: .utility))
         #endif
+    }
+
+    private func stopPathMonitoring() {
+        #if os(iOS)
+        pathMonitorGeneration &+= 1
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        #endif
+    }
+
+    func handleRecoveryPath(available: Bool, isInitial: Bool = false) {
+        let previous = pathAvailable
+        pathAvailable = available
+        guard recoveryTiming.enabled, !isStopping, sceneIsActive else { return }
+        if !available {
+            cancelRecovery()
+            reconnectTask?.cancel()
+            reconnectTask = nil
+        } else if case .reconnecting = state, session == nil, reconnectTask == nil {
+            scheduleReconnect()
+        } else if previous == false || (!isInitial && previous != nil) {
+            probeExistingTransport()
+        }
+    }
+
+    private var canProbeTransport: Bool {
+        recoveryTiming.enabled && !isStopping && sceneIsActive && pathAvailable != false
+            && state.isConnected && receivedFrames > 0
+    }
+
+    private func recoveryFrameArrived(sequence: UInt64?) {
+        guard recoveryTiming.enabled else { return }
+        let now = recoveryTiming.now()
+        if recoveryProbeTask != nil {
+            // Cached geometry and cursor changes are not framebuffer answers.
+            guard recovery.isNewFrame(sequence: sequence) else { return }
+            cancelRecovery()
+            recovery.record(sequence: sequence, at: now, canArm: false)
+            return
+        }
+        recovery.record(sequence: sequence, at: now, canArm: true)
+        guard canProbeTransport, recovery.naturalStreamArmed, recoveryWatchTask == nil else { return }
+        let timing = recoveryTiming
+        recoveryWatchTask = Task { [weak self] in
+            while let duration = self?.recovery.watchDelay(at: timing.now(), quiet: timing.quiet) {
+                if duration <= 0 {
+                    self?.recoveryWatchTask = nil
+                    self?.probeExistingTransport()
+                    return
+                }
+                do { try await timing.sleep(duration) } catch { return }
+                guard !Task.isCancelled else { return }
+            }
+            self?.recoveryWatchTask = nil
+        }
+    }
+
+    private func verifyAfterInput() {
+        guard canProbeTransport, recovery.inputNeedsProbe(at: recoveryTiming.now(), quiet: recoveryTiming.quiet)
+        else { return }
+        probeExistingTransport()
+    }
+
+    private func probeExistingTransport() {
+        guard canProbeTransport, recoveryProbeTask == nil, let session else { return }
+        recoveryWatchTask?.cancel()
+        recoveryWatchTask = nil
+        recovery.disarm()
+        recoveryWriteTask = Task { try? await session.requestRefresh() }
+        let timing = recoveryTiming
+        recoveryProbeTask = Task { [weak self] in
+            var delay = timing.deadline
+            while true {
+                do { try await timing.sleep(delay) } catch { return }
+                guard !Task.isCancelled, let self, self.canProbeTransport else { return }
+                if self.hasActiveTransfers, let progress = self.lastTransferProgressAt {
+                    delay = progress + timing.deadline - timing.now()
+                    if delay > 0 { continue }
+                }
+                self.handleTransportFailure(RemoteSessionFailure(
+                    kind: .network,
+                    reason: NSLocalizedString("The remote computer did not send a picture.",
+                                              comment: "First framebuffer timeout")
+                ), isReconnect: true)
+                return
+            }
+        }
+    }
+
+    private func cancelRecovery() {
+        recoveryWatchTask?.cancel()
+        recoveryWatchTask = nil
+        recoveryProbeTask?.cancel()
+        recoveryProbeTask = nil
+        recoveryWriteTask?.cancel()
+        recoveryWriteTask = nil
+        recovery.disarm()
     }
 
     private func updateIdleTimer() {
@@ -373,7 +501,7 @@ public final class SessionViewModel {
     }
 
     private func beginSession(isReconnect: Bool) {
-        guard !isStopping else { return }
+        guard !isStopping, session == nil else { return }
         let session = service.makeSession()
         self.session = session
         resetDisplaySelection()
@@ -385,6 +513,7 @@ public final class SessionViewModel {
         previewRecorder.beginSession()
         renderer.reset()
         receivedFrames = 0
+        recovery = SessionRecoveryPolicy()
         #if DEBUG
         firstSequence = nil
         firstUpdateHasColor = nil
@@ -442,6 +571,7 @@ public final class SessionViewModel {
     private(set) var supportsCurtainMode = false
 
     private func endTransport() {
+        cancelRecovery()
         stopRecentering()
         previewRecorder.flush()
         previewRecorder.reset()
@@ -453,7 +583,7 @@ public final class SessionViewModel {
         supportsFileUpload = false
         supportsFileDownload = false
         releasePointerInput()
-        inputQueue?.events.finish()
+        inputQueue?.close()
         inputQueue = nil
         resetClipboard()
         session = nil
@@ -493,7 +623,7 @@ public final class SessionViewModel {
                     store?.markConnected(id: profile.id)
                     recordedConnection = true
                 }
-                reconnectAttempts = 0
+                if !recoveryTiming.enabled || receivedFrames > 0 { reconnectAttempts = 0 }
                 failureMessage = nil
                 reconcileDisplaySelection()
             }
@@ -545,6 +675,7 @@ public final class SessionViewModel {
 
         case .frame(let frame):
             if receivedFrames == 0 {
+                reconnectAttempts = 0
                 connectionDeadlineTask?.cancel()
                 connectionDeadlineTask = nil
             }
@@ -557,6 +688,7 @@ public final class SessionViewModel {
             }
             #endif
             receivedFrames += 1
+            recoveryFrameArrived(sequence: frame.sequence)
             frameSize = CGSize(width: frame.width, height: frame.height)
             let revision = renderer.frameRevision
             if let region = frame.region {
@@ -627,7 +759,11 @@ public final class SessionViewModel {
                 uploadFileName = name
             }
             if let fraction {
-                uploadFraction = min(max(fraction, 0), 1)
+                let progress = min(max(fraction, 0), 1)
+                if recoveryTiming.enabled, progress > (uploadFraction ?? 0) {
+                    lastTransferProgressAt = recoveryTiming.now()
+                }
+                uploadFraction = progress
             }
 
         case .transferFinished(let names, let destination):
@@ -638,14 +774,20 @@ public final class SessionViewModel {
             }, at: 0)
 
         case .downloadProgress(let name, let received, let total):
-            if let name, !name.isEmpty {
+            if let name, !name.isEmpty, downloadFileName != name {
                 downloadFileName = name
+                lastDownloadProgressBytes = 0
+            }
+            if recoveryTiming.enabled, received > lastDownloadProgressBytes {
+                lastDownloadProgressBytes = received
+                lastTransferProgressAt = recoveryTiming.now()
             }
             if total > 0 {
                 downloadFraction = min(max(Double(received) / Double(total), 0), 1)
             }
 
         case .downloadComplete(let items, let error):
+            lastDownloadProgressBytes = 0
             activeDownloads = max(0, activeDownloads - 1)
             clearDownloadProgressIfIdle()
             if error == nil, !items.isEmpty {
@@ -691,13 +833,14 @@ public final class SessionViewModel {
                 defer { refresh.cancel() }
                 try await Task.sleep(for: .seconds(40))
                 guard !Task.isCancelled, let self, self.receivedFrames == 0 else { return }
+                let retrying = self.recoveryTiming.enabled && self.reconnectAttempts > 0
                 self.handleTransportFailure(RemoteSessionFailure(
-                    kind: .unknown,
+                    kind: retrying ? .network : .unknown,
                     reason: NSLocalizedString(
                         "The remote computer did not send a picture.",
                         comment: "First framebuffer timeout"
                     )
-                ), isReconnect: false)
+                ), isReconnect: retrying)
             } catch {
                 // The first frame arrived, or the session ended before the deadline.
             }
@@ -715,14 +858,21 @@ public final class SessionViewModel {
     }
 
     private func scheduleReconnect() {
-        guard !isStopping, selectedMacSession != .guest, profile.controls.autoReconnect, reconnectAttempts < 3 else { return }
-        reconnectAttempts += 1
-        state = .reconnecting(attempt: reconnectAttempts)
+        guard !isStopping, session == nil, selectedMacSession != .guest,
+              profile.controls.autoReconnect, reconnectAttempts < 3 else { return }
+        let attempt = reconnectAttempts + 1
+        state = .reconnecting(attempt: attempt)
         reconnectTask?.cancel()
+        reconnectTask = nil
+        guard !recoveryTiming.enabled || (sceneIsActive && pathAvailable != false) else { return }
+        let sleep = recoveryTiming.sleep
         reconnectTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, let self else { return }
+            do { try await sleep(2) } catch { return }
+            guard !Task.isCancelled, let self, !self.isStopping else { return }
             self.reconnectTask = nil
+            guard !self.recoveryTiming.enabled || (self.sceneIsActive && self.pathAvailable != false)
+            else { return }
+            self.reconnectAttempts = attempt
             self.beginSession(isReconnect: true)
         }
     }
@@ -1031,6 +1181,7 @@ public final class SessionViewModel {
         scrollRemainder.width -= CGFloat(stepsX) * Self.scrollStepPoints
         scrollRemainder.height -= CGFloat(stepsY) * Self.scrollStepPoints
         inputQueue?.events.yield(.scroll(remoteCursor, Int32(stepsX), Int32(stepsY)))
+        verifyAfterInput()
     }
 
     private var touchScrollMultiplier: CGFloat {
@@ -1271,6 +1422,7 @@ public final class SessionViewModel {
 
     private func queuePointer(_ events: [PointerEvent]) {
         for event in events { inputQueue?.events.yield(.pointer(event)) }
+        if !events.isEmpty { verifyAfterInput() }
     }
 
     #if os(macOS)
@@ -1381,6 +1533,7 @@ public final class SessionViewModel {
 
     public func type(_ text: String) {
         guard !text.isEmpty, state.isConnected, !isObserving else { return }
+        verifyAfterInput()
         if !keyboardModifiers.isEmpty, let first = text.unicodeScalars.first {
             // The accessory modifiers apply to one remote key, even when an
             // input method commits multiple characters in the same callback.
@@ -1396,6 +1549,7 @@ public final class SessionViewModel {
 
     public func sendKey(_ key: RemoteKey, extraModifiers: RemoteModifiers = []) {
         guard state.isConnected, !isObserving else { return }
+        verifyAfterInput()
         let modifiers = keyboardModifiers.union(extraModifiers)
         keyboardModifiers = []
         inputQueue?.events.yield(.key(RemoteKeyEvent(key: key, modifiers: modifiers)))
@@ -1404,6 +1558,7 @@ public final class SessionViewModel {
     /// A menu command has an exact chord, independent of the accessory row's sticky modifiers.
     func sendCommand(_ command: RemoteDesktopCommand) {
         guard state.isConnected, !isObserving else { return }
+        verifyAfterInput()
         inputQueue?.events.yield(.key(command.event))
     }
 
@@ -1571,6 +1726,8 @@ public final class SessionViewModel {
     }
 
     private func resetTransferProgress() {
+        lastTransferProgressAt = nil
+        lastDownloadProgressBytes = 0
         activeUploads = 0
         activeDownloads = 0
         promiseDownloads.removeAll()

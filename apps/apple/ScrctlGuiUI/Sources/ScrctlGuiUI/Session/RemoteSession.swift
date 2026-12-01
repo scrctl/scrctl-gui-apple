@@ -450,7 +450,7 @@ public protocol RemoteSessionProtocol: Sendable {
     func requestCurtainMode(_ enabled: Bool) async
     func setQuality(_ quality: ConnectionQuality) async throws
     func setFrameUpdatePolicy(_ policy: FrameUpdatePolicy) async throws -> FrameUpdateMode
-    /// Requests a complete frame when initial pixels have not arrived.
+    /// Requests a complete framebuffer update, including when the desktop is idle.
     func requestRefresh() async throws
     func selectDisplay(_ id: Int?) async throws
     /// Sets the visible crop in normalized framebuffer coordinates (0...1)

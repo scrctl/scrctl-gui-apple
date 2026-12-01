@@ -11,10 +11,13 @@ struct SessionInputQueue {
     }
 
     let events: AsyncStream<Input>.Continuation
+    private let closeGate: CloseGate
 
     init(session: any RemoteSessionProtocol) {
         let (stream, continuation) = AsyncStream.makeStream(of: Input.self)
         events = continuation
+        let closeGate = CloseGate(session: session)
+        self.closeGate = closeGate
         Task {
             for await event in stream {
                 switch event {
@@ -24,6 +27,30 @@ struct SessionInputQueue {
                 case .observe(let enabled): await session.setObserveMode(enabled)
                 }
             }
+            await closeGate.disconnect()
+        }
+    }
+
+    func close() {
+        events.finish()
+        // A release normally drains before disconnect. A wedged input write
+        // must not keep the old native session alive during a retry.
+        Task { [closeGate] in
+            try? await Task.sleep(for: .seconds(1))
+            await closeGate.disconnect()
+        }
+    }
+
+    private actor CloseGate {
+        private var session: (any RemoteSessionProtocol)?
+
+        init(session: any RemoteSessionProtocol) {
+            self.session = session
+        }
+
+        func disconnect() async {
+            guard let session else { return }
+            self.session = nil
             await session.disconnect()
         }
     }
