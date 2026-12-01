@@ -2,6 +2,11 @@
 
 Open-source remote desktop client for macOS, iOS and iPadOS, built on a shared Rust core.
 
+## Downloads
+
+- **macOS** — [GitHub Releases](https://github.com/scrctl/scrctl-gui-apple/releases).
+- **iOS and iPadOS** — [Join the TestFlight beta](https://testflight.apple.com/join/xsCBXjPM).
+
 ## Status
 
 Implemented:
@@ -139,6 +144,6 @@ The `Snapshot` workflow (manual dispatch) builds and publishes:
 
 - `ScrctlGui-snapshot-macos.zip` — unsigned until notarization credentials are configured
 
-Stable releases attach a macOS archive. iOS is distributed through the App Store.
+Stable releases attach a macOS archive. iOS and iPadOS beta builds are distributed through TestFlight.
 
 The `Build` environment holds the macOS Apple ID notarization secrets (`NOTARY_APPLE_ID`, `NOTARY_APP_PASSWORD`), the variables `SIGNING_IDENTITY` / `SIGNING_TEAM_ID`, and the `APPLE_CERTIFICATE_P12_BASE64` / `APPLE_CERTIFICATE_PASSWORD` secrets. Without the certificate secrets the snapshot macOS build is packaged unsigned.

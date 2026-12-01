@@ -2,6 +2,11 @@
 
 开源远程桌面客户端，目标平台 macOS、iOS 与 iPadOS，协议核心由 Rust 共享。
 
+## 下载
+
+- **macOS**：[GitHub Releases](https://github.com/scrctl/scrctl-gui-apple/releases)。
+- **iOS 和 iPadOS**：[加入 TestFlight 外部测试](https://testflight.apple.com/join/xsCBXjPM)。
+
 ## 状态
 
 已实现：
@@ -140,4 +145,4 @@ AGPL-3.0，见 [LICENSE-AGPL](LICENSE-AGPL)。
 
 ## 更新
 
-macOS 从 GitHub Releases 检查正式版、预发行版和开发快照。iOS 通过 App Store 分发。
+macOS 从 GitHub Releases 检查正式版、预发行版和开发快照。iOS 和 iPadOS 测试版通过 TestFlight 分发。
