@@ -37,6 +37,10 @@ Build 387 on iPhone 13 mini (Core `67f4e1a`) connected to an M2 Max as the only 
 
 Of 1,345 changed markers in the Metal run, 348 first appeared on a drawable sampling the decoder texture directly. The others used the pixel upload path. The ordinary signed build was also checked separately using its diagnostics panel. Typical latency was lower in this comparison, while long holds persisted. The software sample includes one backward marker transition. Software decoding remains the default.
 
+A subsequent attribution run on Core `94461b9` joined presented drawable IDs to Core frame sequences and rectangle types. In the 32-second baseline, 313 of 974 first presentations of distinct markers sampled a decoder texture directly. Fallbacks comprised 603 partial DCT base updates, 54 refinements and four full base updates without a usable surface. All 661 requested sequences were newer than the last published native surface. Build 387 lacked these per-frame records.
+
+A temporary prototype accepted tile-aligned partial base rectangles of at least 65,536 pixels. In its 32-second window, all 326 direct presentations out of 459 distinct marker transitions came from full base rectangles. The other transitions comprised 115 partial base rectangles below the cutoff and 18 refinements. The new path accounted for zero transitions in that window. Visible marker changes measured 14.3/s versus 30.4/s at baseline, with a different mix of incoming updates. These runs do not justify integrating the prototype.
+
 ## Layout
 
 ```
