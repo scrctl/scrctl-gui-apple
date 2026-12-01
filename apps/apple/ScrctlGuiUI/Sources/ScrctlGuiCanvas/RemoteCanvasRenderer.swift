@@ -62,6 +62,7 @@ public final class RemoteCanvasRenderer {
     private let device: (any MTLDevice)?
     private let commandQueue: (any MTLCommandQueue)?
     private let pipeline: (any MTLRenderPipelineState)?
+    private var recordedDirectPresentation = false
     private var directFrame: RemoteCanvasTexture?
     private var texture: (any MTLTexture)?
     public private(set) var frameRevision: UInt64 = 0
@@ -252,6 +253,7 @@ public final class RemoteCanvasRenderer {
         presentation?.stage = .waiting
         #endif
         texture = nil
+        recordedDirectPresentation = false
         directFrame = nil
         frameWidth = 0
         frameHeight = 0
@@ -396,6 +398,17 @@ public final class RemoteCanvasRenderer {
         }
         #endif
         if let directFrame {
+            #if !targetEnvironment(simulator)
+            if !asMirror, !recordedDirectPresentation {
+                recordedDirectPresentation = true
+                let logger = Self.logger
+                drawable.addPresentedHandler { drawable in
+                    if drawable.presentedTime > 0 {
+                        logger.notice("Presented Metal decoder texture directly")
+                    }
+                }
+            }
+            #endif
             commandBuffer.addCompletedHandler { _ in withExtendedLifetime(directFrame) {} }
         }
         commandBuffer.present(drawable)
