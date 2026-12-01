@@ -62,6 +62,7 @@ public final class RemoteCanvasRenderer {
     private let device: (any MTLDevice)?
     private let commandQueue: (any MTLCommandQueue)?
     private let pipeline: (any MTLRenderPipelineState)?
+    private var directFrame: RemoteCanvasTexture?
     private var texture: (any MTLTexture)?
     public private(set) var frameRevision: UInt64 = 0
     private(set) var frameWidth = 0
@@ -142,6 +143,23 @@ public final class RemoteCanvasRenderer {
         }
     }
 
+    /// Bind a completed desktop without uploading pixels. The lease also travels
+    /// with every submitted command buffer, including draws on mirror views.
+    public func updateFullFrame(texture frame: RemoteCanvasTexture) -> Bool {
+        let source = frame.texture
+        guard let device, source.device.registryID == device.registryID,
+              source.pixelFormat == .bgra8Unorm,
+              source.width <= Self.maxTextureDimension, source.height <= Self.maxTextureDimension
+        else { return false }
+        directFrame = frame
+        texture = source
+        frameWidth = source.width
+        frameHeight = source.height
+        framePixelSize = CGSize(width: source.width, height: source.height)
+        didUpload()
+        return true
+    }
+
     /// Uploads a complete BGRA8 frame. `pixels` must contain at least
     /// `width * height * 4` bytes and rows are tightly packed.
     public func updateFullFrame(width: Int, height: Int, pixels: Data) {
@@ -180,6 +198,11 @@ public final class RemoteCanvasRenderer {
               pixels.count >= bytesPerRow * region.height
         else { return }
 
+        // Preserve undamaged pixels if an independent caller patches a leased frame.
+        if let directFrame, width == frameWidth, height == frameHeight {
+            updateFullFrame(width: width, height: height, pixels: directFrame.pixels())
+            guard self.directFrame == nil else { return }
+        }
         let needsInitialization = texture == nil || frameWidth != width || frameHeight != height
         guard let texture = makeTextureIfNeeded(width: width, height: height) else { return }
 
@@ -229,6 +252,7 @@ public final class RemoteCanvasRenderer {
         presentation?.stage = .waiting
         #endif
         texture = nil
+        directFrame = nil
         frameWidth = 0
         frameHeight = 0
         framePixelSize = nil
@@ -371,6 +395,9 @@ public final class RemoteCanvasRenderer {
             }
         }
         #endif
+        if let directFrame {
+            commandBuffer.addCompletedHandler { _ in withExtendedLifetime(directFrame) {} }
+        }
         commandBuffer.present(drawable)
         commandBuffer.commit()
     }
@@ -422,7 +449,7 @@ public final class RemoteCanvasRenderer {
             )
             return nil
         }
-        if let texture, frameWidth == width, frameHeight == height {
+        if directFrame == nil, let texture, frameWidth == width, frameHeight == height {
             return texture
         }
 
@@ -444,6 +471,7 @@ public final class RemoteCanvasRenderer {
             return nil
         }
         newTexture.label = "RemoteFramebuffer"
+        directFrame = nil
         texture = newTexture
         frameWidth = width
         frameHeight = height

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import Metal
 
 /// A rectangular sub-region of a remote framebuffer, expressed in pixels.
 public struct RemoteRegion: Hashable, Sendable, Codable {
@@ -40,5 +41,26 @@ public enum RemoteContentMode: String, CaseIterable, Codable, Sendable, Identifi
         case .fill: NSLocalizedString("Scale to Fill", comment: "Display scaling")
         case .stretch: NSLocalizedString("Stretch", comment: "Display scaling")
         }
+    }
+}
+
+/// CPU-readable BGRA surface. Keeping this value alive reserves the decoder slot.
+public struct RemoteCanvasTexture: @unchecked Sendable {
+    public let texture: any MTLTexture
+    private let lease: any Sendable & AnyObject
+
+    public init(texture: any MTLTexture, lease: any Sendable & AnyObject) {
+        self.texture = texture
+        self.lease = lease
+    }
+
+    public func pixels() -> Data {
+        let row = texture.width * 4
+        var data = Data(count: row * texture.height)
+        data.withUnsafeMutableBytes {
+            texture.getBytes($0.baseAddress!, bytesPerRow: row,
+                             from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0)
+        }
+        return data
     }
 }

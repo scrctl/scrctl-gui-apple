@@ -566,7 +566,7 @@ public final class SessionViewModel {
                     height: frame.height,
                     pixels: frame.data
                 )
-            } else {
+            } else if frame.canvasTexture.map({ renderer.updateFullFrame(texture: $0) }) != true {
                 renderer.updateFullFrame(width: frame.width, height: frame.height, pixels: frame.data)
             }
 

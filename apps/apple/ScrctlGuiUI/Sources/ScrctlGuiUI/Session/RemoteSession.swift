@@ -109,7 +109,24 @@ public struct RemoteFrame: Sendable {
     public var width: Int
     public var height: Int
     public var region: RemoteRegion?
-    public var data: Data
+    private enum Pixels: Sendable {
+        case bytes(Data)
+        case texture(RemoteCanvasTexture)
+    }
+    private var pixels: Pixels
+    public var canvasTexture: RemoteCanvasTexture? {
+        if case .texture(let texture) = pixels { return texture }
+        return nil
+    }
+    public var data: Data {
+        get {
+            switch pixels {
+            case .bytes(let bytes): return bytes
+            case .texture(let texture): return texture.pixels()
+            }
+        }
+        set { pixels = .bytes(newValue) }
+    }
     /// All rectangles from one engine framebuffer update share this sequence.
     public var sequence: UInt64?
     public var viewport: RemoteViewport?
@@ -120,9 +137,16 @@ public struct RemoteFrame: Sendable {
         self.width = width
         self.height = height
         self.region = region
-        self.data = data
+        self.pixels = .bytes(data)
         self.sequence = sequence
         self.viewport = viewport
+    }
+
+    public init(texture: RemoteCanvasTexture, sequence: UInt64) {
+        self.width = texture.texture.width
+        self.height = texture.texture.height
+        self.pixels = .texture(texture)
+        self.sequence = sequence
     }
 }
 
