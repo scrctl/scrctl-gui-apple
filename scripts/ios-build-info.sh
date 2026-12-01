@@ -11,7 +11,7 @@ git_version() {
 version_tag="$(git_version describe --tags --match 'v[0-9]*' --abbrev=0)"
 description="$(git_version describe --tags --match 'v[0-9]*' --always)"
 commit_count="$(git_version rev-list --count HEAD)"
-base_version="${SCRCTL_BASE_VERSION:-2.0.0}"
+base_version="${SCRCTL_BASE_VERSION:-2.1.0}"
 version="${MARKETING_VERSION:-$base_version}"
 build="${CURRENT_PROJECT_VERSION:-1}"
 label="${OPENSCREENS_BUILD_VERSION:-dev}"
