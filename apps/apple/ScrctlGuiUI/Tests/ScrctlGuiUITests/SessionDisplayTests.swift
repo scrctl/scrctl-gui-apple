@@ -359,21 +359,21 @@ final class SessionDisplayTests: XCTestCase {
 
         model.jumpPointer(to: CGPoint(x: 0.2, y: 0.25))
         model.scroll(by: CGSize(width: 24, height: -24))
-        await waitUntil { await transport.lastScroll?.y == -1 }
+        await waitUntil { await transport.lastScroll?.y == -10 }
         let standardScroll = await transport.lastScroll
-        XCTAssertEqual(standardScroll?.x, 1)
+        XCTAssertEqual(standardScroll?.x, 10)
 
         model.jumpPointer(to: CGPoint(x: 0.7, y: 0.25))
         model.scroll(by: CGSize(width: 24, height: -24))
-        await waitUntil { await transport.lastScroll?.y == -2 }
+        await waitUntil { await transport.lastScroll?.y == -20 }
         let highResolutionScroll = await transport.lastScroll
-        XCTAssertEqual(highResolutionScroll?.x, 2)
+        XCTAssertEqual(highResolutionScroll?.x, 20)
 
         model.selectDisplay(standard.id)
         await waitUntil { model.selectedDisplayID == standard.id }
         // The selected display wins even if the previous cursor lies on the 4K monitor.
         model.scroll(by: CGSize(width: 24, height: -24))
-        await waitUntil { await transport.lastScroll?.y == -1 }
+        await waitUntil { await transport.lastScroll?.y == -10 }
     }
 
     func testAppleTouchScrollUsesPrimaryForOverlappingDisplaysAndGaps() async {
@@ -391,11 +391,11 @@ final class SessionDisplayTests: XCTestCase {
 
         model.jumpPointer(to: CGPoint(x: 0.1, y: 0.1))
         model.scroll(by: CGSize(width: 0, height: 24))
-        await waitUntil { await transport.lastScroll?.y == 2 }
+        await waitUntil { await transport.lastScroll?.y == 20 }
 
         model.jumpPointer(to: CGPoint(x: 0.9, y: 0.9))
         model.scroll(by: CGSize(width: 0, height: -24))
-        await waitUntil { await transport.lastScroll?.y == -2 }
+        await waitUntil { await transport.lastScroll?.y == -20 }
     }
 
     func testAppleTouchScrollFallsBackToFramebufferAndCapsGain() async {
@@ -412,7 +412,7 @@ final class SessionDisplayTests: XCTestCase {
         transport.emit(.serverFeatures(appleRemote: true, fileUpload: false, fileDownload: false))
         await waitUntil { model.isAppleRemote }
         model.scroll(by: CGSize(width: 0, height: 24))
-        await waitUntil { await transport.lastScroll?.y == 4 }
+        await waitUntil { await transport.lastScroll?.y == 24 }
     }
 
     private func waitUntil(_ condition: () async -> Bool, line: UInt = #line) async {

@@ -1060,9 +1060,12 @@ public final class SessionViewModel {
         } else if let desktopSize {
             shortEdge = min(desktopSize.width, desktopSize.height)
         } else {
-            return 1
+            shortEdge = 1080
         }
-        return min(max(shortEdge / 1080, 1), 4)
+        // Screen Sharing delivers wheel ticks as roughly one point of
+        // precise scrolling. Use more ticks for the same touch travel.
+        let displayGain = max(shortEdge / 1080, 1)
+        return min(displayGain * 10, 24)
     }
 
     /// Moves the zoomed image while two fingers drag it.
