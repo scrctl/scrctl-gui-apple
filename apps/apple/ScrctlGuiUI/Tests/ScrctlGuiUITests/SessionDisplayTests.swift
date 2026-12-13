@@ -85,6 +85,27 @@ final class SessionDisplayTests: XCTestCase {
         XCTAssertEqual(requestedQuality, .high)
     }
 
+    func testSustainedViewportChangesMakeProgressAndFlushLastPosition() async throws {
+        let transport = DisplayTestTransport()
+        let model = SessionViewModel(profile: ConnectionProfile(), service: DisplayTestService(transport: transport))
+        model.start()
+        defer { model.stop() }
+        transport.emit(.state(.connected))
+        transport.emit(.framebufferSize(width: 1600, height: 1200))
+        await waitUntil { model.state.isConnected && model.serverSize != nil }
+
+        let size = CGSize(width: 400, height: 300)
+        // Keep sending input faster than the old trailing debounce. A stable
+        // endpoint must not be required for the first request.
+        for sample in 0..<20 {
+            model.scheduleViewportUpdate(in: size, screenPixelWidth: CGFloat(800 + sample))
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let duringMotion = await transport.viewport?.pixels
+        XCTAssertNotNil(duringMotion)
+        await waitUntil { await transport.viewport?.pixels == 819 }
+    }
+
     func testProjectionUsesWholeDesktopAndRestoresZoomedSubscription() async {
         let transport = DisplayTestTransport()
         let model = SessionViewModel(profile: ConnectionProfile(name: "Studio", host: "localhost"),

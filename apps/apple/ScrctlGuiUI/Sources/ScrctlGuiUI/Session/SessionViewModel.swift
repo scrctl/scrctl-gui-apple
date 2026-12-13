@@ -198,6 +198,7 @@ public final class SessionViewModel {
     @ObservationIgnored private var pathMonitorHasUpdate = false
     #endif
     @ObservationIgnored private var scrollRemainder = CGSize.zero
+    @ObservationIgnored private var viewportDirty = false
     @ObservationIgnored private var viewportTask: Task<Void, Never>?
     @ObservationIgnored private var canvasSize: CGSize = .zero
     @ObservationIgnored private var renderBounds: CGRect = .zero
@@ -659,7 +660,11 @@ public final class SessionViewModel {
             }
 
         case .displays(let list):
-            if displays != list { previewRecorder.reset() }
+            if displays != list {
+                previewRecorder.reset()
+                lastViewportRect = nil
+                scheduleCurrentViewport()
+            }
             displays = list
             // Some transports report a single display before the first frame.
             if serverSize == nil, list.count == 1, let display = list.first {
@@ -1374,11 +1379,22 @@ public final class SessionViewModel {
 
     func scheduleCurrentViewport() {
         guard state.isConnected, serverSize != nil, canvasSize.width > 0, canvasSize.height > 0 else { return }
-        viewportTask?.cancel()
+        // Coalesce motion without waiting for the gesture to end. Only
+        // one request may be in progress, and the last position always wins.
+        viewportDirty = true
+        guard viewportTask == nil else { return }
         viewportTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled else { return }
-            await self?.updateViewport()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(120))
+                guard let self, !Task.isCancelled else { return }
+                viewportDirty = false
+                await updateViewport()
+                guard !Task.isCancelled else { return }
+                if !viewportDirty {
+                    viewportTask = nil
+                    return
+                }
+            }
         }
     }
 
@@ -1890,6 +1906,8 @@ public final class SessionViewModel {
                 try await session.selectDisplay(id)
                 guard let self, !Task.isCancelled else { return }
                 selectedDisplayID = id
+                lastViewportRect = nil
+                scheduleCurrentViewport()
                 if userInitiated {
                     store?.setPreferredDisplay(id, for: profile.id)
                 }

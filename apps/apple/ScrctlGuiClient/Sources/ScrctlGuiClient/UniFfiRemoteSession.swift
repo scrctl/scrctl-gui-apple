@@ -87,6 +87,9 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     private var width: UInt16 = 0
     private var height: UInt16 = 0
     private var selectedDisplayID: UInt32?
+    private var subscribedCrop: CGRect?
+    private var subscriptionWrite: Task<Void, Error>?
+    private var changingDisplay = false
     private var remoteDisplays: [ScrctlGuiCore.DisplayScreen] = []
     // Frames delivered before the first viewport are sampled down so a 6K host
     // does not allocate a full-resolution texture per frame. Once a viewport is
@@ -492,29 +495,51 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             throw SessionSetupError(NSLocalizedString("Invalid display ID.", comment: "Display switch error"))
         }
         lastFrameSequence = nil
+        changingDisplay = true
+        defer { changingDisplay = false }
+        _ = await subscriptionWrite?.result
         try await session.selectDisplay(displayId: displayID)
         selectedDisplayID = displayID
         try await refreshDisplaySubscription(session)
     }
 
     private func refreshDisplaySubscription(_ session: ScrctlGuiCore.RemoteSession) async throws {
-        // Apple rebases a selected display to (0, 0) in the framebuffer.
-        // The display's original desktop origin is used for input by Core.
+        try await writeSubscription(nil, session: session)
+    }
+
+    private func writeSubscription(_ crop: CGRect?, session: ScrctlGuiCore.RemoteSession) async throws {
         let display = remoteDisplays.first { $0.id == selectedDisplayID }
-        try await session.setViewport(x: 0, y: 0, width: display?.width ?? 0, height: display?.height ?? 0)
+        let previous = subscriptionWrite
+        let write = Task {
+            // Actor methods can reenter while UniFFI is awaiting the writer.
+            // Preserve wire order across display layout and pan events.
+            _ = await previous?.result
+            try await session.setViewport(
+                x: UInt16(crop?.minX ?? 0), y: UInt16(crop?.minY ?? 0),
+                width: crop.map { UInt16($0.width) } ?? display?.width ?? 0,
+                height: crop.map { UInt16($0.height) } ?? display?.height ?? 0
+            )
+        }
+        subscriptionWrite = write
+        subscribedCrop = crop
+        defer {
+            if subscriptionWrite == write { subscriptionWrite = nil }
+        }
+        do {
+            try await write.value
+        } catch {
+            if subscriptionWrite == write { subscribedCrop = nil }
+            throw error
+        }
     }
 
     public func requestRefresh() async throws {
         guard let session, !finished else { throw CancellationError() }
-        if selectedDisplayID == nil {
-            try await session.requestRefresh()
-        } else {
-            try await refreshDisplaySubscription(session)
-        }
+        _ = await subscriptionWrite?.result
+        try await session.requestRefresh()
     }
 
-    /// Samples the visible region into a bounded render texture. The wire
-    /// subscription covers the full selected display or the full desktop.
+    /// Keep local sampling independent from the region requested on the wire.
     public func setViewport(_ normalizedRect: CGRect?, screenPixelWidth: Int) async {
         guard let session, !finished, width > 0, height > 0 else { return }
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -524,13 +549,37 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         let fullWidth = Int(width)
         let fullHeight = Int(height)
         let visible = CGRect(
-            x: (fraction.minX * CGFloat(fullWidth)).rounded(.down),
-            y: (fraction.minY * CGFloat(fullHeight)).rounded(.down),
-            width: (fraction.width * CGFloat(fullWidth)).rounded(.up),
-            height: (fraction.height * CGFloat(fullHeight)).rounded(.up)
+            x: fraction.minX * CGFloat(fullWidth),
+            y: fraction.minY * CGFloat(fullHeight),
+            width: fraction.width * CGFloat(fullWidth),
+            height: fraction.height * CGFloat(fullHeight)
         ).integral.intersection(CGRect(x: 0, y: 0, width: fullWidth, height: fullHeight))
         guard visible.width >= 1, visible.height >= 1 else { return }
 
+        updateLocalViewport(visible, screenPixelWidth: screenPixelWidth, session: session)
+        guard session.isAppleRemote(), !changingDisplay else { return }
+        let display = remoteDisplays.first { $0.id == selectedDisplayID }
+        let bounds = CGRect(
+            x: 0, y: 0, width: Int(min(width, display?.width ?? width)),
+            height: Int(min(height, display?.height ?? height))
+        )
+        let region = ViewportSubscription.region(
+            visible: visible, display: bounds, previous: subscribedCrop ?? bounds
+        )
+        let crop = region == bounds ? nil : region
+        guard crop != subscribedCrop else { return }
+        do {
+            try await writeSubscription(crop, session: session)
+        } catch {
+            logger.warning("viewport subscription failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func updateLocalViewport(
+        _ visible: CGRect, screenPixelWidth: Int, session: ScrctlGuiCore.RemoteSession
+    ) {
+        let fullWidth = Int(width)
+        let fullHeight = Int(height)
         // Keep a little slack around the visible area for panning.
         let margin = max(64, Int(visible.width) / 12)
         let expandedLeft = max(0, Int(visible.minX) - margin)
@@ -576,7 +625,12 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             framebufferWidth: fullWidth,
             framebufferHeight: fullHeight
         )
-        guard next != viewport else { return }
+        if let viewport, viewport.scale == scale,
+           viewport.framebufferWidth == fullWidth, viewport.framebufferHeight == fullHeight,
+           viewport.width * 4 <= alignedWidth * 5, viewport.height * 4 <= alignedHeight * 5,
+           CGRect(x: viewport.x, y: viewport.y, width: viewport.width, height: viewport.height).contains(visible) {
+            return
+        }
         viewport = next
         needsViewportBaseline = true
         logger.info(
@@ -1202,6 +1256,13 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             needsViewportBaseline = false
             updateDisplayScale()
             pendingFrameBatch = nil
+            if subscribedCrop != nil {
+                do {
+                    try await refreshDisplaySubscription(session)
+                } catch {
+                    logger.warning("resize subscription failed: \(error.localizedDescription, privacy: .public)")
+                }
+            }
             continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))
 
         case .desktopLayout(let width, let height, let screens):
@@ -1217,6 +1278,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             let previousDisplay = remoteDisplays.first { $0.id == selectedDisplayID }
             self.width = width
             self.height = height
+            let layoutChanged = remoteDisplays != screens
             remoteDisplays = screens
             let display = screens.first { $0.id == selectedDisplayID }
             if sizeChanged {
@@ -1244,9 +1306,9 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 min($0.width, width) > min($0.width, previousWidth)
                     || min($0.height, height) > min($0.height, previousHeight)
             } ?? false
-            if selectedDisplayID != nil && (subscriptionExpanded || display != previousDisplay) {
-                // Core refreshes a new layout. Reapply the subscription only
-                // when its requested region was clipped by the previous size.
+            if (subscribedCrop != nil && (sizeChanged || layoutChanged))
+                || (selectedDisplayID != nil && (subscriptionExpanded || display != previousDisplay)) {
+                // Restore a valid region before sampling the new layout.
                 do {
                     try await refreshDisplaySubscription(session)
                 } catch {
