@@ -1,0 +1,60 @@
+// Compile alongside MacHighPerformanceInput.swift. Only dispatch synthetic
+// events directly to an offscreen view. No event posts or remote sessions.
+import AppKit
+
+@main
+private enum InputCheck {
+    @MainActor
+    private final class TestWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+    }
+
+    @MainActor
+    static func main() {
+        _ = NSApplication.shared
+        let bounds = CGRect(x: 0, y: 0, width: 960, height: 600)
+        for preset in ["720p", "1080p", "4k"] {
+            let geometry = HPInputGeometry(preset)
+            precondition(geometry.position(CGPoint(x: 500, y: 29), in: bounds, clamp: false) == nil)
+            precondition(geometry.position(CGPoint(x: 0, y: 30), in: bounds, clamp: false)! == (0, 0))
+            let end = geometry.position(CGPoint(x: 959.99, y: 569.99), in: bounds, clamp: false)!
+            precondition(end == (UInt16(geometry.width - 1), UInt16(geometry.height - 1)))
+            let wide = CGRect(x: 0, y: 0, width: 1200, height: 540)
+            precondition(geometry.position(CGPoint(x: 119, y: 300), in: wide, clamp: false) == nil)
+            precondition(geometry.position(CGPoint(x: 120, y: 0), in: wide, clamp: false)! == (0,0))
+        }
+        let window = TestWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        let surface = HPInputSurface.Surface(frame: bounds)
+        window.contentView = surface
+        surface.geometry = HPInputGeometry("4k")
+        var records: [Data] = []
+        surface.send = { records.append($0) }
+        func mouse(_ type: NSEvent.EventType, _ x: Int, _ y: Int) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: y), modifierFlags: [],
+                               timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                               eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        surface.mouseDown(with: mouse(.leftMouseDown, 100, 5))
+        precondition(records.isEmpty)
+        surface.mouseDown(with: mouse(.leftMouseDown, 480, 300))
+        surface.mouseDragged(with: mouse(.leftMouseDragged, 1000, 0))
+        surface.mouseUp(with: mouse(.leftMouseUp, 1000, 0))
+        precondition(records == [Data([1,1,7,128,4,56,0,0]), Data([1,1,14,255,8,111,0,0]), Data([1,0,14,255,8,111,0,0])])
+        surface.rightMouseDown(with: mouse(.rightMouseDown, 480, 300))
+        precondition(records.last == Data([1,4,7,128,4,56,0,0]))
+        let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                   windowNumber: window.windowNumber, context: nil, characters: "a",
+                                   charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
+        surface.keyDown(with: down)
+        precondition(records.last == Data([2,1,0,0,0,0,0,0]))
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        precondition(records.last == HPInputRecord.release)
+        let count = records.count
+        surface.keyUp(with: down)
+        surface.rightMouseUp(with: mouse(.rightMouseUp, 480, 300))
+        surface.releaseAll()
+        precondition(records.count == count)
+        precondition(HPInputRecord.pointer((100, 200), mask: 2, dx: -50, dy: 1) == Data([1,2,0,100,0,200,224,1]))
+        print("PASS: 3 sizes, letterbox, drag, right click, key, focus loss, scroll bounds")
+    }
+}

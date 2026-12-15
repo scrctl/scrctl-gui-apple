@@ -1,6 +1,7 @@
 import SwiftUI
 import ScrctlGuiCanvas
 import CoreVideo
+import Darwin
 
 /// Development builds include the separately signed media tools.
 /// Standard connections keep their existing session service.
@@ -146,6 +147,23 @@ private final class HighPerformancePlayer {
     var visible = false
     var failure = false
     private var child: Process?
+    private var writer: FileHandle?
+    var canControl = false
+    var controlling = false
+
+    func toggleControl() {
+        guard canControl, visible else { return }
+        if controlling { send(HPInputRecord.release) }
+        controlling = canControl && !controlling
+    }
+
+    func send(_ record: Data) {
+        guard controlling, let writer, record.count == 8 else { return }
+        // Each record fits within PIPE_BUF. Never stall the UI or silently
+        // drop a button release if a blocked child stops reading.
+        let written = record.withUnsafeBytes { Darwin.write(writer.fileDescriptor, $0.baseAddress!, $0.count) }
+        if written != record.count { stop(); failure = true }
+    }
     private var consumer: Task<Void, Never>?
     private var reader: Task<Void, Never>?
     private var timer: Task<Void, Never>?
@@ -155,7 +173,7 @@ private final class HighPerformancePlayer {
         let personal = !password.isEmpty
         let process = Process()
         process.executableURL = probe
-        process.arguments = [target.destination, personal ? "--ssh-account-canvas" : "--ssh-canvas", target.size]
+        process.arguments = [target.destination, personal ? "--ssh-account-interactive" : "--ssh-canvas", target.size]
             + (target.alias.isEmpty ? [] : [target.alias])
         process.environment = ["PATH": "/usr/bin:/bin"]
         let output = Pipe()
@@ -174,8 +192,18 @@ private final class HighPerformancePlayer {
                 defer { record.resetBytes(in: 0..<record.count) }
                 try input.fileHandleForWriting.write(contentsOf: record)
             }
-            try input.fileHandleForWriting.close()
+            if personal {
+                let fd = input.fileHandleForWriting.fileDescriptor
+                guard fcntl(fd, F_SETNOSIGPIPE, 1) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
+                    failure = true
+                    return
+                }
+            } else {
+                try input.fileHandleForWriting.close()
+            }
             try process.run()
+            writer = personal ? input.fileHandleForWriting : nil
+            canControl = personal
         } catch { failure = true; return }
         child = process
         failure = false
@@ -206,7 +234,20 @@ private final class HighPerformancePlayer {
         consumer?.cancel()
         reader?.cancel()
         timer?.cancel()
-        if let child, child.isRunning { child.terminate() }
+        let drain = visible && writer != nil
+        try? writer?.close()
+        writer = nil
+        canControl = false
+        controlling = false
+        if let child, child.isRunning {
+            if drain {
+                // EOF asks Core to release held keys and drain the RFB writer.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(2))
+                    if child.isRunning { child.terminate() }
+                }
+            } else { child.terminate() }
+        }
         child = nil
         reader = nil
         consumer = nil
@@ -223,7 +264,13 @@ struct MacHighPerformanceWindow: View {
     var body: some View {
         Group {
             if player.visible {
-                RemoteCanvasView(renderer: player.renderer).background(Color.black)
+                RemoteCanvasView(renderer: player.renderer)
+                    .background(Color.black)
+                    .overlay {
+                        if player.controlling {
+                            HPInputSurface(geometry: HPInputGeometry(target.size), send: player.send)
+                        }
+                    }
             } else if player.running {
                 ProgressView("Waiting for screen sharing…")
             } else {
@@ -248,8 +295,17 @@ struct MacHighPerformanceWindow: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .frame(minWidth: 640, minHeight: 420)
         .navigationTitle(target.host)
-        .navigationSubtitle("High Performance · View Only")
+        .navigationSubtitle(player.controlling ? Text("High Performance · Control") : Text("High Performance · View Only"))
         .toolbar {
+            if player.visible && player.canControl {
+                Button(action: player.toggleControl) {
+                    if player.controlling {
+                        Label("Stop Control", systemImage: "eye")
+                    } else {
+                        Label("Enable Control", systemImage: "cursorarrow.click")
+                    }
+                }.labelStyle(.titleAndIcon)
+            }
             if player.running {
                 Button("Disconnect") { player.stop() }
             }

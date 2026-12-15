@@ -535,3 +535,6 @@
 "Session ended. Check SSH trust, screen sharing and the selected resolution." = "会话已结束。请检查 SSH 信任、屏幕共享和所选分辨率。";
 "Remote Mac password" = "远端 Mac 的账户密码";
 "Ask to share the screen" = "请求共享屏幕";
+"Enable Control" = "启用控制";
+"Stop Control" = "停止控制";
+"High Performance · Control" = "高性能 · 控制中";

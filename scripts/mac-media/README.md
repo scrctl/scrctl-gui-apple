@@ -196,4 +196,23 @@ must use that same short name. Enter the password in the viewer window.
 The GUI does not save it. A guest approval request may time out without
 a prompt on the server. Close the window or choose Disconnect to end
 the session. Only the dedicated copy includes the helper executables.
-The viewer is read-only. The server relay expires after one hour.
+The server relay expires after one hour.
+
+The viewer starts read-only. After an account login choose Enable Control
+in the toolbar. Guest sessions stay read-only. The input view handles
+only the foreground session. It maps the visible aspect-fit rectangle
+to remote pixels, ignores clicks on the bars and clamps drags. Focus loss,
+Stop Control and input EOF release held keys and buttons. Local system
+shortcuts still take precedence. This path sends physical key events,
+without IME text composition or clipboard synchronization.
+
+For the offscreen event check on macOS, use a development shell:
+
+```sh
+xcrun swiftc -swift-version 6 -parse-as-library scripts/mac-media/InputCheck.swift \
+    apps/macos/Sources/MacHighPerformanceInput.swift -o "$out/input-check"
+"$out/input-check"
+```
+
+The test invokes AppKit view methods on synthetic events. It does not
+post system input or establish a connection.
