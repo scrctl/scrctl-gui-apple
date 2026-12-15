@@ -1,10 +1,67 @@
 import AVFAudio
 import CoreGraphics
+import ScrctlGuiCore
 import ScrctlGuiUI
 @testable import ScrctlGuiClient
 import XCTest
 
 final class SpiceClientTests: XCTestCase {
+    func testProxmoxRetriesRejectedHandshakeOnceWithoutReplayingPassword() async throws {
+        let issuer = ConsoleFixture()
+        let transport = UniFfiRemoteSession()
+        _ = try await transport.connectProxmox(password: "first", openConsole: { await issuer.issue($0) }) { file in
+            if file === issuer.first { throw SessionFailure.Session(kind: .authenticationFailed, reason: "expired") }
+            return RemoteSession(noHandle: .init())
+        }
+        let credentials = await issuer.credentials
+        XCTAssertEqual(credentials, ["first", nil])
+    }
+
+    func testProxmoxOnlyRetriesAuthenticationAndStopsAfterSecondRejection() async throws {
+        for kind in [SessionFailureKind.authenticationFailed, .network, .invalidInput, .`protocol`, .closed] {
+            let issuer = ConsoleFixture()
+            do {
+                _ = try await UniFfiRemoteSession().connectProxmox(
+                    password: nil, openConsole: { await issuer.issue($0) }
+                ) { _ in throw SessionFailure.Session(kind: kind, reason: "failure") }
+                XCTFail("Handshake should have failed")
+            } catch SessionFailure.Session(let actual, _) {
+                XCTAssertNotEqual(kind, .authenticationFailed)
+                XCTAssertEqual(actual, kind)
+            } catch {
+                XCTAssertEqual(kind, .authenticationFailed)
+                XCTAssertFalse(error is RemoteSessionFailure)
+            }
+            let count = await issuer.credentials.count
+            XCTAssertEqual(count, kind == .authenticationFailed ? 2 : 1)
+        }
+    }
+
+    func testProxmoxRefreshSurfacesExpiredLoginAndStopsOnDisconnect() async throws {
+        for disconnect in [false, true] {
+            let transport = UniFfiRemoteSession()
+            let issuer = ConsoleFixture()
+            do {
+                _ = try await transport.connectProxmox(password: "first", openConsole: { credential in
+                    let file = await issuer.issue(credential)
+                    if credential == nil { throw RemoteSessionFailure(kind: .authenticationFailed, reason: "login") }
+                    return file
+                }) { _ in
+                    if disconnect { await transport.disconnect() }
+                    throw SessionFailure.Session(kind: .authenticationFailed, reason: "expired")
+                }
+                XCTFail("Unexpected connection")
+            } catch is CancellationError {
+                XCTAssertTrue(disconnect)
+            } catch let error as RemoteSessionFailure {
+                XCTAssertFalse(disconnect)
+                XCTAssertEqual(error.kind, .authenticationFailed)
+            }
+            let count = await issuer.credentials.count
+            XCTAssertEqual(count, disconnect ? 1 : 2)
+        }
+    }
+
     func testSpicePCMIsLittleEndianInterleavedAndBounded() throws {
         let raw = Data([0, 128, 255, 127, 0, 0, 0, 64])
         let pcm = try XCTUnwrap(SpicePlayback.decode(raw, rate: 48_000, channels: 2))
@@ -142,5 +199,15 @@ private actor UploadFixture: SpiceUploadSink {
     }
     func cancelSpiceUpload(id: UInt32) {
         calls.append("\(id) cancel")
+    }
+}
+
+private actor ConsoleFixture {
+    nonisolated let first = SpiceViewerFile(noHandle: .init())
+    private(set) var credentials: [String?] = []
+
+    func issue(_ password: String?) -> SpiceViewerFile {
+        credentials.append(password)
+        return credentials.count == 1 ? first : SpiceViewerFile(noHandle: .init())
     }
 }

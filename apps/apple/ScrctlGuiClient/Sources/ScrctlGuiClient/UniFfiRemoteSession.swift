@@ -384,18 +384,12 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         do {
             let native = try await withTaskCancellationHandler {
                 if profile.usesProxmox {
-                    let file = try await ProxmoxSessions.shared.openConsole(profile: profile, password: ticket)
-                    try Task.checkCancellation()
-                    guard !finished else { throw CancellationError() }
-                    do {
-                        return try await attempt.connectSpiceFile(file: file, viewOnly: spiceViewOnly)
-                    } catch ScrctlGuiCore.SessionFailure.Session(.authenticationFailed, _) {
-                        // A failed one-use console ticket does not invalidate the API login.
-                        throw SessionSetupError(NSLocalizedString(
-                            "The SPICE console ticket was rejected. Reconnect to request a new ticket.",
-                            comment: "PVE console authentication"
-                        ))
-                    }
+                    let viewOnly = spiceViewOnly
+                    return try await connectProxmox(password: ticket, openConsole: { password in
+                        try await ProxmoxSessions.shared.openConsole(profile: profile, password: password)
+                    }, connect: { file in
+                        try await attempt.connectSpiceFile(file: file, viewOnly: viewOnly)
+                    })
                 }
                 if let viewer {
                     guard viewer.id == profile.id else { throw CancellationError() }
@@ -439,6 +433,29 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             }
             throw error
         }
+    }
+
+    /// Only a rejected SPICE handshake can refresh a one-use PVE console ticket.
+    /// API failures must reach the normal sign-in flow without replaying a password.
+    func connectProxmox(
+        password: String?,
+        openConsole: @Sendable (String?) async throws -> SpiceViewerFile,
+        connect: @Sendable (SpiceViewerFile) async throws -> ScrctlGuiCore.RemoteSession
+    ) async throws -> ScrctlGuiCore.RemoteSession {
+        for credential in [password, nil] {
+            guard !finished, !Task.isCancelled else { throw CancellationError() }
+            let file = try await openConsole(credential)
+            guard !finished, !Task.isCancelled else { throw CancellationError() }
+            do {
+                return try await connect(file)
+            } catch ScrctlGuiCore.SessionFailure.Session(.authenticationFailed, _) {
+                continue
+            }
+        }
+        throw SessionSetupError(NSLocalizedString(
+            "The SPICE console ticket was rejected. Reconnect to request a new ticket.",
+            comment: "PVE console authentication"
+        ))
     }
 
     public func disconnect() async {
