@@ -519,6 +519,15 @@
 "Live Streaming (Unavailable)" = "实时推流（不可用）";
 "Could not change frame update mode." = "无法切换画面更新方式。";
 "Live streaming requires server support. Other servers use on-demand updates." = "实时推流需要服务器支持。其他服务器使用按需取帧。";
+/* Dragging remote files to Finder */
+"Drag Out" = "拖出文件";
+"Drag remote files" = "拖动远端文件";
+"Drag remote files out" = "拖出远端文件";
+"Drag to Finder to copy files from the remote computer." = "将此手柄拖到访达，即可从远端电脑复制文件。";
+"No remote files" = "没有可拖出的远端文件";
+"Drag out cancelled" = "已取消拖出文件";
+"Files copied" = "文件已复制";
+
 "Debug information" = "调试信息";
 "Received RFB updates/s" = "收到的 RFB 更新/秒";
 "Core updates published/s" = "Core 发布更新/秒";

@@ -512,15 +512,13 @@ private struct SessionToolbarControl: View {
                 Button("Actual Size (1:1)", systemImage: "1.magnifyingglass") { model.zoomToActualSize() }
             }
             Section("Picture Quality") {
-                Picker("Picture Quality", selection: Binding(
-                    get: { model.quality },
-                    set: { model.setQuality($0) }
-                )) {
-                    ForEach(ConnectionQuality.allCases) { quality in
-                        Text(quality.title).tag(quality)
-                    }
+                ForEach(ConnectionQuality.allCases) { quality in
+                    Toggle(quality.title, isOn: Binding(
+                        get: { model.quality == quality },
+                        set: { if $0 { model.setQuality(quality) } }
+                    ))
+                    .disabled(model.changingQuality)
                 }
-                .disabled(model.changingQuality)
             }
             if let mode = model.frameUpdateMode, model.state.isConnected {
                 Section("Frame Update Mode") {
@@ -545,6 +543,7 @@ private struct SessionToolbarControl: View {
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .accessibilityLabel("Display Settings")
+        .help("Display Settings")
     }
 
     #endif
