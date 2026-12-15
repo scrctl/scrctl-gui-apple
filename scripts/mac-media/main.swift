@@ -36,6 +36,11 @@ while let length = readBytes(2) {
     packets += 1
     if playback { stats.receive(packet) }
     for (i, decoder) in decoders.enumerated() where selected == nil || selected == i {
+        defer {
+            if playback, selected == i, let request = decoder.pictureLossRequest() {
+                FileHandle.standardOutput.write(request)
+            }
+        }
         do {
             let start = DispatchTime.now().uptimeNanoseconds
             guard let pixel = try decoder.decode(authenticatedRTP: packet) else { continue }

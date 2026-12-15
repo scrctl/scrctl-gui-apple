@@ -1,6 +1,6 @@
 // Development-only macOS interoperability tool. Never link into an app target.
 // stdout in --pipe mode is binary: two length-prefixed offers, then (after
-// the two answers on stdin) the video SSRC and payload type. Network order.
+// the two answers on stdin) the video SSRC, payload type and local SSRC. Network order.
 #import <Foundation/Foundation.h>
 #import <arpa/inet.h>
 #import <dlfcn.h>
@@ -85,9 +85,12 @@ static int negotiate(BOOL local, BOOL tiled) {
             if (tiles.unsignedIntegerValue != (tiled ? 4 : 1)) return 8;
         }
         if (!local && i) {
+            uint32_t sender = htonl([[config valueForKey:@"localSSRC"] unsignedIntValue]);
+            if (!sender) return 6;
             uint32_t source = htonl(ssrc.unsignedIntValue);
             if (fwrite(&source, sizeof(source), 1, stdout) != 1 ||
-                fputc(pt.intValue | (tiled ? 128 : 0), stdout) == EOF || fflush(stdout)) return 4;
+                fputc(pt.intValue | (tiled ? 128 : 0), stdout) == EOF ||
+                fwrite(&sender, sizeof(sender), 1, stdout) != 1 || fflush(stdout)) return 4;
         }
     }
     return 0;

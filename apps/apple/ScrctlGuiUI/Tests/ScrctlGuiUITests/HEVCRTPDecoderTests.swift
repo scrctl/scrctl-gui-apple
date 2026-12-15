@@ -129,6 +129,20 @@ final class HEVCRTPDecoderTests: XCTestCase {
         XCTAssertEqual(bytes[1079 * snapshot.bytesPerRow], 255)
     }
 
+    func testPictureLossFeedbackRetriesAndRearms() {
+        var feedback = PictureLossFeedback()
+        let request = Data([4, 0, 0, 0, 0, 0, 0, 0])
+        XCTAssertNil(feedback.next(awaiting: true, now: 0))
+        XCTAssertNil(feedback.next(awaiting: false, now: 1))
+        XCTAssertEqual(feedback.next(awaiting: true, now: 2), request)
+        XCTAssertNil(feedback.next(awaiting: true, now: 500_000_001))
+        XCTAssertEqual(feedback.next(awaiting: true, now: 500_000_002), request)
+        XCTAssertEqual(feedback.next(awaiting: true, now: 1_000_000_002), request)
+        XCTAssertNil(feedback.next(awaiting: true, now: 2_000_000_002))
+        XCTAssertNil(feedback.next(awaiting: false, now: 2_000_000_003))
+        XCTAssertEqual(feedback.next(awaiting: true, now: 2_000_000_004), request)
+    }
+
     func testSparseStripPixelsAndRecoveryAtFragmentedIDR() throws {
         // Solid white and black 3840x544 IDRs generated with libx265.
         let config = ["QAEMAf//AWAAAAMAkAAAAwAAAwB4lZgJ", "QgEBAWAAAAMAkAAAAwAAAwB4oAHgIAiFllZpJMrwFoCAAAADAIAAAAyE", "RAHBcrRiQA=="]

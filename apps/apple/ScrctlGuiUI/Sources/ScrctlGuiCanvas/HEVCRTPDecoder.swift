@@ -37,6 +37,14 @@ public final class HEVCRTPDecoder {
         needsRandomAccess || (packetization == .fourStrips4K && stripImages.count != 4)
     }
 
+    private var feedback = PictureLossFeedback()
+
+    /// Poll on the serial decoder thread after each packet. No request for
+    /// ordinary fragment assembly, an unchanged screen or skipped strips.
+    public func pictureLossRequest() -> Data? {
+        feedback.next(awaiting: awaitingDesktop, now: DispatchTime.now().uptimeNanoseconds)
+    }
+
     /// The last sparse update may have no following timestamp. Flush on a
     /// brief idle period, never in the middle of a fragmented picture.
     public var hasPendingDesktop: Bool { dirty && stripImages.count == 4 && completed }
@@ -371,6 +379,28 @@ public final class HEVCRTPDecoder {
 
     private static func read32(_ bytes: [UInt8], at offset: Int) -> UInt32 {
         UInt32(read16(bytes, at: offset)) << 16 | UInt32(read16(bytes, at: offset + 2))
+    }
+}
+
+/// Private viewer-to-helper record. Limit retries across a single outage.
+/// Before the first reference picture, allow time for codec setup.
+struct PictureLossFeedback {
+    private var started = false
+    private var deadline: UInt64?
+    private var attempts = 0
+
+    mutating func next(awaiting: Bool, now: UInt64) -> Data? {
+        guard awaiting else {
+            started = true
+            deadline = nil
+            attempts = 0
+            return nil
+        }
+        if !started && deadline == nil { deadline = now &+ 500_000_000 }
+        guard attempts < 3, now >= (deadline ?? now) else { return nil }
+        attempts += 1
+        deadline = now &+ 500_000_000
+        return Data([4, 0, 0, 0, 0, 0, 0, 0])
     }
 }
 

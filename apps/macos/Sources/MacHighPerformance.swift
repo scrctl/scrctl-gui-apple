@@ -96,7 +96,8 @@ private enum DecodedPicture: @unchecked Sendable {
     case interrupted
 }
 
-private func consumeVideo(_ pipe: FileHandle, size mode: String, to frames: AsyncStream<DecodedPicture>.Continuation) {
+private func consumeVideo(_ pipe: FileHandle, size mode: String, feedback: @escaping @Sendable (Data) -> Void,
+                          to frames: AsyncStream<DecodedPicture>.Continuation) {
     defer { frames.finish(); try? pipe.close() }
     func next(_ n: Int) throws -> Data {
         var bytes = Data()
@@ -135,7 +136,9 @@ private func consumeVideo(_ pipe: FileHandle, size mode: String, to frames: Asyn
             let size = Int(count[0]) << 8 | Int(count[1])
             guard size >= 12 else { return }
             let bytes = try next(size)
-            guard let pixel = try? decoder.decode(authenticatedRTP: bytes) else {
+            let decoded = try? decoder.decode(authenticatedRTP: bytes)
+            if let request = decoder.pictureLossRequest() { feedback(request) }
+            guard let pixel = decoded else {
                 if hasDesktop && decoder.awaitingDesktop {
                     hasDesktop = false
                     if case .terminated = frames.yield(.interrupted) { return }
@@ -176,7 +179,12 @@ private final class HighPerformancePlayer {
     }
 
     func send(_ record: Data) {
-        guard controlling, let writer, record.count == 8 else { return }
+        guard controlling else { return }
+        write(record)
+    }
+
+    private func write(_ record: Data) {
+        guard let writer, record.count == 8 else { return }
         // Each record fits within PIPE_BUF. Never stall the UI or silently
         // drop a button release if a blocked child stops reading.
         let written = record.withUnsafeBytes { Darwin.write(writer.fileDescriptor, $0.baseAddress!, $0.count) }
@@ -210,17 +218,14 @@ private final class HighPerformancePlayer {
                 defer { record.resetBytes(in: 0..<record.count) }
                 try input.fileHandleForWriting.write(contentsOf: record)
             }
-            if personal {
-                let fd = input.fileHandleForWriting.fileDescriptor
-                guard fcntl(fd, F_SETNOSIGPIPE, 1) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
-                    failure = true
-                    return
-                }
-            } else {
-                try input.fileHandleForWriting.close()
+            // Guest sessions can send video feedback only. Core rejects input.
+            let fd = input.fileHandleForWriting.fileDescriptor
+            guard fcntl(fd, F_SETNOSIGPIPE, 1) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
+                failure = true
+                return
             }
             try process.run()
-            writer = personal ? input.fileHandleForWriting : nil
+            writer = input.fileHandleForWriting
             canControl = personal
         } catch { failure = true; return }
         child = process
@@ -229,7 +234,15 @@ private final class HighPerformancePlayer {
         running = true
         let (frames, continuation) = AsyncStream<DecodedPicture>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let source = output.fileHandleForReading
-        reader = Task.detached(priority: .userInitiated) { consumeVideo(source, size: target.size, to: continuation) }
+        let feedback: @Sendable (Data) -> Void = { [weak self, weak process] request in
+            Task { @MainActor in
+                guard let self, let process, self.child === process else { return }
+                self.write(request)
+            }
+        }
+        reader = Task.detached(priority: .userInitiated) {
+            consumeVideo(source, size: target.size, feedback: feedback, to: continuation)
+        }
         consumer = Task { [weak self] in
             for await picture in frames {
                 guard !Task.isCancelled, let self else { return }

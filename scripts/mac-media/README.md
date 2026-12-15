@@ -202,7 +202,20 @@ marker 800 in the second run did not restore video. These were deliberate
 local omissions, not measured network loss. Neither the filter nor the
 refresh trial is in the viewer. A separate synthetic test uses real HEVC
 black and white strips to verify seams, sparse reuse and recovery on the
-next complete fragmented IDR. There is no active video keyframe request.
+next complete fragmented IDR. Those initial runs predate active feedback.
+
+The ordered SSH path now requests a new random-access picture over
+SRTCP on loss of reference. In a follow-up, the test-only decoder
+filter dropped one strip after 150, 576 and 1,130 uploads in the same
+4K session. Each gap triggered a single PLI. Complete decode resumed
+after 98/165/52 ms and a changed frame number reached Metal upload
+after 110/168/58 ms. The same check with three single-picture losses
+at 1080p took 144/129/37 ms to decode and 151/131/41 ms to upload.
+Both runs finished with zero decode errors and restored the physical
+display. The filter was after authentication and is absent from the
+shipped sources. This does not measure actual screen presentation or
+simulate network reordering. The standalone playback test shares the
+GUI decoder, but exercises its own pipe to the helper.
 
 ### Development GUI
 
