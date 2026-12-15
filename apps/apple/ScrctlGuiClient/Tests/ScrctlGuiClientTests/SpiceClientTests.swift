@@ -53,6 +53,27 @@ final class SpiceClientTests: XCTestCase {
                                "2 文件.txt 0", "2 finish", "3 文件.txt 0", "3 finish", "3 cancel"])
     }
 
+    func testViewerFileOpenedByURLOrPickerRequiresLocalBoundedVV() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("pve-spice (1).VV")
+        let data = Data("[virt-viewer]\ntype=spice\nhost=vm.invalid\ntls-port=6301\npassword=sample\n".utf8)
+        try data.write(to: file)
+        let request = try SpiceFileRequest.read(file)
+        XCTAssertEqual(request.profile.host, "vm.invalid")
+        XCTAssertNotEqual(request.id, try SpiceFileRequest.read(file).id)
+        XCTAssertThrowsError(try SpiceFileRequest.read(URL(string: "https://vm.invalid/test.vv")!))
+        let link = directory.appendingPathComponent("link.vv")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        XCTAssertThrowsError(try SpiceFileRequest.read(link))
+        let text = directory.appendingPathComponent("config.txt")
+        try data.write(to: text)
+        XCTAssertThrowsError(try SpiceFileRequest.read(text))
+        try (data + Data(repeating: 0x20, count: 256 * 1024)).write(to: file)
+        XCTAssertThrowsError(try SpiceFileRequest.read(file))
+    }
+
     func testFileCreatesOnlyAnEphemeralProfile() throws {
         let file = "[virt-viewer]\ntype=spice\nhost=desktop.invalid\ntls-port=6301\npassword=sample-secret\n"
         let request = try SpiceFileRequest(contents: Data(file.utf8))

@@ -21,11 +21,21 @@ public struct SpiceFileRequest: Identifiable, Sendable {
         )
     }
 
+    // Other viewers may register the same extension under a different UTI.
+    static var documentTypes: [UTType] {
+        let declared = UTType(importedAs: "org.virt-viewer.vv")
+        guard let resolved = UTType(filenameExtension: "vv"), resolved != declared, !resolved.isDynamic else {
+            return [declared]
+        }
+        return [declared, resolved]
+    }
+
     static func read(_ url: URL) throws -> Self {
         guard url.isFileURL, url.pathExtension.lowercased() == "vv" else { throw CocoaError(.fileReadUnsupportedScheme) }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+        let properties = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard properties.isRegularFile == true, properties.isSymbolicLink != true else {
             throw CocoaError(.fileReadCorruptFile)
         }
         let handle = try FileHandle(forReadingFrom: url)
@@ -59,7 +69,7 @@ public struct SpiceFileImport: ViewModifier {
             .onOpenURL { url in
                 if url.isFileURL { load(url) } else { openLink(url) }
             }
-            .fileImporter(isPresented: $selecting, allowedContentTypes: [UTType(importedAs: "org.virt-viewer.vv")]) { result in
+            .fileImporter(isPresented: $selecting, allowedContentTypes: SpiceFileRequest.documentTypes) { result in
                 if case .success(let url) = result { load(url) }
             }
             .alert("Open SPICE connection?", isPresented: Binding(
