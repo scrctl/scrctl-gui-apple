@@ -401,7 +401,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             if Task.isCancelled || finished { throw CancellationError() }
             if case let ScrctlGuiCore.SessionFailure.Session(kind, reason) = error {
                 if viewer != nil && (kind == .authenticationFailed || kind == .closed) {
-                    throw RemoteSessionFailure(kind: .protocolViolation, reason: NSLocalizedString(
+                    throw RemoteSessionFailure(kind: .unknown, reason: NSLocalizedString(
                         "Download a fresh .vv file and open it again.", comment: "Expired SPICE connection"))
                 }
                 throw RemoteSessionFailure(kind: kind.remoteKind, reason: reason)
