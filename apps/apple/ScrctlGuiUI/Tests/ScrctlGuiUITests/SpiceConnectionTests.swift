@@ -15,7 +15,7 @@ final class SpiceConnectionTests: XCTestCase {
         return profile
     }
 
-    func testProxmoxLibraryRequiresRealmAndSelectionAndStoresOnlyMetadata() throws {
+    func testProxmoxLibraryDefaultsToPAMAndStoresOnlyMetadata() throws {
         var profile = proxmoxProfile()
         XCTAssertTrue(profile.usesSpice)
         XCTAssertTrue(profile.isValid)
@@ -32,7 +32,12 @@ final class SpiceConnectionTests: XCTestCase {
         XCTAssertFalse(json.lowercased().contains("ticket"))
         XCTAssertEqual(ConnectionStore(fileURL: file, seedDemoData: false).connection(id: profile.id), profile.normalized())
         XCTAssertNotEqual(store.resolveLink(URL(string: "vnc://cluster.invalid:8006")!)?.id, profile.id)
-        profile.username = "alice"
+        profile.username = " root "
+        XCTAssertEqual(ProxmoxAccount(profile)?.username, "root@pam")
+        XCTAssertEqual(profile.normalized().username, "root@pam")
+        profile.username = "alice@custom"
+        XCTAssertEqual(profile.normalized().username, "alice@custom")
+        profile.username = "alice@"
         XCTAssertFalse(profile.isValid)
         profile.username = "alice@pam"
         profile.proxmoxVMID = nil

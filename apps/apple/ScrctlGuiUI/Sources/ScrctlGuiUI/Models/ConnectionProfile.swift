@@ -348,7 +348,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     public var endpoint: String {
         if usesProxmox {
             let vm = proxmoxVMID.map { " · VM \($0)" } ?? ""
-            return "Proxmox VE · \(host):\(connectionPort)\(vm)"
+            return "PVE\(vm) · \(host):\(connectionPort)"
         }
         if usesSpice { return "SPICE TLS · \(host):\(connectionPort)" }
         return port == 5900 ? host : "\(host):\(port)"
@@ -381,6 +381,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         copy.port = min(max(port, 1), 65535)
         copy.spiceCAPEM = protocolKind == .spice ? normalizedSpiceCA : nil
         if usesProxmox {
+            copy.username = ProxmoxAccount.qualifiedUser(username)
             copy.proxmoxPort = connectionPort
             copy.spiceTLSPort = nil
             copy.authentication = .none

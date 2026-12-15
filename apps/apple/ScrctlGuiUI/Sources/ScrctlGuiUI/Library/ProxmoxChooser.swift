@@ -65,12 +65,18 @@ struct ProxmoxChooser: View {
                         draft.username = value
                     }
                 }
-            ), prompt: Text(verbatim: "user@realm"))
+            ), prompt: Text(verbatim: "root@pam"))
             .textContentType(.username)
             .autocorrectionDisabled()
             #if os(iOS)
             .textInputAutocapitalization(.never)
             #endif
+            if !draft.username.isEmpty && !draft.username.contains("@") {
+                LabeledContent("Login Account") {
+                    Text(verbatim: ProxmoxAccount.qualifiedUser(draft.username))
+                        .foregroundStyle(.secondary)
+                }
+            }
             if !signedIn {
                 SecureField("Password", text: $lookup.password)
                     .textContentType(.password)
@@ -119,7 +125,7 @@ struct ProxmoxChooser: View {
             Text("Proxmox VE")
         } footer: {
             if !signedIn {
-                Text("Include the realm in your user name, for example user@pam. Your password is not saved.")
+                Text("Linux PAM is the default. For other realms, enter the full account, such as user@pve. Your password is not saved.")
                 Text("Two-factor authentication is not supported yet.")
             }
         }

@@ -10,9 +10,14 @@ struct ProxmoxAccount: Hashable, Sendable {
     let username: String
     let fingerprint: String?
 
+    static func qualifiedUser(_ input: String) -> String {
+        let user = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        return user.isEmpty || user.contains("@") ? user : user + "@pam"
+    }
+
     init?(_ profile: ConnectionProfile) {
         let host = profile.trimmedHost
-        let user = profile.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let user = Self.qualifiedUser(profile.username)
         guard profile.usesProxmox, !host.isEmpty, !host.contains(where: \.isWhitespace),
               host.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\?#@")) == nil,
               let port = UInt16(exactly: profile.connectionPort), port > 0,

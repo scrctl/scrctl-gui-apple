@@ -651,7 +651,8 @@
 "Loading virtual machines…" = "正在获取虚拟机列表…";
 "Refresh Virtual Machines" = "刷新虚拟机列表";
 "Sign In and Choose a VM" = "登录并选择虚拟机";
-"Include the realm in your user name, for example user@pam. Your password is not saved." = "用户名需包含认证域，例如 user@pam。不会保存密码。";
+"Linux PAM is the default. For other realms, enter the full account, such as user@pve. Your password is not saved." = "默认使用 Linux PAM。其他认证域请填写完整账号，例如 user@pve。不会保存密码。";
+"Login Account" = "登录账号";
 "No QEMU virtual machines are visible to this account." = "当前账户下没有可见的 QEMU 虚拟机。";
 "Virtual Machine" = "虚拟机";
 "Choose a VM" = "选择虚拟机";
