@@ -2,6 +2,14 @@ import XCTest
 @testable import ScrctlGuiUI
 
 final class TCPReceiveSampleTests: XCTestCase {
+    func testLivePauseSnapshotTakesPriorityOverLastModeEvent() {
+        XCTAssertEqual(DiagnosticsUpdateState(mode: .live, livePaused: true), .draining)
+        XCTAssertEqual(DiagnosticsUpdateState(mode: .onDemand, livePaused: false), .live)
+        XCTAssertEqual(DiagnosticsUpdateState(mode: .onDemand, livePaused: nil), .onDemand)
+        XCTAssertEqual(DiagnosticsUpdateState(mode: .live, livePaused: nil), .live)
+        XCTAssertEqual(DiagnosticsUpdateState(mode: nil, livePaused: nil), .unknown)
+    }
+
     func testBacklogUsesThisIntervalsReadSpeedAndRoundsUpToMilliseconds() {
         XCTAssertEqual(TCPReceiveSample(pendingBytes: 450_000, bytesPerSecond: 2_000_000).estimatedDrainMilliseconds, 225)
         XCTAssertEqual(TCPReceiveSample(pendingBytes: 1, bytesPerSecond: 2_000_000).estimatedDrainMilliseconds, 1)

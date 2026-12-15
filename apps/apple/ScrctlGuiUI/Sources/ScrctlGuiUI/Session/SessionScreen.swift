@@ -120,7 +120,7 @@ public struct SessionScreen: View {
         .background(Theme.Colors.canvas)
         .overlay(alignment: .topLeading) {
             if showsDiagnostics, let session = model.diagnosticsSession, model.state.isConnected {
-                SessionDiagnosticsPanel(session: session, renderer: model.renderer)
+                SessionDiagnosticsPanel(session: session, renderer: model.renderer, mode: model.frameUpdateMode)
                     .padding(8)
                     .allowsHitTesting(false)
             }

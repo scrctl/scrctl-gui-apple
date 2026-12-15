@@ -16,9 +16,36 @@ struct TCPReceiveSample {
     }
 }
 
+enum DiagnosticsUpdateState: Equatable {
+    case draining, live, onDemand, unknown
+
+    init(mode: FrameUpdateMode?, livePaused: Bool?) {
+        if let livePaused {
+            self = livePaused ? .draining : .live
+            return
+        }
+        switch mode {
+        case .live: self = .live
+        case .onDemand: self = .onDemand
+        case nil: self = .unknown
+        }
+    }
+
+    var label: LocalizedStringKey {
+        switch self {
+        case .draining: "Push paused · draining backlog"
+        case .live: "Live Streaming"
+        case .onDemand: "On-Demand Frames"
+        case .unknown: "Unknown"
+        }
+    }
+}
+
 struct SessionDiagnosticsPanel: View {
     let session: any RemoteSessionProtocol
     let renderer: RemoteCanvasRenderer
+    let mode: FrameUpdateMode?
+    var detailed = true
 
     @State private var received: Double?
     @State private var published: Double?
@@ -27,33 +54,33 @@ struct SessionDiagnosticsPanel: View {
     @State private var replaced: Double?
     @State private var tcp: TCPReceiveSample?
     @State private var coalesced: Double?
-    @State private var livePauseCount: UInt64?
-    @State private var livePaused = false
-    @State private var recentPixelEncodings: [String]?
+    @State private var snapshot: FrameDiagnosticsSnapshot?
 
     var body: some View {
+        let status = DiagnosticsUpdateState(mode: mode, livePaused: snapshot?.livePaused)
         VStack(alignment: .leading, spacing: 3) {
-            Text("Debug information").font(.caption.weight(.semibold))
-            row("Pixel encodings (last 1 s)", value: recentPixelEncodings.map {
-                $0.isEmpty ? String(localized: "No pixel updates") : $0.joined(separator: ", ")
-            })
-            row("Received RFB updates/s", value: rate(received))
-            row("Core updates published/s", value: rate(published))
-            row("Distinct frames presented/s", value: rate(presented))
-            row("Frame gaps (100, 500] ms", value: intervals?.longCount.formatted())
+            HStack(spacing: 8) {
+                Text("Debug information")
+                Text(status.label).foregroundStyle(status == .draining ? Color.accentColor : Color.primary)
+            }
+            .font(.caption.weight(.semibold))
+            row("Receive queue (TCP)", value: tcp?.pendingBytes.map { byteSize(Double($0)) })
+            row("Estimated TCP drain (ms)", value: tcp?.estimatedDrainMilliseconds?.formatted())
             row("Max frame gap (≤500 ms)", value: intervals?.maximumMilliseconds.map {
                 "\($0.formatted(.number.precision(.fractionLength(0...1)))) ms"
             })
-            row("Receive speed", value: tcp?.bytesPerSecond.map { "\(byteSize($0))/s" })
-            row("Receive queue (TCP)", value: tcp?.pendingBytes.map { byteSize(Double($0)) })
-            row("Estimated TCP drain (ms)", value: tcp?.estimatedDrainMilliseconds?.formatted())
-            row("Core updates coalesced/s", value: rate(coalesced))
-            row("Updates replaced before presentation/s", value: rate(replaced))
-            if let livePauseCount {
-                row("Push pauses (count)", value: livePauseCount.formatted())
-            }
-            if livePaused {
-                Text("Push paused · draining backlog").foregroundStyle(Color.accentColor)
+            row("Frame gaps (100, 500] ms", value: intervals?.longCount.formatted())
+            row("Screen changes/s (not source FPS)", value: rate(presented))
+            if detailed {
+                row("Push pauses this connection", value: snapshot?.livePauseCount.formatted())
+                row("Receive speed", value: tcp?.bytesPerSecond.map { "\(byteSize($0))/s" })
+                row("Pixel encodings (last 1 s)", value: (snapshot?.recentPixelEncodings).map {
+                    $0.isEmpty ? String(localized: "No pixel updates") : $0.joined(separator: ", ")
+                })
+                row("Received RFB updates/s", value: rate(received))
+                row("Core updates published/s", value: rate(published))
+                row("Core updates coalesced/s", value: rate(coalesced))
+                row("Updates replaced before presentation/s", value: rate(replaced))
             }
         }
         .font(.caption2.monospacedDigit())
@@ -90,7 +117,8 @@ struct SessionDiagnosticsPanel: View {
         let clock = ContinuousClock()
         var previous = await session.frameDiagnostics()
         var previousTime = clock.now
-        var pauseBaseline = previous?.livePauseCount
+        snapshot = previous
+        tcp = TCPReceiveSample(pendingBytes: previous?.pendingTcpBytes, bytesPerSecond: nil)
         var previousPresented = renderer.distinctPresentedUpdates
         var previousReplaced = renderer.replacedFrameUpdates
         while !Task.isCancelled {
@@ -111,17 +139,7 @@ struct SessionDiagnosticsPanel: View {
             intervals = renderer.takePresentationIntervals()
             replaced = perSecond(currentReplaced, previousReplaced)
             coalesced = perSecond(current?.coalescedUpdates, previous?.coalescedUpdates)
-            livePaused = current?.livePaused == true
-            recentPixelEncodings = current?.recentPixelEncodings
-            if let current {
-                let count = current.livePauseCount
-                let base = min(pauseBaseline ?? count, count)
-                pauseBaseline = base
-                let pauses = count - base
-                livePauseCount = current.livePaused != nil || pauses > 0 ? pauses : nil
-            } else {
-                livePauseCount = nil
-            }
+            snapshot = current
             tcp = TCPReceiveSample(
                 pendingBytes: current?.pendingTcpBytes,
                 bytesPerSecond: perSecond(current?.receivedBytes, previous?.receivedBytes)

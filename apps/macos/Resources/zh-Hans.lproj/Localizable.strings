@@ -531,7 +531,7 @@
 "Debug information" = "调试信息";
 "Received RFB updates/s" = "收到的 RFB 更新/秒";
 "Core updates published/s" = "Core 发布更新/秒";
-"Distinct frames presented/s" = "实际呈现的不同画面（帧/秒）";
+"Screen changes/s (not source FPS)" = "画面变化/秒（非源视频帧率）";
 "Frame gaps (100, 500] ms" = "呈现间隔 (100, 500] 毫秒（次）";
 "Max frame gap (≤500 ms)" = "最大呈现间隔（≤500 毫秒）";
 "Receive speed" = "接收速度";
@@ -539,7 +539,7 @@
 "Estimated TCP drain (ms)" = "预计读完 TCP 队列（毫秒）";
 "Core updates coalesced/s" = "Core 合并更新（次/秒）";
 "Updates replaced before presentation/s" = "呈现前被替换的更新（次/秒）";
-"Push pauses (count)" = "推流暂停（次）";
+"Push pauses this connection" = "推流暂停（本次连接累计）";
 "Push paused · draining backlog" = "推流已暂停，正在排空积压";
 "Pixel encodings (last 1 s)" = "画面编码（近 1 秒）";
 "No pixel updates" = "无像素更新";
