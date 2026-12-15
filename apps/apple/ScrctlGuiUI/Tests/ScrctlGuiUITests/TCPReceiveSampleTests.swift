@@ -3,6 +3,20 @@ import XCTest
 @testable import ScrctlGuiUI
 
 final class TCPReceiveSampleTests: XCTestCase {
+    func testManualPanelCornerOverridesAutomaticPlacementAndFitsAfterRotation() {
+        func point(_ position: DiagnosticsPanelLayout.Position, _ width: CGFloat = 360) -> CGPoint {
+            DiagnosticsPanelLayout.origin(
+                panel: CGSize(width: 160, height: 100), in: CGSize(width: width, height: 600),
+                image: nil, position: position
+            )
+        }
+        XCTAssertEqual(point(.topLeft), .zero)
+        XCTAssertEqual(point(.topRight), CGPoint(x: 200, y: 0))
+        XCTAssertEqual(point(.bottomLeft), CGPoint(x: 0, y: 500))
+        XCTAssertEqual(point(.bottomRight), CGPoint(x: 200, y: 500))
+        XCTAssertEqual(point(.bottomRight, 140), CGPoint(x: 0, y: 500))
+    }
+
     func testPanelPrefersLetterboxSpaceAndFallsBackToLeastOverlap() {
         let viewport = CGSize(width: 360, height: 600)
         let panel = CGSize(width: 160, height: 100)

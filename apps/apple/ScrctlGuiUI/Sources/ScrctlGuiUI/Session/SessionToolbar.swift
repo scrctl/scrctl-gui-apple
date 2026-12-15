@@ -22,6 +22,7 @@ struct SessionToolbar: View {
     var showsDiagnostics = false
     var onToggleDiagnostics: () -> Void = {}
     @Binding var detailedDiagnostics: Bool
+    @Binding var diagnosticsPosition: DiagnosticsPanelLayout.Position
 
     #if os(iOS)
     private let buttonSize: CGFloat = 44
@@ -145,6 +146,20 @@ struct SessionToolbar: View {
                     .labelsHidden()
                     .accessibilityLabel("Debug panel detail")
                     .padding(.vertical, 4)
+                    LabeledContent("Panel position") {
+                        Picker("Panel position", selection: $diagnosticsPosition) {
+                            Text("Automatic").tag(DiagnosticsPanelLayout.Position.automatic)
+                            Text("Top Left").tag(DiagnosticsPanelLayout.Position.topLeft)
+                            Text("Top Right").tag(DiagnosticsPanelLayout.Position.topRight)
+                            Text("Bottom Left").tag(DiagnosticsPanelLayout.Position.bottomLeft)
+                            Text("Bottom Right").tag(DiagnosticsPanelLayout.Position.bottomRight)
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .accessibilityLabel("Panel position")
+                    }
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
                 }
                 displayHeading("Scaling")
                 displayRow("Scale to Fit", icon: "arrow.down.right.and.arrow.up.left") { model.zoomToFit() }

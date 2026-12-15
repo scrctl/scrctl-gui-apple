@@ -35,6 +35,7 @@ public struct SessionScreen: View {
     @State private var isFullscreen = false
     @State private var showsDiagnostics = false
     @State private var detailedDiagnostics = false
+    @State private var diagnosticsPosition: DiagnosticsPanelLayout.Position = .automatic
 
     #if os(macOS)
     @FocusState private var keyboardFocused: Bool
@@ -123,7 +124,9 @@ public struct SessionScreen: View {
             if showsDiagnostics, let session = model.diagnosticsSession, model.state.isConnected {
                 #if os(iOS)
                 GeometryReader { proxy in
-                    DiagnosticsPanelLayout(image: model.displayedImageRect(in: proxy.size)) {
+                    DiagnosticsPanelLayout(
+                        image: model.displayedImageRect(in: proxy.size), position: diagnosticsPosition
+                    ) {
                         SessionDiagnosticsPanel(
                             session: session, renderer: model.renderer,
                             mode: model.frameUpdateMode, detailed: detailedDiagnostics
@@ -628,7 +631,8 @@ public struct SessionScreen: View {
             onToggleFullscreen: { isFullscreen.toggle() },
             showsDiagnostics: showsDiagnostics,
             onToggleDiagnostics: { showsDiagnostics.toggle() },
-            detailedDiagnostics: $detailedDiagnostics
+            detailedDiagnostics: $detailedDiagnostics,
+            diagnosticsPosition: $diagnosticsPosition
         )
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
             guard toolbarSize != size else { return }

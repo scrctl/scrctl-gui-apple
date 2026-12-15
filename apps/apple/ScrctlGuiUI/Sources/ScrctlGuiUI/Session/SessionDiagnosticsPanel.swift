@@ -44,7 +44,12 @@ enum DiagnosticsUpdateState: Equatable {
 /// Use the same toolbar-free coordinate space as the mobile canvas. Measure the
 /// panel in place so changing detail or zoom never restarts its sampling task.
 struct DiagnosticsPanelLayout: Layout {
+    enum Position: Hashable, Sendable {
+        case automatic, topLeft, topRight, bottomLeft, bottomRight
+    }
+
     let image: CGRect?
+    var position: Position = .automatic
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
@@ -53,15 +58,26 @@ struct DiagnosticsPanelLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let panel = subviews.first else { return }
         let available = ProposedViewSize(bounds.size)
-        let offset = Self.origin(panel: panel.sizeThatFits(available), in: bounds.size, image: image)
+        let offset = Self.origin(
+            panel: panel.sizeThatFits(available), in: bounds.size, image: image, position: position
+        )
         panel.place(at: CGPoint(x: bounds.minX + offset.x, y: bounds.minY + offset.y),
                     anchor: .topLeading, proposal: available)
     }
 
-    nonisolated static func origin(panel: CGSize, in area: CGSize, image: CGRect?) -> CGPoint {
-        guard let image else { return .zero }
+    nonisolated static func origin(
+        panel: CGSize, in area: CGSize, image: CGRect?, position: Position = .automatic
+    ) -> CGPoint {
         let right = max(0, area.width - panel.width)
         let bottom = max(0, area.height - panel.height)
+        switch position {
+        case .topLeft: return .zero
+        case .topRight: return CGPoint(x: right, y: 0)
+        case .bottomLeft: return CGPoint(x: 0, y: bottom)
+        case .bottomRight: return CGPoint(x: right, y: bottom)
+        case .automatic: break
+        }
+        guard let image else { return .zero }
         var best = CGPoint.zero
         var smallest = CGFloat.infinity
         for point in [CGPoint.zero, CGPoint(x: right, y: 0),
