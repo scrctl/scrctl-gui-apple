@@ -58,6 +58,13 @@ struct HPInputSurface: NSViewRepresentable {
     final class Surface: NSView {
         var geometry = HPInputGeometry("720p")
         var send: ((Data) -> Void)?
+        // Screen Sharing account events use Mac button order (left,
+        // right, other), unlike the standard RFB left/middle/right mask.
+        private enum Button {
+            static let left: UInt8 = 1
+            static let right: UInt8 = 2
+            static let middle: UInt8 = 4
+        }
         private var held: [Int: UInt8] = [:]
         private var mask: UInt8 { held.values.reduce(0, |) }
         private var keys = Set<UInt16>()
@@ -115,9 +122,9 @@ struct HPInputSurface: NSViewRepresentable {
             guard let point = position(event) else { return }
             window?.makeFirstResponder(self)
             switch button(event) {
-            case 0: held[0] = event.modifierFlags.contains(.control) ? 4 : 1
-            case 1: held[1] = 4
-            case 2: held[2] = 2
+            case 0: held[0] = event.modifierFlags.contains(.control) ? Button.right : Button.left
+            case 1: held[1] = Button.right
+            case 2: held[2] = Button.middle
             default: return
             }
             send?(HPInputRecord.pointer(point, mask: mask))

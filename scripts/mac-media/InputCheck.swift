@@ -41,7 +41,13 @@ private enum InputCheck {
         surface.mouseUp(with: mouse(.leftMouseUp, 1000, 0))
         precondition(records == [Data([1,1,7,128,4,56,0,0]), Data([1,1,14,255,8,111,0,0]), Data([1,0,14,255,8,111,0,0])])
         surface.rightMouseDown(with: mouse(.rightMouseDown, 480, 300))
-        precondition(records.last == Data([1,4,7,128,4,56,0,0]))
+        precondition(records.last == Data([1,2,7,128,4,56,0,0]))
+        surface.rightMouseUp(with: mouse(.rightMouseUp, 480, 300))
+        precondition(records.last == Data([1,0,7,128,4,56,0,0]))
+        surface.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: CGPoint(x: 480, y: 300),
+            modifierFlags: [.control], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1)!)
+        precondition(records.last == Data([1,2,7,128,4,56,0,0]))
         let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                    windowNumber: window.windowNumber, context: nil, characters: "a",
                                    charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
@@ -51,7 +57,7 @@ private enum InputCheck {
         precondition(records.last == HPInputRecord.release)
         let count = records.count
         surface.keyUp(with: down)
-        surface.rightMouseUp(with: mouse(.rightMouseUp, 480, 300))
+        surface.mouseUp(with: mouse(.leftMouseUp, 480, 300))
         surface.releaseAll()
         precondition(records.count == count)
         precondition(HPInputRecord.pointer((100, 200), mask: 2, dx: -50, dy: 1) == Data([1,2,0,100,0,200,224,1]))
