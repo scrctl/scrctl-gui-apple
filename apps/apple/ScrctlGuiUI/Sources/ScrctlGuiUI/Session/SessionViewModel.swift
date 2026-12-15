@@ -190,7 +190,9 @@ public final class SessionViewModel {
     private(set) var spiceMouseAbsolute: Bool?
     private(set) var canUseSpiceAbsolute = false
     private(set) var canUseSpiceRelative = false
-    var mouseCaptured = false
+    var mouseReleaseKey: MouseReleaseKey?
+    var mouseCaptured: Bool { mouseReleaseKey != nil }
+    public var mouseReleaseHint: String? { mouseReleaseKey?.hint }
 
     var usesRelativeMouse: Bool {
         spiceMouseAbsolute == false && state.isConnected && !isObserving

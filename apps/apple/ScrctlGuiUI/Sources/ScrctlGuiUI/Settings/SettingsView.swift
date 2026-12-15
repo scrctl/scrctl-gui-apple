@@ -17,6 +17,7 @@ public struct SettingsView: View {
     @State private var editingToolbar = false
     #if os(macOS)
     @State private var managingSshKeys = false
+    @AppStorage(MouseReleaseKey.preference) private var mouseReleaseKey = MouseReleaseKey.fallback
     #endif
 
     public init(appVersion: String = "1.0", buildVersion: String? = nil) {
@@ -92,6 +93,20 @@ public struct SettingsView: View {
                     Text("Hardware decoding is unavailable on this device.")
                 }
             }
+
+            #if os(macOS)
+            Section {
+                Picker("Release Mouse", selection: $mouseReleaseKey) {
+                    ForEach(MouseReleaseKey.allCases, id: \.self) { key in
+                        Text(verbatim: key.title).tag(key)
+                    }
+                }
+            } header: {
+                Text("SPICE Mouse")
+            } footer: {
+                Text("In relative mode, click the remote display to capture the mouse. Press and release the selected key by itself to release it.")
+            }
+            #endif
 
             Section {
                 Toggle("Show Toolbar on Launch", isOn: $settings.settings.showToolbarOnLaunch)

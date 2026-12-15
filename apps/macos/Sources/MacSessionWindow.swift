@@ -30,7 +30,7 @@ struct MacSessionWindow: View {
                     dismissWindow()
                 }
                 .background(SessionWindowCloseGuard(model: model))
-                .navigationTitle(model.profile.name)
+                .navigationTitle(model.mouseReleaseHint.map { "\(model.profile.name) — \($0)" } ?? model.profile.name)
                 .navigationSubtitle(model.profile.endpoint)
                 .focusedSceneValue(\.sessionCommands, commands(for: model))
             } else if Self.pending[route.profileID] != nil || store.connection(id: route.profileID) != nil {

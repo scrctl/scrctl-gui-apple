@@ -64,6 +64,24 @@ final class RemoteMouseTests: XCTestCase {
         XCTAssertEqual(recorded, expected)
     }
 
+    func testSpiceMouseReleaseKey() {
+        XCTAssertEqual(MouseReleaseKey.fallback, .rightOption)
+        for key in [MouseReleaseKey.rightOption, .rightCommand, .rightControl] {
+            var gesture = MouseReleaseGesture(key)
+            XCTAssertFalse(gesture.matches(.flagsChanged, code: key.code, flags: key.flag))
+            XCTAssertFalse(gesture.matches(.keyDown, code: 0, flags: key.flag))
+            XCTAssertFalse(gesture.matches(.flagsChanged, code: key.code, flags: []))
+            XCTAssertFalse(gesture.matches(.flagsChanged, code: key.code, flags: key.flag))
+            XCTAssertTrue(gesture.matches(.flagsChanged, code: key.code, flags: []))
+        }
+        var option = MouseReleaseGesture(.rightOption)
+        XCTAssertFalse(option.matches(.flagsChanged, code: 58, flags: .option))
+        XCTAssertFalse(option.matches(.flagsChanged, code: 58, flags: []))
+        XCTAssertFalse(option.matches(.keyDown, code: 53, flags: []))
+        var escape = MouseReleaseGesture(.escape)
+        XCTAssertTrue(escape.matches(.keyDown, code: 53, flags: []))
+    }
+
     func testSpiceMouseCaptureAndRenegotiation() async throws {
         let profile = ConnectionProfile(name: "spice", host: "desktop.test", protocolKind: .spice)
         let (model, recorder) = try await connected(profile: profile)

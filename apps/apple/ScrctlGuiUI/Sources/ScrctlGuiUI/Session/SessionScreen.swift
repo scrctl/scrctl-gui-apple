@@ -317,8 +317,7 @@ public struct SessionScreen: View {
             RemoteMouseSurface(model: model, size: proxy.size, focusKeyboard: focusHardwareKeyboard)
                 .overlay(alignment: .top) {
                     if model.usesRelativeMouse {
-                        Text(model.mouseCaptured ? LocalizedStringKey("Press Esc to release the mouse")
-                             : LocalizedStringKey("Click to capture the mouse"))
+                        Text(verbatim: model.mouseReleaseHint ?? NSLocalizedString("Click to capture the mouse", comment: "Mouse capture"))
                             .font(.callout)
                             .padding(.horizontal, 12).padding(.vertical, 6)
                             .background(.regularMaterial, in: Capsule())

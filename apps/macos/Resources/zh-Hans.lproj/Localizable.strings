@@ -609,5 +609,10 @@
 "SPICE Mouse" = "SPICE 鼠标";
 "Absolute Position" = "绝对定位";
 "Relative Motion" = "相对移动";
-"Press Esc to release the mouse" = "按 Esc 释放鼠标";
+"Right Option" = "右 Option";
+"Right Command" = "右 Command";
+"Right Control" = "右 Control";
+"Release Mouse" = "释放鼠标快捷键";
+"Press %@ to release the mouse" = "按 %@ 释放鼠标";
+"In relative mode, click the remote display to capture the mouse. Press and release the selected key by itself to release it." = "相对模式下，点击远程画面捕获鼠标。单独按下并松开所选按键即可释放。";
 "Click to capture the mouse" = "点击画面捕获鼠标";

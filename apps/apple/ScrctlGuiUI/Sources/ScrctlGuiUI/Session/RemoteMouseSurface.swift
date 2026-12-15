@@ -2,6 +2,68 @@
 import AppKit
 import SwiftUI
 
+enum MouseReleaseKey: String, CaseIterable {
+    case rightOption, rightCommand, rightControl, escape
+
+    static let preference = "spice.mouseReleaseKey"
+    static let fallback = Self.rightOption
+    static var current: Self {
+        Self(rawValue: UserDefaults.standard.string(forKey: preference) ?? "") ?? fallback
+    }
+
+    var title: String {
+        switch self {
+        case .rightOption: NSLocalizedString("Right Option", comment: "Mouse capture release key")
+        case .rightCommand: NSLocalizedString("Right Command", comment: "Mouse capture release key")
+        case .rightControl: NSLocalizedString("Right Control", comment: "Mouse capture release key")
+        case .escape: "Esc"
+        }
+    }
+
+    var hint: String {
+        String(format: NSLocalizedString("Press %@ to release the mouse", comment: "Mouse capture"), title)
+    }
+
+    var code: UInt16 {
+        switch self {
+        case .rightOption: 61
+        case .rightCommand: 54
+        case .rightControl: 62
+        case .escape: 53
+        }
+    }
+
+    var flag: NSEvent.ModifierFlags {
+        switch self {
+        case .rightOption: .option
+        case .rightCommand: .command
+        case .rightControl: .control
+        case .escape: []
+        }
+    }
+}
+
+// Only a standalone press/release counts. Preserve modifier chords and
+// distinguish the physical right key even when both sides share one flag.
+struct MouseReleaseGesture {
+    let key: MouseReleaseKey
+    private var armed = false
+
+    init(_ key: MouseReleaseKey) { self.key = key }
+
+    mutating func matches(_ type: NSEvent.EventType, code: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
+        let modifiers = flags.intersection([.shift, .control, .option, .command, .function])
+        if key == .escape { return type == .keyDown && code == key.code && modifiers.isEmpty }
+        guard type == .flagsChanged, code == key.code else {
+            armed = false
+            return false
+        }
+        let release = armed && modifiers.isEmpty
+        armed = modifiers == key.flag
+        return release
+    }
+}
+
 struct RemoteMouseSurface: NSViewRepresentable {
     let model: SessionViewModel
     let size: CGSize
@@ -134,7 +196,8 @@ final class RemoteMouseInput {
     private var wheelRemainder = CGSize.zero
 
     private var remainder = CGPoint.zero
-    private var escapeMonitor: Any?
+    private var releaseMonitor: Any?
+    private var releaseGesture: MouseReleaseGesture?
     // Keep AppKit cursor ownership balanced even on a focus or mode change.
     var setSystemCapture: (Bool) -> Bool = { capture in
         let ok = CGAssociateMouseAndMouseCursorPosition(capture ? 0 : 1) == .success
@@ -156,13 +219,23 @@ final class RemoteMouseInput {
             NSSound.beep()
             return
         }
-        model.mouseCaptured = true
-        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard event.keyCode == 53, let self else { return event }
-            MainActor.assumeIsolated { self.cancel() }
-            return nil
+        let key = MouseReleaseKey.current
+        model.mouseReleaseKey = key
+        releaseGesture = MouseReleaseGesture(key)
+        releaseMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+        ) { [weak self] event in
+            let type = event.type
+            let code: UInt16 = type == .keyDown || type == .flagsChanged ? event.keyCode : 0
+            let flags = event.modifierFlags
+            let release = MainActor.assumeIsolated {
+                guard let self, self.releaseGesture?.matches(type, code: code, flags: flags) == true else { return false }
+                self.cancel()
+                return true
+            }
+            return release && type == .keyDown ? nil : event
         }
-        if escapeMonitor == nil { cancel() }
+        if releaseMonitor == nil { cancel() }
     }
 
     private var mask: UInt8 {
@@ -217,9 +290,9 @@ final class RemoteMouseInput {
     }
 
     func cancel() {
-        if let escapeMonitor {
-            NSEvent.removeMonitor(escapeMonitor)
-            self.escapeMonitor = nil
+        if let releaseMonitor {
+            NSEvent.removeMonitor(releaseMonitor)
+            self.releaseMonitor = nil
         }
         if model.mouseCaptured {
             if !held.isEmpty { model.sendCapturedMotion(mask: 0) }
@@ -227,7 +300,8 @@ final class RemoteMouseInput {
             remainder = .zero
             wheelRemainder = .zero
             _ = setSystemCapture(false)
-            model.mouseCaptured = false
+            releaseGesture = nil
+            model.mouseReleaseKey = nil
             return
         }
         for button in Set(held.values).sorted(by: { $0.rawValue < $1.rawValue }) {
