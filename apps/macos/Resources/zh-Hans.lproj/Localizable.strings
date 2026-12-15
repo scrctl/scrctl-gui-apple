@@ -224,7 +224,7 @@
 "Copy Remote Clipboard" = "复制远程剪贴板";
 "Send, type or fetch clipboard text" = "发送、模拟键盘输入或获取剪贴板文本";
 "Simulate Keyboard Input" = "模拟键盘输入";
-"Review the text before typing it into the focused remote field. Results depend on the remote keyboard layout and Unicode support." = "请核对文本，点击“输入”后将逐键输入到远端当前焦点处。输入结果取决于远端键盘布局和 Unicode 支持。";
+"Text is typed into the focused remote field. The remote keyboard layout and Unicode support affect the result." = "请确认远端光标位置。键盘布局或 Unicode 支持可能影响输入结果。";
 "Text to type" = "待输入文本";
 "Enter text to type." = "请输入文本。";
 "Limit the text to 4096 Unicode scalars." = "文本不能超过 4096 个 Unicode 标量。";

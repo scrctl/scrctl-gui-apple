@@ -23,30 +23,47 @@ struct KeyboardTypingSheet: View {
         catch { return .failure(error) }
     }
 
+    private var editor: some View {
+        TextEditor(text: $text)
+            .font(.body.monospaced())
+            .accessibilityLabel("Text to type")
+            .privacySensitive()
+            .autocorrectionDisabled()
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            #endif
+            .disabled(model.isTypingPreview)
+    }
+
     var body: some View {
         let result = validation
         let typing = model.isTypingPreview
         VStack(alignment: .leading, spacing: 14) {
             Text("Simulate Keyboard Input").font(.headline)
+            #if os(macOS)
+            Text("Text is typed into the focused remote field. The remote keyboard layout and Unicode support affect the result.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            editor
+                .scrollContentBackground(.hidden)
+                .frame(height: 140)
+                .padding(6)
+                .background(.background, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.separator))
+            #else
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Review the text before typing it into the focused remote field. Results depend on the remote keyboard layout and Unicode support.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                    TextEditor(text: $text)
-                        .font(.body.monospaced())
+                    editor
                         .frame(minHeight: 140)
                         .padding(4)
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(.secondary.opacity(0.5)))
-                        .accessibilityLabel("Text to type")
-                        .privacySensitive()
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .disabled(typing)
                 }
             }
+            #endif
             Group {
                 switch result {
                 case .failure(.empty):
@@ -82,7 +99,9 @@ struct KeyboardTypingSheet: View {
         }
         .padding(20)
         #if os(macOS)
-        .frame(width: 480, height: 420)
+        .frame(width: 480)
+        .fixedSize(horizontal: false, vertical: true)
+        .presentationSizing(.fitted)
         #endif
         .interactiveDismissDisabled(typing)
     }
