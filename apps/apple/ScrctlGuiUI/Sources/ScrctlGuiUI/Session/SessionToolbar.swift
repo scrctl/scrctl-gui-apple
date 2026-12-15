@@ -501,6 +501,11 @@ private struct SessionToolbarControl: View {
                     Button("Disable Curtain Mode") { model.requestCurtainMode(false) }
                 }
             }
+            if model.state.isConnected, model.diagnosticsSession != nil {
+                Section {
+                    Toggle("Debug information", isOn: diagnosticsEnabled)
+                }
+            }
             Section("Scaling") {
                 Button("Scale to Fit", systemImage: "arrow.down.right.and.arrow.up.left") { model.setScaling(.fit) }
                 Button("Scale to Fill", systemImage: "arrow.up.left.and.arrow.down.right") { model.setScaling(.fill) }
@@ -531,11 +536,6 @@ private struct SessionToolbarControl: View {
                         ))
                         .disabled(!available || model.changingFrameUpdatePolicy)
                     }
-                }
-            }
-            if model.state.isConnected, model.diagnosticsSession != nil {
-                Section {
-                    Toggle("Debug information", isOn: diagnosticsEnabled)
                 }
             }
         } label: {
