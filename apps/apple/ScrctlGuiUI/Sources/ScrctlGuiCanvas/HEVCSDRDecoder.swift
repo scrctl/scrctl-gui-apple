@@ -36,6 +36,19 @@ public final class HEVCSDRDecoder {
         self.session = session
     }
 
+    /// Query the actual session. A missing property conveys no hardware verdict.
+    public var hardwareAccelerated: Bool? {
+        var value: CFTypeRef?
+        let status = VTSessionCopyProperty(
+            session,
+            key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
+            allocator: nil,
+            valueOut: &value
+        )
+        guard status == noErr else { return nil }
+        return value as? Bool
+    }
+
     deinit {
         VTDecompressionSessionInvalidate(session)
     }

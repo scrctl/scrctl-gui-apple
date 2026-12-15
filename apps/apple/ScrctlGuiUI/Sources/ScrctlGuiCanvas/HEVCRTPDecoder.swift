@@ -6,8 +6,15 @@ import Foundation
 /// Receives one HEVC RTP stream with no decoding-order numbers (RFC 7798).
 /// The transport must authenticate, decrypt, and order packets before delivery.
 public final class HEVCRTPDecoder {
-    private let decoder: HEVCSDRDecoder
-    private let format: CMVideoFormatDescription
+    private var decoder: HEVCSDRDecoder?
+    private var format: CMVideoFormatDescription?
+    private let inBand: Bool
+    // One active VPS/SPS/PPS triple, committed only after a complete marker.
+    private var parameters = [UInt8: Data]()
+    private var pending = [UInt8: Data]()
+    private var needsRandomAccess = true
+    private var hasPicture = false
+    private var randomAccess = false
     private let payloadType: UInt8
     private let ssrc: UInt32
 
@@ -20,11 +27,23 @@ public final class HEVCRTPDecoder {
     private static let maxAccessUnitSize = 16 * 1024 * 1024
 
     public init(format: CMVideoFormatDescription, payloadType: UInt8, ssrc: UInt32) throws {
+        inBand = false
         self.format = format
         self.payloadType = payloadType
         self.ssrc = ssrc
         decoder = try HEVCSDRDecoder(format: format)
     }
+
+    /// Bootstrap a single-layer SDR stream from in-band VPS, SPS and PPS.
+    /// Start decoding only on a random-access picture with a complete format.
+    public init(payloadType: UInt8, ssrc: UInt32) {
+        inBand = true
+        self.payloadType = payloadType
+        self.ssrc = ssrc
+    }
+
+    /// Unknown until a valid format creates a VideoToolbox session.
+    public var hardwareAccelerated: Bool? { decoder?.hardwareAccelerated }
 
     /// Returns one decoded frame at most. Incomplete access units are discarded.
     public func decode(authenticatedRTP datagram: Data) throws -> CVPixelBuffer? {
@@ -44,7 +63,13 @@ public final class HEVCRTPDecoder {
         }
         nextSequence = sequence &+ 1
 
+        if inBand && (gap || (timestamp != nil && timestamp != packetTimestamp && !completed)) {
+            needsRandomAccess = true
+        }
         if timestamp != packetTimestamp {
+            pending.removeAll(keepingCapacity: true)
+            hasPicture = false
+            randomAccess = false
             timestamp = packetTimestamp
             damaged = false
             completed = false
@@ -54,13 +79,41 @@ public final class HEVCRTPDecoder {
         guard !damaged, !completed else { return nil }
         guard !gap, let payload = Self.payload(bytes), appendPayload(payload) else {
             damaged = true
+            needsRandomAccess = true
             return nil
         }
 
         guard bytes[1] & 0x80 != 0 else { return nil }
         completed = true
-        guard fragment.isEmpty, !accessUnit.isEmpty else { return nil }
-        return try decoder.decode(makeSample(timestamp: packetTimestamp))
+        guard fragment.isEmpty else {
+            needsRandomAccess = true
+            return nil
+        }
+        if inBand {
+            for (kind, data) in pending where parameters[kind] != data {
+                parameters[kind] = data
+                needsRandomAccess = true
+                decoder = nil
+                format = nil
+            }
+            guard hasPicture, !needsRandomAccess || randomAccess else { return nil }
+            if decoder == nil {
+                guard let vps = parameters[32], let sps = parameters[33],
+                      let pps = parameters[34] else { return nil }
+                let description = try CMVideoFormatDescription(hevcParameterSets: [vps, sps, pps])
+                decoder = try HEVCSDRDecoder(format: description)
+                format = description
+            }
+        }
+        guard !accessUnit.isEmpty, let decoder, let format else { return nil }
+        do {
+            let image = try decoder.decode(makeSample(timestamp: packetTimestamp, format: format))
+            if image != nil { needsRandomAccess = false }
+            return image
+        } catch {
+            needsRandomAccess = true
+            throw error
+        }
     }
 
     private static func payload(_ bytes: [UInt8]) -> ArraySlice<UInt8>? {
@@ -135,13 +188,25 @@ public final class HEVCRTPDecoder {
         guard nal.count + 4 <= Self.maxAccessUnitSize - accessUnit.count,
               let first = nal.first, first & 0x80 == 0, (first >> 1) & 0x3f < 48,
               nal[nal.index(after: nal.startIndex)] & 7 != 0 else { return false }
+        if inBand {
+            let kind = (first >> 1) & 0x3f
+            if (32...34).contains(kind) {
+                guard nal.count > 2, nal.count <= 65_535, !hasPicture else { return false }
+                pending[kind] = Data(nal)
+                return true
+            }
+            if kind < 32 && !hasPicture {
+                hasPicture = true
+                randomAccess = (16...21).contains(kind)
+            }
+        }
         var length = UInt32(nal.count).bigEndian
         withUnsafeBytes(of: &length) { accessUnit.append(contentsOf: $0) }
         accessUnit.append(contentsOf: nal)
         return true
     }
 
-    private func makeSample(timestamp: UInt32) throws -> CMSampleBuffer {
+    private func makeSample(timestamp: UInt32, format: CMVideoFormatDescription) throws -> CMSampleBuffer {
         var block: CMBlockBuffer?
         let create = CMBlockBufferCreateWithMemoryBlock(
             allocator: nil, memoryBlock: nil, blockLength: accessUnit.count,
