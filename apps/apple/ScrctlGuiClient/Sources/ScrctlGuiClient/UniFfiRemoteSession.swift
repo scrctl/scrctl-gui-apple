@@ -459,6 +459,8 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             UInt16(clamping: min(Int(point.x * Double(width)), Int(width) - 1)),
             UInt16(clamping: min(Int(point.y * Double(height)), Int(height) - 1))
         )
+        let stepsX = isSpice ? 0 : stepsX
+        guard stepsX != 0 || stepsY != 0 else { return }
         if buttonMask == 0 {
             inputContinuation.yield(.scroll(x: x, y: y, stepsX: stepsX, stepsY: stepsY))
         } else {
@@ -1615,6 +1617,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
 
     private func startInputPump(_ session: ScrctlGuiCore.RemoteSession) {
         let stream = inputStream
+        let usingSpice = isSpice
         inputTask = Task { [weak self] in
             for await command in stream {
                 do {
@@ -1632,6 +1635,12 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                         }
                     }
                 } catch {
+                    // An unmapped keysym must not kill the pump or strand a
+                    // modifier whose release is already queued.
+                    if usingSpice,
+                       case ScrctlGuiCore.SessionFailure.Session(.invalidInput, _) = error {
+                        continue
+                    }
                     return
                 }
             }

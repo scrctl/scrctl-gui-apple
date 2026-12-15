@@ -67,10 +67,10 @@ jobs:
         run: ./scripts/build-apple-core.sh
       - name: Test presentation intervals, receive queue estimates and keyboard typing
         working-directory: apps/apple/ScrctlGuiUI
-        run: swift test --filter 'FramePresentationMeterTests|TCPReceiveSampleTests|RemoteFrameBatchTests|KeyboardTypingTests|testRemoteResolutionRequiresSupportAndStopsOnRefusal'
+        run: swift test --filter 'FramePresentationMeterTests|TCPReceiveSampleTests|RemoteFrameBatchTests|SpiceConnectionTests|KeyboardTypingTests|testRemoteResolutionRequiresSupportAndStopsOnRefusal'
       - name: Test keyboard typing over RFB loopback
         working-directory: apps/apple/ScrctlGuiClient
-        run: swift test --filter 'KeyboardTypingTransportTests'
+        run: swift test --filter 'SpiceClientTests|KeyboardTypingTransportTests'
       - name: Install XcodeGen 2.48.0
         run: |
           # Keep the generator version in sync with the checked-in iOS project.

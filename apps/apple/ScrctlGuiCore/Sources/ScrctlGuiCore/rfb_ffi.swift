@@ -659,6 +659,11 @@ public protocol ConnectionAttemptProtocol: AnyObject, Sendable {
 
     func connect(config: SessionConfig, target: MacSessionTarget?) async throws  -> RemoteSession
 
+    /**
+     * Experimental SPICE 2.2. All channels require verified TLS.
+     */
+    func connectSpice(host: String, port: UInt16, ticket: String, caPem: String?, viewOnly: Bool) async throws  -> RemoteSession
+
 }
 /**
  * Cancels the transport even before authentication yields a RemoteSession.
@@ -767,6 +772,25 @@ open func connect(config: SessionConfig, target: MacSessionTarget?)async throws 
             rustFutureFunc: {
                 uniffi_rfb_ffi_fn_method_connectionattempt_connect(
                         self.uniffiCloneHandle(),FfiConverterTypeSessionConfig_lower(config),FfiConverterOptionTypeMacSessionTarget.lower(target)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_u64,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_u64,
+            freeFunc: ffi_rfb_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeRemoteSession_lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
+    /**
+     * Experimental SPICE 2.2. All channels require verified TLS.
+     */
+open func connectSpice(host: String, port: UInt16, ticket: String, caPem: String?, viewOnly: Bool)async throws  -> RemoteSession  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_connectionattempt_connect_spice(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(host),FfiConverterUInt16.lower(port),FfiConverterString.lower(ticket),FfiConverterOptionString.lower(caPem),FfiConverterBool.lower(viewOnly)
                 )
             },
             pollFunc: ffi_rfb_ffi_rust_future_poll_u64,
@@ -3830,6 +3854,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_connectionattempt_connect() != 36600) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_connectionattempt_connect_spice() != 38646) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_announce_upload() != 54961) {
