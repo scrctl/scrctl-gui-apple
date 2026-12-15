@@ -85,7 +85,28 @@ jobs:
         working-directory: apps/macos
         run: |
           xcodegen generate
-          xcodebuild -project ScrctlGui.xcodeproj -scheme ScrctlGui -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
+          tag="$(git describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null || printf 'v0.1.0')"
+          xcodebuild -project ScrctlGui.xcodeproj -scheme ScrctlGui -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" MARKETING_VERSION="${tag#v}" OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
+      - name: Package macOS test build for local use
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/test/')
+        working-directory: apps/macos
+        run: |
+          app=build/Debug/Scrctl.app
+          sparkle="$app/Contents/Frameworks/Sparkle.framework"
+          for component in XPCServices/Downloader.xpc XPCServices/Installer.xpc Updater.app Autoupdate; do
+            codesign --force --sign - "$sparkle/Versions/B/$component"
+          done
+          codesign --force --sign - "$sparkle"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/Scrctl-test.zip"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/test/')
+        with:
+          name: Scrctl-macOS-test
+          path: ${{ runner.temp }}/Scrctl-test.zip
+          retention-days: 2
+          if-no-files-found: error
       - name: Build iOS app
         working-directory: apps/ios
         run: |
