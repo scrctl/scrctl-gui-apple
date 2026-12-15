@@ -63,7 +63,7 @@ jobs:
         run: ./scripts/build-apple-core.sh
       - name: Test presentation intervals and receive queue estimates
         working-directory: apps/apple/ScrctlGuiUI
-        run: swift test --filter 'FramePresentationMeterTests|TCPReceiveSampleTests'
+        run: swift test --filter 'FramePresentationMeterTests|TCPReceiveSampleTests|RemoteFrameBatchTests'
       - name: Install XcodeGen 2.48.0
         run: |
           # Keep the generator version in sync with the checked-in iOS project.

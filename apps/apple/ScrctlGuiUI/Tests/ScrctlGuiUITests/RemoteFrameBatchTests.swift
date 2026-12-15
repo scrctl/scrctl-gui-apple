@@ -96,6 +96,10 @@ final class RemoteFrameBatchTests: XCTestCase {
     }
 
     func testOverflowUsesLatestSnapshotWithoutLosingDisjointDamage() {
+        func patch(sequence: UInt64) -> RemoteFrame {
+            RemoteFrame(width: 9, height: 1, region: RemoteRegion(x: Int((sequence - 1) % 9), y: 0, width: 1, height: 1),
+                        data: Data(count: 4), sequence: sequence)
+        }
         let first = patch(sequence: 1)
         let batch = RemoteFrameBatch(first)
         for sequence in UInt64(2)...8 {
@@ -104,7 +108,7 @@ final class RemoteFrameBatchTests: XCTestCase {
                 return nil
             }))
         }
-        let full = RemoteFrame(width: 2, height: 1, data: Data([9, 8, 0, 255, 7, 6, 0, 255]), sequence: 9)
+        let full = RemoteFrame(width: 9, height: 1, data: Data(repeating: 9, count: 36), sequence: 9)
         XCTAssertTrue(batch.append(patch(sequence: 9), snapshot: { full }))
         XCTAssertTrue(batch.append(patch(sequence: 10), snapshot: { nil }))
         let delivered = batch.take()
@@ -113,6 +117,22 @@ final class RemoteFrameBatchTests: XCTestCase {
         XCTAssertEqual(delivered.first?.data, full.data)
         XCTAssertFalse(batch.append(patch(sequence: 11), snapshot: { nil }))
         XCTAssertTrue(batch.take().isEmpty)
+    }
+
+    func testCoveredPatchesDoNotForceSnapshotsOrRemovePartialOverlaps() {
+        let batch = RemoteFrameBatch(RemoteFrame(width: 4, height: 1, data: Data(count: 16), sequence: 1))
+        func add(_ sequence: UInt64, _ x: Int, _ width: Int) {
+            let next = RemoteFrame(width: 4, height: 1, region: RemoteRegion(x: x, y: 0, width: width, height: 1),
+                                   data: Data(count: width * 4), sequence: sequence)
+            XCTAssertTrue(batch.append(next) {
+                XCTFail("Covered patches should not need a snapshot")
+                return nil
+            })
+        }
+        add(2, 0, 2)
+        for n in UInt64(3)...18 { add(n, 2, 1) }
+        add(19, 1, 3)
+        XCTAssertEqual(batch.take().map(\.sequence), [1, 2, 19])
     }
 
     func testGeometryChangeStartsAnotherDelivery() {

@@ -170,9 +170,21 @@ public final class RemoteFrameBatch: @unchecked Sendable {
                   first.viewport == frame.viewport
             else { return false }
 
-            if frame.region == nil {
+            guard let latest = frame.region else {
                 frames = [frame]
-            } else if frames.count >= Self.maxPatches {
+                return true
+            }
+            // Only pending patches can be superseded. Preserve the baseline
+            // and every partial overlap; the renderer still needs those pixels.
+            if latest.isContained(inWidth: frame.width, height: frame.height) {
+                frames.removeAll { old in
+                    guard let r = old.region else { return false }
+                    return r.x >= latest.x && r.y >= latest.y &&
+                        r.x + r.width <= latest.x + latest.width &&
+                        r.y + r.height <= latest.y + latest.height
+                }
+            }
+            if frames.count >= Self.maxPatches {
                 // A current full snapshot includes pixels from every skipped patch,
                 // including damage outside the newest update rectangle.
                 guard let fresh = snapshot() else { return false }
