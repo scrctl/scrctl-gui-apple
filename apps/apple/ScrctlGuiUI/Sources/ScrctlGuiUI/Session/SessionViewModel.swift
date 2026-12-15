@@ -114,6 +114,7 @@ public final class SessionViewModel {
 
     public var cursorMode: CursorMode
     public private(set) var sharedClipboard: Bool
+    public private(set) var canToggleObserveMode = true
     public var isObserving: Bool {
         didSet {
             if isObserving {
@@ -241,15 +242,15 @@ public final class SessionViewModel {
         readClipboard: @escaping @MainActor () -> String? = { PlatformClipboard.string },
         writeClipboard: @escaping @MainActor (String) -> Void = { PlatformClipboard.setString($0) }
     ) {
-        self.loginUsername = profile.username
-        self.selectedMacSession = initialMacSessionChoice
+        self.loginUsername = profile.usesSpice ? "" : profile.username
+        self.selectedMacSession = profile.usesSpice ? nil : initialMacSessionChoice
         self.profile = profile
         self.service = service
         self.store = connectionStore
         self.readClipboardChangeCount = readClipboardChangeCount
         self.readClipboard = readClipboard
         self.writeClipboard = writeClipboard
-        self.sharedClipboard = profile.controls.sharedClipboard
+        self.sharedClipboard = !profile.usesSpice && profile.controls.sharedClipboard
         #if os(macOS)
         self.cursorMode = .trackpadAndMouse
         #else
@@ -434,12 +435,12 @@ public final class SessionViewModel {
     }
 
     private var canProbeTransport: Bool {
-        recoveryTiming.enabled && !isStopping && sceneIsActive && pathAvailable != false
+        !profile.usesSpice && recoveryTiming.enabled && !isStopping && sceneIsActive && pathAvailable != false
             && state.isConnected && receivedFrames > 0
     }
 
     private func recoveryFrameArrived(sequence: UInt64?) {
-        guard recoveryTiming.enabled else { return }
+        guard !profile.usesSpice, recoveryTiming.enabled else { return }
         let now = recoveryTiming.now()
         if recoveryProbeTask != nil {
             // Cached geometry and cursor changes are not framebuffer answers.
@@ -562,6 +563,7 @@ public final class SessionViewModel {
         profile.quality = qualityOverride ?? saved.quality
         profile.frameUpdatePolicy = frameUpdatePolicyOverride ?? saved.frameUpdatePolicy
         profile.controls.startInObserveMode = isObserving
+        canToggleObserveMode = !(profile.usesSpice && isObserving)
         profile.username = loginUsername
         let password = sessionPassword
         let macSessionChoice = selectedMacSession
@@ -662,17 +664,21 @@ public final class SessionViewModel {
             }
 
         case .curtainModeSupport(let supported):
+            guard !profile.usesSpice else { return }
             supportsCurtainMode = supported
         case .serverFeatures(let appleRemote, let fileUpload, let fileDownload):
+            guard !profile.usesSpice else { return }
             isAppleRemote = appleRemote
             supportsFileUpload = fileUpload
             supportsFileDownload = fileDownload
 
         case .desktopResizeSupport(let supported):
+            guard !profile.usesSpice else { return }
             supportsDesktopResize = supported
             if !supported { keepDesktopSize() }
 
         case .frameUpdateMode(let mode, let liveAvailable):
+            guard !profile.usesSpice else { return }
             frameUpdateMode = mode
             liveUpdatesAvailable = liveAvailable
 
@@ -766,16 +772,18 @@ public final class SessionViewModel {
             }
 
         case .pointerPosition(let x, let y):
-            #if os(macOS)
+            #if os(iOS)
+            // Interactive mobile sessions predict their local pointer. In
+            // observe-only SPICE sessions the server owns its position.
+            guard profile.usesSpice && isObserving else { return }
+            #endif
             remoteCursor = CGPoint(
                 x: min(max(x, 0), 1),
                 y: min(max(y, 0), 1)
             )
-            #else
-            _ = (x, y)
-            #endif
 
         case .clipboard(let text):
+            guard !profile.usesSpice else { return }
             guard state.isConnected else { return }
             latestRemoteText = text
             guard sceneIsActive, sharedClipboard || fetchTask != nil else { return }
@@ -864,7 +872,10 @@ public final class SessionViewModel {
                 try await Task.sleep(for: .seconds(5))
                 guard !Task.isCancelled, self?.receivedFrames == 0 else { return }
                 // Keep the deadline independent of a stalled transport write.
-                let refresh = Task { try? await session.requestRefresh() }
+                let refresh = Task { [weak self] in
+                    guard self?.profile.usesSpice == false else { return }
+                    try? await session.requestRefresh()
+                }
                 defer { refresh.cancel() }
                 try await Task.sleep(for: .seconds(40))
                 guard !Task.isCancelled, let self, self.receivedFrames == 0 else { return }
@@ -1641,6 +1652,7 @@ public final class SessionViewModel {
     }
 
     func previewKeyboardTyping() {
+        guard !profile.usesSpice else { return }
         guard canTypePreview, typingPreview == nil else { return }
         isKeyboardActive = false
         clearStickyModifiers()
@@ -1687,6 +1699,7 @@ public final class SessionViewModel {
     }
 
     public func setClipboardSharing(_ enabled: Bool) {
+        guard !profile.usesSpice else { return }
         sharedClipboard = enabled
         clipboardChangeCount = enabled ? readClipboardChangeCount() : nil
         guard let session else { return }
@@ -1720,6 +1733,7 @@ public final class SessionViewModel {
     }
 
     public func sendLocalClipboard() {
+        guard !profile.usesSpice else { return }
         guard state.isConnected, !isObserving, let session else { return }
         guard let text = readClipboard(), !text.isEmpty else {
             showMessage(NSLocalizedString("The local clipboard has no readable text, or clipboard access is unavailable.", comment: "Clipboard toast"))
@@ -1737,6 +1751,7 @@ public final class SessionViewModel {
     }
 
     public func fetchRemoteClipboard() {
+        guard !profile.usesSpice else { return }
         guard sceneIsActive, state.isConnected, let session else { return }
         fetchTask?.cancel()
         fetchTask = Task {
@@ -1863,6 +1878,7 @@ public final class SessionViewModel {
     // MARK: - Session controls
 
     public func toggleObserveMode() {
+        guard canToggleObserveMode else { return }
         cancelDisconnectConfirmation()
         if !isObserving {
             releasePointerInput()
@@ -1962,6 +1978,7 @@ public final class SessionViewModel {
     }
 
     func setQuality(_ quality: ConnectionQuality) {
+        guard !profile.usesSpice else { return }
         guard state.isConnected, let session, self.quality != quality, !changingQuality else { return }
         changingQuality = true
         Task {
@@ -2116,5 +2133,5 @@ public final class SessionViewModel {
 }
 
 extension SessionViewModel {
-    var diagnosticsSession: (any RemoteSessionProtocol)? { session }
+    var diagnosticsSession: (any RemoteSessionProtocol)? { profile.usesSpice ? nil : session }
 }

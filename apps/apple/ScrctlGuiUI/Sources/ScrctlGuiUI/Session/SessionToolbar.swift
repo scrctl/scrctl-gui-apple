@@ -33,10 +33,14 @@ struct SessionToolbar: View {
     private var availableItems: [SessionToolbarItem] {
         SessionToolbarItem.allCases.filter { item in
             switch item {
+            case .clipboard:
+                !model.profile.usesSpice
+            case .observe:
+                model.canToggleObserveMode
             case .displays:
                 model.displays.count > 1 || model.selectedDisplayID != nil
             case .hotCorners:
-                !model.isObserving && (model.isAppleRemote || model.profile.platform == .macos)
+                !model.profile.usesSpice && !model.isObserving && (model.isAppleRemote || model.profile.platform == .macos)
             case .download:
                 model.supportsFileTransfer
             case .commands:
@@ -136,30 +140,32 @@ struct SessionToolbar: View {
                     showingDisplaySettings = false
                     onToggleFullscreen()
                 }
-                displayRow("Debug information", selected: showsDiagnostics, action: onToggleDiagnostics)
-                if showsDiagnostics {
-                    Picker("Debug panel detail", selection: $detailedDiagnostics) {
-                        Text("Summary").tag(false)
-                        Text("Detailed").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .accessibilityLabel("Debug panel detail")
-                    .padding(.vertical, 4)
-                    LabeledContent("Panel position") {
-                        Picker("Panel position", selection: $diagnosticsPosition) {
-                            Text("Automatic").tag(DiagnosticsPanelLayout.Position.automatic)
-                            Text("Top Left").tag(DiagnosticsPanelLayout.Position.topLeft)
-                            Text("Top Right").tag(DiagnosticsPanelLayout.Position.topRight)
-                            Text("Bottom Left").tag(DiagnosticsPanelLayout.Position.bottomLeft)
-                            Text("Bottom Right").tag(DiagnosticsPanelLayout.Position.bottomRight)
+                if model.diagnosticsSession != nil {
+                    displayRow("Debug information", selected: showsDiagnostics, action: onToggleDiagnostics)
+                    if showsDiagnostics {
+                        Picker("Debug panel detail", selection: $detailedDiagnostics) {
+                            Text("Summary").tag(false)
+                            Text("Detailed").tag(true)
                         }
-                        .pickerStyle(.menu)
+                        .pickerStyle(.segmented)
                         .labelsHidden()
-                        .accessibilityLabel("Panel position")
+                        .accessibilityLabel("Debug panel detail")
+                        .padding(.vertical, 4)
+                        LabeledContent("Panel position") {
+                            Picker("Panel position", selection: $diagnosticsPosition) {
+                                Text("Automatic").tag(DiagnosticsPanelLayout.Position.automatic)
+                                Text("Top Left").tag(DiagnosticsPanelLayout.Position.topLeft)
+                                Text("Top Right").tag(DiagnosticsPanelLayout.Position.topRight)
+                                Text("Bottom Left").tag(DiagnosticsPanelLayout.Position.bottomLeft)
+                                Text("Bottom Right").tag(DiagnosticsPanelLayout.Position.bottomRight)
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .accessibilityLabel("Panel position")
+                        }
+                        .font(.subheadline)
+                        .frame(minHeight: 44)
                     }
-                    .font(.subheadline)
-                    .frame(minHeight: 44)
                 }
                 if model.supportsDesktopResize && !model.isObserving && model.state.isConnected {
                     DesktopResolutionMenu(model: model)
@@ -171,14 +177,15 @@ struct SessionToolbar: View {
                 displayRow("Scale to Fill", icon: "arrow.up.left.and.arrow.down.right") { model.zoomToFill() }
                 displayRow("Actual Size (1:1)", icon: "1.magnifyingglass") { model.zoomToActualSize() }
 
-                displayHeading("Picture Quality")
-                ForEach(ConnectionQuality.allCases) { quality in
-                    displayRow(LocalizedStringKey(quality.title), selected: quality == model.quality) {
-                        model.setQuality(quality)
+                if !model.profile.usesSpice {
+                    displayHeading("Picture Quality")
+                    ForEach(ConnectionQuality.allCases) { quality in
+                        displayRow(LocalizedStringKey(quality.title), selected: quality == model.quality) {
+                            model.setQuality(quality)
+                        }
+                        .disabled(model.changingQuality)
                     }
-                    .disabled(model.changingQuality)
                 }
-
                 if let mode = model.frameUpdateMode {
                     displayHeading("Frame Update Mode")
                     ForEach(FrameUpdatePolicy.allCases) { policy in
@@ -200,7 +207,7 @@ struct SessionToolbar: View {
             .padding(14)
         }
         .modifier(DesktopResolutionPrompt(model: model))
-        .frame(width: 246, height: model.frameUpdateMode == nil ? 398 : 550)
+        .frame(width: 246, height: model.profile.usesSpice ? 225 : (model.frameUpdateMode == nil ? 398 : 550))
     }
 
     private func displayHeading(_ title: LocalizedStringKey) -> some View {
@@ -553,13 +560,15 @@ private struct SessionToolbarControl: View {
                 Button("Scale to Fill", systemImage: "arrow.up.left.and.arrow.down.right") { model.setScaling(.fill) }
                 Button("Actual Size (1:1)", systemImage: "1.magnifyingglass") { model.zoomToActualSize() }
             }
-            Section("Picture Quality") {
-                ForEach(ConnectionQuality.allCases) { quality in
-                    Toggle(quality.title, isOn: Binding(
-                        get: { model.quality == quality },
-                        set: { if $0 { model.setQuality(quality) } }
-                    ))
-                    .disabled(model.changingQuality)
+            if !model.profile.usesSpice {
+                Section("Picture Quality") {
+                    ForEach(ConnectionQuality.allCases) { quality in
+                        Toggle(quality.title, isOn: Binding(
+                            get: { model.quality == quality },
+                            set: { if $0 { model.setQuality(quality) } }
+                        ))
+                        .disabled(model.changingQuality)
+                    }
                 }
             }
             if let mode = model.frameUpdateMode, model.state.isConnected {

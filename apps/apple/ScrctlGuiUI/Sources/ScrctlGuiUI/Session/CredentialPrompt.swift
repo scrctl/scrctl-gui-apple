@@ -4,6 +4,7 @@ import SwiftUI
 struct CredentialPrompt: View {
     let endpoint: String
     let challenge: RemoteFailureKind
+    let isSpice: Bool
     let isConnecting: Bool
     let isAwaitingMacPermission: Bool
     @State var username: String
@@ -78,7 +79,7 @@ struct CredentialPrompt: View {
     private var credentialFields: some View {
         Section {
             Group {
-                if showUsername || requiresUsername {
+                if !isSpice && (showUsername || requiresUsername) {
                     TextField("User Name", text: $username)
                         .textContentType(.username)
                         .autocorrectionDisabled()
@@ -88,13 +89,13 @@ struct CredentialPrompt: View {
                         .focused($focused, equals: .username)
                         .submitLabel(.next)
                         .onSubmit { focused = .password }
-                } else {
+                } else if !isSpice {
                     Button("Use a Mac account") {
                         showUsername = true
                         focused = .username
                     }
                 }
-                SecureField("Password", text: $password)
+                SecureField(LocalizedStringKey(isSpice ? "SPICE Ticket" : "Password"), text: $password)
                     .textContentType(.password)
                     .focused($focused, equals: .password)
                     .submitLabel(.go)
@@ -115,7 +116,7 @@ struct CredentialPrompt: View {
                     .foregroundStyle(.red)
             }
         }
-        if challenge.offersMacGuestAccess {
+        if !isSpice && challenge.offersMacGuestAccess {
             Section {
                 Button(action: onRequestPermission) {
                     Text("Ask for Permission")
@@ -146,6 +147,6 @@ struct CredentialPrompt: View {
         guard canConnect else { return }
         let entered = password
         password = ""
-        onConnect(username, entered, remember)
+        onConnect(isSpice ? "" : username, entered, remember)
     }
 }

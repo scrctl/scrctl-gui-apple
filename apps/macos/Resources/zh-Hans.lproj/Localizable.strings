@@ -574,3 +574,21 @@
 "Apply Resolution" = "应用分辨率";
 "Width 320–8192, height 200–8192. Up to 16,777,216 pixels." = "宽度 320～8192，高度 200～8192，总像素不超过 16,777,216。";
 "The server did not confirm the requested resolution." = "服务器未确认新分辨率，请核对远端画面。";
+
+/* SPICE TLS */
+"Saving a different protocol removes the previous protocol’s saved password or ticket." = "切换协议并保存后，将移除原协议已保存的密码或票据。";
+"VNC" = "VNC";
+"SPICE TLS (Experimental)" = "SPICE TLS（实验性）";
+"TLS Port" = "TLS 端口";
+"SPICE Ticket" = "SPICE 票据";
+"SPICE requires a direct connection. Switch back to VNC and remove the tunnel first." = "SPICE 仅支持直连。请先切回 VNC，关闭或移除隧道。";
+"The ticket is stored separately from your VNC password in Keychain." = "票据和 VNC 密码分开保存在系统钥匙串中。";
+"CA Certificate (PEM)" = "CA 证书（PEM）";
+"Paste only PEM certificates, up to 256 KiB. Do not include private keys." = "请只粘贴 PEM 证书，大小不超过 256 KiB。请勿包含私钥。";
+"Leave empty for public CAs. For a private or self-signed CA, paste its certificate here." = "使用公共 CA 时请留空。使用私有或自签名 CA 时，请在此粘贴其证书。";
+"A SPICE session started in observe mode stays read-only until you reconnect with control enabled." = "以查看模式启动的 SPICE 会话将保持只读。如需控制，请关闭查看模式后重新连接。";
+"The SPICE ticket could not be saved to Keychain." = "无法将 SPICE 票据保存到钥匙串。";
+"Use the server’s TLS port. Experimental support covers basic uncompressed drawing on one display channel." = "请填写服务器的 TLS 端口。实验性支持限于单个显示通道的基本未压缩绘制。";
+"TLS port must be between 1 and 65535." = "TLS 端口必须介于 1 到 65535 之间。";
+"Check the CA certificate in Security." = "请检查“安全”中的 CA 证书。";
+"Check the SPICE hostname and TLS port." = "请检查 SPICE 主机名和 TLS 端口。";

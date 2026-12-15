@@ -77,7 +77,7 @@ struct SessionMenuCommands: Commands {
                 set: { _ in session?.toggleObserveMode() }
             ))
             .keyboardShortcut("o", modifiers: [.command, .option])
-            .disabled(session == nil)
+            .disabled(session?.model.canToggleObserveMode != true)
 
             if let session {
                 RemoteCommandMenu(model: session.model)

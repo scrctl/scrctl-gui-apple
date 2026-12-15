@@ -109,6 +109,12 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     private var cursor = CGPoint(x: 0.5, y: 0.5)
     private var buttonMask: UInt8 = 0
     private var observing = false
+    private var isSpice = false
+    private var spiceViewOnly = false
+    private var spiceRegion: SpiceDisplayRegion?
+    private var spiceCursorPosition: (x: UInt16, y: UInt16)?
+    private var spiceCursorShape: RemoteCursorShape?
+    private var spiceCursorOutside = false
     private var connecting: ScrctlGuiCore.ConnectionAttempt?
     private var finished = false
     private var sharedClipboard = true
@@ -175,6 +181,11 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         needsViewportBaseline = false
         pendingFrameBatch = nil
         continuation.yield(.state(.connecting))
+
+        if profile.usesSpice {
+            try await connectSpice(profile: profile, ticket: password)
+            return
+        }
 
         let sessionPassword: String?
         if macSessionChoice == .guest {
@@ -332,6 +343,59 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         }
     }
 
+    private func connectSpice(profile: ConnectionProfile, ticket: String?) async throws {
+        // Validate again here, including profiles opened without visiting the editor.
+        guard !profile.hasTunnel else {
+            throw SessionSetupError(NSLocalizedString(
+                "SPICE requires a direct connection. Switch back to VNC and remove the tunnel first.",
+                comment: "Unsupported SPICE tunnel"
+            ))
+        }
+        guard let port = UInt16(exactly: profile.connectionPort), port > 0, !profile.trimmedHost.isEmpty else {
+            throw SessionSetupError(NSLocalizedString("Check the SPICE hostname and TLS port.", comment: "SPICE address"))
+        }
+        guard profile.spiceCAIsValid else {
+            throw SessionSetupError(NSLocalizedString("Check the CA certificate in Security.", comment: "SPICE CA"))
+        }
+        let ticket = ticket ?? OpenScreensCredentials.secret(
+            kind: OpenScreensCredentials.spiceTicketKind, for: profile.id
+        ) ?? ""
+        isSpice = true
+        spiceViewOnly = observing
+        sharedClipboard = false
+        let attempt = ScrctlGuiCore.ConnectionAttempt()
+        connecting = attempt
+        defer { connecting = nil }
+        do {
+            let native = try await withTaskCancellationHandler {
+                try await attempt.connectSpice(
+                    host: profile.trimmedHost, port: port, ticket: ticket,
+                    caPem: profile.normalizedSpiceCA, viewOnly: spiceViewOnly
+                )
+            } onCancel: {
+                attempt.cancel()
+            }
+            guard !finished, !Task.isCancelled else {
+                await native.disconnect()
+                throw CancellationError()
+            }
+            session = native
+            updateSize(native.size())
+            if width > 0 && height > 0 {
+                continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))
+            }
+            continuation.yield(.state(.connected))
+            startEventPump(native)
+            startInputPump(native)
+        } catch {
+            if Task.isCancelled || finished { throw CancellationError() }
+            if case let ScrctlGuiCore.SessionFailure.Session(kind, reason) = error {
+                throw RemoteSessionFailure(kind: kind.remoteKind, reason: reason)
+            }
+            throw error
+        }
+    }
+
     public func disconnect() async {
         closingInput = true
         connecting?.cancel()
@@ -378,15 +442,23 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             break
         }
 
-        let x = UInt16(clamping: min(Int(cursor.x * Double(width)), Int(width) - 1))
-        let y = UInt16(clamping: min(Int(cursor.y * Double(height)), Int(height) - 1))
+        let (x, y) = spiceRegion?.point(cursor) ?? (
+            UInt16(clamping: min(Int(cursor.x * Double(width)), Int(width) - 1)),
+            UInt16(clamping: min(Int(cursor.y * Double(height)), Int(height) - 1))
+        )
+        if isSpice {
+            spiceCursorPosition = (x, y)
+            if spiceCursorOutside { publishSpiceCursorPosition() }
+        }
         inputContinuation.yield(.pointer(mask: buttonMask, x: x, y: y))
     }
 
     public func sendScroll(at point: CGPoint, stepsX: Int32, stepsY: Int32) async {
         guard !observing, width > 0, height > 0, stepsX != 0 || stepsY != 0 else { return }
-        let x = UInt16(clamping: min(Int(point.x * Double(width)), Int(width) - 1))
-        let y = UInt16(clamping: min(Int(point.y * Double(height)), Int(height) - 1))
+        let (x, y) = spiceRegion?.point(point) ?? (
+            UInt16(clamping: min(Int(point.x * Double(width)), Int(width) - 1)),
+            UInt16(clamping: min(Int(point.y * Double(height)), Int(height) - 1))
+        )
         if buttonMask == 0 {
             inputContinuation.yield(.scroll(x: x, y: y, stepsX: stepsX, stepsY: stepsY))
         } else {
@@ -443,11 +515,13 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     }
 
     public func setClipboardSharing(_ enabled: Bool) async throws {
+        guard !isSpice else { throw RemoteTransferError.unsupported }
         sharedClipboard = enabled
         try await session?.setClipboardSharing(enabled: enabled && !observing)
     }
 
     public func sendClipboard(_ text: String, automatic: Bool) async throws {
+        guard !isSpice else { throw RemoteTransferError.unsupported }
         guard let session, !finished, !observing else { throw RemoteTransferError.notConnected }
         guard !automatic || sharedClipboard else { return }
         do {
@@ -458,16 +532,19 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     }
 
     public func requestClipboard() async throws -> Bool {
+        guard !isSpice else { throw RemoteTransferError.unsupported }
         guard let session, !finished else { throw RemoteTransferError.notConnected }
         return try await session.requestClipboard()
     }
 
     public func setObserveMode(_ observing: Bool) async {
-        self.observing = observing
+        self.observing = observing || spiceViewOnly
+        guard !isSpice else { return }
         try? await session?.setClipboardSharing(enabled: sharedClipboard && !observing)
     }
 
     public func setFrameUpdatePolicy(_ policy: FrameUpdatePolicy) async throws -> FrameUpdateMode {
+        guard !isSpice else { throw RemoteTransferError.unsupported }
         guard let session, !finished else { throw RemoteTransferError.notConnected }
         let mode = policy.initialMode
         if policy == .automatic {
@@ -480,13 +557,15 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     }
 
     public func setFrameDiagnosticsEnabled(_ enabled: Bool) async {
+        guard !isSpice else { return }
         measuresPresentation = enabled
         lastMeasuredFrame = nil
         session?.setFrameDiagnosticsEnabled(enabled: enabled)
     }
 
     public func frameDiagnostics() async -> FrameDiagnosticsSnapshot? {
-        session?.frameDiagnostics().map {
+        guard !isSpice else { return nil }
+        return session?.frameDiagnostics().map {
             FrameDiagnosticsSnapshot(received: $0.receivedUpdates, published: $0.publishedUpdates,
                                      pendingTcpBytes: $0.pendingTcpBytes, receivedBytes: $0.receivedBytes,
                                      coalescedUpdates: $0.coalescedUpdates,
@@ -496,11 +575,13 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     }
 
     public func setQuality(_ quality: ConnectionQuality) async throws {
+        guard !isSpice else { throw RemoteTransferError.unsupported }
         guard let session else { throw RemoteSessionFailure(kind: .closed, reason: "The session is closed.") }
         try await session.setQuality(level: quality.jpegLevel)
     }
 
     public func requestCurtainMode(_ enabled: Bool) async {
+        guard !isSpice else { return }
         guard let session, !observing, !finished else { return }
         do {
             try await session.requestCurtainMode(enabled: enabled)
@@ -510,6 +591,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     }
 
     public func setDesktopSize(width: UInt16, height: UInt16) async throws -> Bool {
+        guard !isSpice else { throw RemoteTransferError.unsupported }
         guard let session, !finished, !observing else { throw CancellationError() }
         return try await session.setDesktopSize(width: width, height: height)
     }
@@ -520,6 +602,13 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         guard id == nil || displayID != nil else {
             throw SessionSetupError(NSLocalizedString("Invalid display ID.", comment: "Display switch error"))
         }
+        if isSpice {
+            let region = spiceDisplayRegion(for: displayID)
+            guard displayID == nil || region != nil else { throw RemoteTransferError.unsupported }
+            selectedDisplayID = displayID
+            applySpiceDisplay(region, session: session)
+            return
+        }
         lastFrameSequence = nil
         changingDisplay = true
         defer { changingDisplay = false }
@@ -527,6 +616,33 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         try await session.selectDisplay(displayId: displayID)
         selectedDisplayID = displayID
         try await refreshDisplaySubscription(session)
+    }
+
+    private func spiceDisplayRegion(for id: UInt32?) -> SpiceDisplayRegion? {
+        guard let screen = remoteDisplays.first(where: { $0.id == id }),
+              Int(screen.width) <= Self.maxTextureDimension, Int(screen.height) <= Self.maxTextureDimension
+        else { return nil }
+        return SpiceDisplayRegion(screen, surfaceWidth: width, surfaceHeight: height)
+    }
+
+    private func applySpiceDisplay(_ region: SpiceDisplayRegion?, session: ScrctlGuiCore.RemoteSession) {
+        spiceRegion = region
+        viewport = nil
+        pendingFrameBatch = nil
+        needsViewportBaseline = false
+        let rect = region?.bounds ?? ScrctlGuiCore.Rect(x: 0, y: 0, width: width, height: height)
+        continuation.yield(.framebufferSize(width: Int(rect.width), height: Int(rect.height)))
+        publishSpiceCursorPosition()
+        // Selecting a monitor on an idle desktop must not wait for new damage.
+        guard let sequence = lastFrameSequence else { return }
+        let scale: UInt16 = region == nil ? displayScale : 1
+        guard let pixels = session.framePixels(rect: rect, scale: scale) else {
+            lastFrameSequence = nil
+            return
+        }
+        queueFrame(RemoteFrame(width: region == nil ? scaledWidth : Int(rect.width),
+                               height: region == nil ? scaledHeight : Int(rect.height),
+                               data: pixels, sequence: sequence), session: session)
     }
 
     private func refreshDisplaySubscription(_ session: ScrctlGuiCore.RemoteSession) async throws {
@@ -560,6 +676,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     }
 
     public func requestRefresh() async throws {
+        guard !isSpice else { throw RemoteTransferError.unsupported }
         guard let session, !finished else { throw CancellationError() }
         _ = await subscriptionWrite?.result
         try await session.requestRefresh()
@@ -567,7 +684,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
 
     /// Keep local sampling independent from the region requested on the wire.
     public func setViewport(_ normalizedRect: CGRect?, screenPixelWidth: Int) async {
-        guard let session, !finished, width > 0, height > 0 else { return }
+        guard spiceRegion == nil, let session, !finished, width > 0, height > 0 else { return }
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
         let fraction = (normalizedRect ?? unit).intersection(unit)
         guard fraction.width > 0, fraction.height > 0 else { return }
@@ -583,7 +700,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         guard visible.width >= 1, visible.height >= 1 else { return }
 
         updateLocalViewport(visible, screenPixelWidth: screenPixelWidth, session: session)
-        guard session.isAppleRemote(), !changingDisplay else { return }
+        guard !isSpice, session.isAppleRemote(), !changingDisplay else { return }
         let display = remoteDisplays.first { $0.id == selectedDisplayID }
         let bounds = CGRect(
             x: 0, y: 0, width: Int(min(width, display?.width ?? width)),
@@ -731,13 +848,13 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         }
         if pendingFrameBatch?.append(frame, snapshot: {
             let viewport = frame.viewport
-            let rect = ScrctlGuiCore.Rect(
+            let rect = spiceRegion?.bounds ?? ScrctlGuiCore.Rect(
                 x: UInt16(viewport?.x ?? 0),
                 y: UInt16(viewport?.y ?? 0),
                 width: UInt16(viewport?.width ?? Int(width)),
                 height: UInt16(viewport?.height ?? Int(height))
             )
-            let scale = viewport.map { UInt16($0.scale) } ?? (hasDecoderBaseline ? 1 : displayScale)
+            let scale = viewport.map { UInt16($0.scale) } ?? (hasDecoderBaseline || spiceRegion != nil ? 1 : displayScale)
             guard let data = session.framePixels(rect: rect, scale: scale)
             else { return nil }
             var snapshot = frame
@@ -756,6 +873,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     /// Announces dropped files to the server. The upload itself starts when
     /// the server answers with an `.uploadRequest` carrying the destination.
     public func uploadFiles(_ urls: [URL]) async {
+        guard !isSpice else { return }
         guard let session, !observing, !finished else { return }
         let files = urls.filter(Self.isUploadable)
         guard !files.isEmpty else {
@@ -927,6 +1045,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     /// Asks the server for a remote POSIX path and stores what it sends below
     /// the local Downloads directory (or Documents when that is unavailable).
     public func download(remotePath: String) async {
+        guard !isSpice else { return }
         let path = remotePath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else {
             yieldDownloadFailure(NSLocalizedString("Enter a remote path to download.", comment: "Download error"))
@@ -972,6 +1091,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     /// Sends Apple message 0x0E and waits for the 0x20 drag info. The server
     /// answers with the file URLs on its current drag pasteboard.
     public func beginDragOut() async -> [ScrctlGuiUI.RemoteFile] {
+        guard !isSpice else { return [] }
         guard let session, !finished else { return [] }
         do {
             let handle = try await session.beginDragOut(handle: nil)
@@ -998,6 +1118,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     /// Downloads one remote drag item into a private temporary folder and
     /// returns the local item. File promises call this only after a drop.
     public func download(remotePath: String, toDirectory directory: URL) async throws -> URL {
+        guard !isSpice else { throw RemoteTransferError.unsupported }
         guard let session, !finished else {
             throw RemoteTransferError.notConnected
         }
@@ -1158,6 +1279,19 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             guard width > 0, height > 0, !rects.isEmpty else { return }
             let followsBaseline = lastFrameSequence.map { $0 &+ 1 == sequence } ?? false
             lastFrameSequence = sequence
+            if let region = spiceRegion {
+                if !followsBaseline {
+                    applySpiceDisplay(region, session: session)
+                } else {
+                    for rect in rects {
+                        guard let patch = region.clip(rect),
+                              let pixels = session.framePixels(rect: patch.source, scale: 1) else { continue }
+                        queueFrame(RemoteFrame(width: Int(region.bounds.width), height: Int(region.bounds.height),
+                                               region: patch.target, data: pixels, sequence: sequence), session: session)
+                    }
+                }
+                return
+            }
             // The native publication describes the whole desktop, even when Core
             // reports several dirty regions. Cropped views keep their sampled path.
             let fullView = viewport.map {
@@ -1275,7 +1409,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             }
 
         case .resized(let width, let height):
-            continuation.yield(.desktopResizeSupport(session.supportsDesktopResize()))
+            continuation.yield(.desktopResizeSupport(!isSpice && session.supportsDesktopResize()))
             lastFrameSequence = nil
             self.width = width
             self.height = height
@@ -1283,6 +1417,15 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             needsViewportBaseline = false
             updateDisplayScale()
             pendingFrameBatch = nil
+            if isSpice, selectedDisplayID != nil {
+                let region = spiceDisplayRegion(for: selectedDisplayID)
+                if region == nil {
+                    selectedDisplayID = nil
+                    continuation.yield(.displays([]))
+                }
+                applySpiceDisplay(region, session: session)
+                return
+            }
             if subscribedCrop != nil {
                 do {
                     try await refreshDisplaySubscription(session)
@@ -1293,7 +1436,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))
 
         case .desktopLayout(let width, let height, let screens):
-            continuation.yield(.desktopResizeSupport(session.supportsDesktopResize()))
+            continuation.yield(.desktopResizeSupport(!isSpice && session.supportsDesktopResize()))
             #if DEBUG
             if CanvasPresentation.isEnabled, !receivedDesktopLayout {
                 logger.info("Received first desktop layout: \(width)x\(height), \(screens.count) displays")
@@ -1308,6 +1451,12 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             self.height = height
             let layoutChanged = remoteDisplays != screens
             remoteDisplays = screens
+            if isSpice {
+                remoteDisplays = screens.filter {
+                    Int($0.width) <= Self.maxTextureDimension && Int($0.height) <= Self.maxTextureDimension
+                        && SpiceDisplayRegion($0, surfaceWidth: width, surfaceHeight: height) != nil
+                }
+            }
             let display = screens.first { $0.id == selectedDisplayID }
             if sizeChanged {
                 lastFrameSequence = nil
@@ -1316,9 +1465,15 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             }
             updateDisplayScale()
             pendingFrameBatch = nil
-            continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))
+            if isSpice, selectedDisplayID != nil {
+                let region = spiceDisplayRegion(for: selectedDisplayID)
+                if region == nil { selectedDisplayID = nil }
+                applySpiceDisplay(region, session: session)
+            } else {
+                continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))
+            }
             pendingFrameBatch = nil
-            continuation.yield(.displays(screens.map { screen in
+            continuation.yield(.displays(remoteDisplays.map { screen in
                 RemoteDisplay(
                     id: Int(screen.id),
                     name: String(
@@ -1330,6 +1485,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                     origin: CGPoint(x: Int(screen.x), y: Int(screen.y))
                 )
             }))
+            if isSpice { return }
             let subscriptionExpanded = display.map {
                 min($0.width, width) > min($0.width, previousWidth)
                     || min($0.height, height) > min($0.height, previousHeight)
@@ -1345,6 +1501,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             }
 
         case .clipboard(let text):
+            guard !isSpice else { return }
             continuation.yield(.clipboard(text))
 
         case .clipboardRequest:
@@ -1352,6 +1509,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             continuation.yield(.clipboardRequest)
 
         case .continuousUpdates(let live):
+            guard !isSpice else { return }
             continuation.yield(.frameUpdateMode(live ? .live : .onDemand, liveAvailable: true))
 
         case .bell:
@@ -1365,10 +1523,19 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 height: height,
                 pixels: pixels
             )
+            if isSpice {
+                spiceCursorShape = shape
+                if spiceCursorOutside { return }
+            }
             continuation.yield(.cursor(shape))
 
         case .pointerPosition(let x, let y):
             guard width > 0, height > 0 else { return }
+            if isSpice {
+                spiceCursorPosition = (x, y)
+                publishSpiceCursorPosition()
+                return
+            }
             continuation.yield(.pointerPosition(
                 x: Double(x) / Double(width),
                 y: Double(y) / Double(height)
@@ -1537,6 +1704,28 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         )
     }
 
+    private func publishSpiceCursorPosition() {
+        guard let position = spiceCursorPosition, width > 0, height > 0 else { return }
+        let point: CGPoint
+        if let spiceRegion {
+            guard let local = spiceRegion.cursor(x: position.x, y: position.y) else {
+                if !spiceCursorOutside {
+                    continuation.yield(.cursor(RemoteCursorShape(
+                        hotspotX: 0, hotspotY: 0, width: 0, height: 0, bgraPixels: Data()
+                    )))
+                    spiceCursorOutside = true
+                }
+                return
+            }
+            point = local
+        } else {
+            point = CGPoint(x: CGFloat(position.x) / CGFloat(width), y: CGFloat(position.y) / CGFloat(height))
+        }
+        if spiceCursorOutside, let spiceCursorShape { continuation.yield(.cursor(spiceCursorShape)) }
+        spiceCursorOutside = false
+        continuation.yield(.pointerPosition(x: Double(point.x), y: Double(point.y)))
+    }
+
     private func scaledCursor(
         hotspotX: UInt16,
         hotspotY: UInt16,
@@ -1545,7 +1734,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         pixels: Data
     ) -> RemoteCursorShape {
         #if os(macOS)
-        let scale = Int(displayScale)
+        let scale = isSpice ? 1 : Int(displayScale)
         #else
         // Mobile cursors are drawn at a fixed UI size, independent of framebuffer sampling.
         let scale = 1

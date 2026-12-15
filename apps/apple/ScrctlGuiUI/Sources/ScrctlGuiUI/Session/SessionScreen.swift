@@ -200,7 +200,7 @@ public struct SessionScreen: View {
         )) {
             if let challenge = presentedChallenge {
                 CredentialPrompt(
-                    endpoint: model.profile.endpoint, challenge: challenge,
+                    endpoint: model.profile.endpoint, challenge: challenge, isSpice: model.profile.usesSpice,
                     isConnecting: model.credentialChallenge == nil,
                     isAwaitingMacPermission: model.isAwaitingMacPermission,
                     username: model.loginUsername, remember: model.rememberLogin,
@@ -416,8 +416,10 @@ public struct SessionScreen: View {
         .accessibilityAction(named: "Disconnect") {
             requestClose()
         }
-        .accessibilityAction(named: "Toggle Observe Mode") {
-            model.toggleObserveMode()
+        .accessibilityActions {
+            if model.canToggleObserveMode {
+                Button("Toggle Observe Mode") { model.toggleObserveMode() }
+            }
         }
     }
 

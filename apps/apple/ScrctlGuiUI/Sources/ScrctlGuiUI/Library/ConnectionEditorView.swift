@@ -25,6 +25,7 @@ public struct ConnectionEditorView: View {
 
     @State private var draft: ConnectionProfile
     @State private var password: String = ""
+    @State private var spiceTicket = ""
     @State private var sshEnabled = false
     @State private var sshHost = ""
     @State private var sshPort = "22"
@@ -88,7 +89,11 @@ public struct ConnectionEditorView: View {
         .onAppear {
             applySettingsDefaults()
             if !isCreating {
-                password = OpenScreensCredentials.password(for: draft.id) ?? ""
+                if draft.usesSpice {
+                    spiceTicket = OpenScreensCredentials.secret(kind: OpenScreensCredentials.spiceTicketKind, for: draft.id) ?? ""
+                } else {
+                    password = OpenScreensCredentials.password(for: draft.id) ?? ""
+                }
                 sshPassword = OpenScreensCredentials.secret(kind: "ssh-password", for: draft.id) ?? ""
                 sshKeyPassphrase = OpenScreensCredentials.secret(kind: "ssh-passphrase", for: draft.id) ?? ""
             }
@@ -280,7 +285,7 @@ public struct ConnectionEditorView: View {
                 if draft.supportedDisconnectAction == .none { draft.disconnectAction = nil }
             }
 
-            if !draft.isValid {
+            if !draft.isValid && !spiceTunnelConflict {
                 Label(
                     missingFieldsMessage,
                     systemImage: "exclamationmark.circle.fill"
@@ -293,14 +298,36 @@ public struct ConnectionEditorView: View {
         }
 
         Section {
+            Picker("Protocol", selection: Binding(
+                get: { draft.protocolKind ?? .vnc },
+                set: { draft.protocolKind = $0 == .vnc ? nil : $0 }
+            )) {
+                Text("VNC").tag(DesktopProtocol.vnc)
+                Text("SPICE TLS (Experimental)").tag(DesktopProtocol.spice)
+            }
             TextField("Hostname", text: $draft.host, prompt: Text("hostname or IP address"))
                 .modifier(HostInputStyle())
-            TextField("Port", value: $draft.port, format: .number)
+            if draft.usesSpice {
+                TextField("TLS Port", value: Binding(
+                    get: { draft.connectionPort }, set: { draft.spiceTLSPort = $0 }
+                ), format: .number.grouping(.never))
                 .monospacedDigit()
+                if spiceTunnelConflict {
+                    Label("SPICE requires a direct connection. Switch back to VNC and remove the tunnel first.",
+                          systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Theme.Colors.danger)
+                }
+            } else {
+                TextField("Port", value: $draft.port, format: .number)
+                    .monospacedDigit()
+            }
         } header: {
             Text("Address")
         } footer: {
             Text(addressFooter)
+            if case .edit(let old) = mode, old.usesSpice != draft.usesSpice {
+                Text("Saving a different protocol removes the previous protocol’s saved password or ticket.")
+            }
         }
 
         Section {
@@ -331,6 +358,44 @@ public struct ConnectionEditorView: View {
 
     @ViewBuilder
     private var securitySection: some View {
+        if draft.usesSpice {
+            Section {
+                SecureField("SPICE Ticket", text: $spiceTicket, prompt: Text("Optional"))
+                    .modifier(PlainInputStyle())
+            } header: {
+                Text("Authentication")
+            } footer: {
+                Text("The ticket is stored separately from your VNC password in Keychain.")
+            }
+
+            Section {
+                TextEditor(text: Binding(
+                    get: { draft.spiceCAPEM ?? "" }, set: { draft.spiceCAPEM = $0 }
+                ))
+                .font(.caption.monospaced())
+                .frame(minHeight: 120)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .accessibilityLabel("CA Certificate (PEM)")
+                if !draft.spiceCAIsValid {
+                    Label("Paste only PEM certificates, up to 256 KiB. Do not include private keys.",
+                          systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Theme.Colors.danger)
+                }
+            } header: {
+                Text("CA Certificate (PEM)")
+            } footer: {
+                Text("Leave empty for public CAs. For a private or self-signed CA, paste its certificate here.")
+            }
+        } else {
+            vncSecuritySection
+        }
+    }
+
+    @ViewBuilder
+    private var vncSecuritySection: some View {
         Section {
             Picker("Authentication", selection: Binding(
                 get: { draft.authentication == .macOSAccountSharing ? .macOSAccount : draft.authentication },
@@ -363,6 +428,7 @@ public struct ConnectionEditorView: View {
 
         Section {
             Toggle("Tunnel through SSH", isOn: $sshEnabled)
+                .onChange(of: sshEnabled) { _, enabled in draft.ssh?.enabled = enabled }
 
             if sshEnabled {
                 TextField("SSH host", text: $sshHost, prompt: Text("Same as hostname"))
@@ -741,7 +807,9 @@ public struct ConnectionEditorView: View {
                 }
             }
             Toggle("Start in Observe Mode", isOn: $draft.controls.startInObserveMode)
-            Toggle("Use Shared Clipboard", isOn: $draft.controls.sharedClipboard)
+            if !draft.usesSpice {
+                Toggle("Use Shared Clipboard", isOn: $draft.controls.sharedClipboard)
+            }
             Toggle("Remember Selected Display", isOn: Binding(
                 get: { draft.remembersSelectedDisplay },
                 set: { draft.rememberSelectedDisplay = $0 }
@@ -749,32 +817,38 @@ public struct ConnectionEditorView: View {
         } header: {
             Text("Session")
         } footer: {
-            Text("Observe mode disables remote input. Shared Clipboard automatically exchanges text. You can also send or get text manually.")
+            if draft.usesSpice {
+                Text("A SPICE session started in observe mode stays read-only until you reconnect with control enabled.")
+            } else {
+                Text("Observe mode disables remote input. Shared Clipboard automatically exchanges text. You can also send or get text manually.")
+            }
         }
     }
 
     @ViewBuilder
     private var advancedSection: some View {
         Section {
-            Picker("JPEG Quality", selection: Binding(
-                get: { draft.initialQuality },
-                set: { draft.quality = $0 }
-            )) {
-                ForEach(ConnectionQuality.allCases) { quality in
-                    Text(quality.title).tag(quality)
+            if !draft.usesSpice {
+                Picker("JPEG Quality", selection: Binding(
+                    get: { draft.initialQuality },
+                    set: { draft.quality = $0 }
+                )) {
+                    ForEach(ConnectionQuality.allCases) { quality in
+                        Text(quality.title).tag(quality)
+                    }
                 }
-            }
-            Picker("Frame Update Mode", selection: Binding(
-                get: { draft.initialFrameUpdatePolicy },
-                set: { draft.frameUpdatePolicy = $0 }
-            )) {
-                ForEach(FrameUpdatePolicy.allCases) { policy in
-                    Text(policy.title).tag(policy)
+                Picker("Frame Update Mode", selection: Binding(
+                    get: { draft.initialFrameUpdatePolicy },
+                    set: { draft.frameUpdatePolicy = $0 }
+                )) {
+                    ForEach(FrameUpdatePolicy.allCases) { policy in
+                        Text(policy.title).tag(policy)
+                    }
                 }
+                #if os(macOS)
+                .help("Live streaming requires server support. Other servers use on-demand updates.")
+                #endif
             }
-            #if os(macOS)
-            .help("Live streaming requires server support. Other servers use on-demand updates.")
-            #endif
             Picker("Display Scaling", selection: $draft.controls.scaling) {
                 ForEach([RemoteContentMode.fit, .fill]) { mode in
                     Text(mode.title).tag(mode)
@@ -842,7 +916,12 @@ public struct ConnectionEditorView: View {
         return nil
     }
 
+    private var spiceTunnelConflict: Bool {
+        draft.usesSpice && (sshEnabled || draft.hasWireGuardConfig || draft.hasOpenVpnConfig)
+    }
+
     private var passwordRequiredError: String? {
+        guard !draft.usesSpice else { return nil }
         guard draft.authentication != .none, password.isEmpty else { return nil }
         return NSLocalizedString("Enter a password to continue.", comment: "Missing password")
     }
@@ -851,7 +930,7 @@ public struct ConnectionEditorView: View {
         draft.isValid
             && sshValidationError == nil
             && passwordRequiredError == nil
-            && !tunnelConflict
+            && !tunnelConflict && !spiceTunnelConflict
     }
 
     // MARK: - Actions
@@ -887,7 +966,15 @@ public struct ConnectionEditorView: View {
         // Write credentials before touching the library so a rejected Keychain
         // write keeps the editor open instead of leaving a connection that
         // silently lacks its password.
-        if profile.authentication == .none {
+        if profile.usesSpice {
+            let kind = OpenScreensCredentials.spiceTicketKind
+            if spiceTicket.isEmpty {
+                if !isCreating { OpenScreensCredentials.deleteSecret(kind: kind, for: profile.id) }
+            } else if !OpenScreensCredentials.setSecret(spiceTicket, kind: kind, for: profile.id) {
+                saveError = NSLocalizedString("The SPICE ticket could not be saved to Keychain.", comment: "SPICE ticket")
+                return
+            }
+        } else if profile.authentication == .none {
             if !isCreating || storedNewVNCPassword {
                 OpenScreensCredentials.deletePassword(for: profile.id)
                 storedNewVNCPassword = false
@@ -948,6 +1035,15 @@ public struct ConnectionEditorView: View {
             OpenScreensCredentials.deleteSecret(kind: "ssh-passphrase", for: profile.id)
         }
 
+        if case .edit(let old) = mode, old.usesSpice != profile.usesSpice {
+            // A later edit can also change the host. Do not retain credentials
+            // for a protocol that is no longer attached to this profile.
+            if old.usesSpice {
+                OpenScreensCredentials.deleteSecret(kind: OpenScreensCredentials.spiceTicketKind, for: old.id)
+            } else {
+                OpenScreensCredentials.deletePassword(for: old.id)
+            }
+        }
         if isCreating {
             store.add(profile)
         } else {
@@ -975,6 +1071,12 @@ public struct ConnectionEditorView: View {
     }
 
     private var addressFooter: String {
+        if draft.usesSpice {
+            return NSLocalizedString(
+                "Use the server’s TLS port. Experimental support covers basic uncompressed drawing on one display channel.",
+                comment: "SPICE address"
+            )
+        }
         guard !draft.trimmedHost.isEmpty else {
             return NSLocalizedString(
                 "The server's hostname or IP address. VNC uses port 5900 by default.",
@@ -994,6 +1096,14 @@ public struct ConnectionEditorView: View {
     }
 
     private var missingFieldsMessage: String {
+        if draft.usesSpice {
+            if !(1...65535).contains(draft.connectionPort) {
+                return NSLocalizedString("TLS port must be between 1 and 65535.", comment: "SPICE TLS port")
+            }
+            if !draft.spiceCAIsValid {
+                return NSLocalizedString("Check the CA certificate in Security.", comment: "SPICE CA")
+            }
+        }
         if draft.trimmedName.isEmpty && draft.trimmedHost.isEmpty {
             return NSLocalizedString("Enter a name and a hostname to continue.", comment: "Missing fields")
         }
