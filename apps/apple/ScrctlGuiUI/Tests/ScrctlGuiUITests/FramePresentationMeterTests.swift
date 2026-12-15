@@ -5,6 +5,27 @@ import Foundation
 import XCTest
 
 final class FramePresentationMeterTests: XCTestCase {
+    func testFramebufferWaitsForAllReadersAndPatchBlitsOnTheSameTexture() {
+        let access = FramebufferGPUAccess()
+        XCTAssertTrue(access.isIdle)
+        let finishHost = access.begin()
+        let finishMirror = access.begin()
+        let finishPatch = access.begin()
+        finishMirror()
+        XCTAssertFalse(access.isIdle)
+        finishPatch()
+        XCTAssertFalse(access.isIdle)
+
+        let replacement = FramebufferGPUAccess()
+        XCTAssertTrue(replacement.isIdle)
+        let finishNewDraw = replacement.begin()
+        finishHost()
+        XCTAssertTrue(access.isIdle)
+        XCTAssertFalse(replacement.isIdle)
+        finishNewDraw()
+        XCTAssertTrue(replacement.isIdle)
+    }
+
     private let bounds = CGRect(x: 0, y: 0, width: 4, height: 4)
 
     @MainActor

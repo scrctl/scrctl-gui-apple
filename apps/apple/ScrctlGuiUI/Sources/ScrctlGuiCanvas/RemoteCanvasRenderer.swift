@@ -19,6 +19,27 @@ public final class CanvasPresentation {
 }
 #endif
 
+/// One group per software texture. Completions run off the main actor and may
+/// arrive out of order when mirrors and the main canvas both read the texture.
+final class FramebufferGPUAccess: Sendable {
+    private let uses = DispatchGroup()
+
+    var isIdle: Bool { uses.wait(timeout: .now()) == .success }
+
+    func begin() -> @Sendable () -> Void {
+        uses.enter()
+        return { [uses] in uses.leave() }
+    }
+
+    func track(_ command: any MTLCommandBuffer) {
+        let finish = begin()
+        command.addCompletedHandler { _ in finish() }
+    }
+
+    // Only used if staging or allocating a replacement texture fails.
+    func waitForRecovery() { uses.wait() }
+}
+
 /// Renders a remote framebuffer into any `MTKView` and owns the BGRA8 texture that
 /// stores the latest frame.
 ///
@@ -76,6 +97,9 @@ public final class RemoteCanvasRenderer {
     private(set) var compositeTarget: (any MTLTexture)?
     private var compositeCommand: (any MTLCommandBuffer)?
     private var compositeReadbackRevision: UInt64?
+    // Non-nil only for software framebuffers. The decoder lease and its
+    // composite cache are never CPU write targets.
+    private var softwareAccess: FramebufferGPUAccess?
     private var texture: (any MTLTexture)?
     public private(set) var frameRevision: UInt64 = 0
     private(set) var frameWidth = 0
@@ -173,6 +197,7 @@ public final class RemoteCanvasRenderer {
         directFrame = frame
         compositeCommand = nil
         compositeReadbackRevision = nil
+        softwareAccess = nil
         texture = source
         frameWidth = source.width
         frameHeight = source.height
@@ -219,18 +244,24 @@ public final class RemoteCanvasRenderer {
               pixels.count >= bytesPerRow * region.height
         else { return }
 
-        if width == frameWidth, height == frameHeight, directFrame != nil || compositeCommand != nil {
+        if width == frameWidth, height == frameHeight, texture != nil, !canPatchOnCPU {
+            // The last draw may still be sampling these texels. A staging
+            // texture lets the existing queue order the blit after the draw.
             if composePatch(region: region, width: width, height: height,
                             bytesPerRow: bytesPerRow, pixels: pixels) { return }
 
-            // Preserve the established software recovery path when allocating
-            // or encoding a GPU composition command fails.
-            guard let texture, waitForCompositeReadback(),
-                  let image = Self.image(from: texture, opaque: false),
-                  let baseline = image.dataProvider?.data
-            else { return }
-            updateFullFrame(width: width, height: height, pixels: baseline as Data)
-            guard directFrame == nil, compositeCommand == nil else { return }
+            if let softwareAccess {
+                softwareAccess.waitForRecovery()
+                guard waitForCompositeReadback() else { return }
+            } else {
+                // A decoder lease cannot be modified, even after its draw ends.
+                guard let texture, waitForCompositeReadback(),
+                      let image = Self.image(from: texture, opaque: false),
+                      let baseline = image.dataProvider?.data
+                else { return }
+                updateFullFrame(width: width, height: height, pixels: baseline as Data)
+                guard softwareAccess != nil else { return }
+            }
         }
         let needsInitialization = texture == nil || frameWidth != width || frameHeight != height
         guard let texture = makeTextureIfNeeded(width: width, height: height) else { return }
@@ -256,6 +287,15 @@ public final class RemoteCanvasRenderer {
         didUpload()
     }
 
+    private var canPatchOnCPU: Bool {
+        guard softwareAccess?.isIdle == true else { return false }
+        guard let compositeCommand else { return true }
+        // Managed CPU storage is stale after a GPU patch. Continue blitting
+        // there until a full upload or explicit readback synchronizes it.
+        return compositeCommand.status == .completed &&
+            (texture?.storageMode == .shared || compositeReadbackRevision == frameRevision)
+    }
+
     private func composePatch(
         region: RemoteRegion, width: Int, height: Int, bytesPerRow: Int, pixels: Data
     ) -> Bool {
@@ -267,7 +307,7 @@ public final class RemoteCanvasRenderer {
                 destination = compositeTarget
             } else {
                 guard let target = allocateFramebufferTexture(
-                    device: device, width: width, height: height, forComposition: true
+                    device: device, width: width, height: height
                 ) else { return false }
                 destination = target
             }
@@ -296,8 +336,9 @@ public final class RemoteCanvasRenderer {
         guard encodeCompositePatch(patch, into: destination, region: region, command: command)
         else { return false }
 
+        softwareAccess?.track(command)
         command.commit()
-        compositeTarget = destination
+        if leasedBaseline != nil { compositeTarget = destination }
         texture = destination
         directFrame = nil
         compositeCommand = command
@@ -375,6 +416,7 @@ public final class RemoteCanvasRenderer {
         presentation?.stage = .waiting
         #endif
         texture = nil
+        softwareAccess = nil
         compositeTarget = nil
         recordedDirectPresentation = false
         directFrame = nil
@@ -529,6 +571,7 @@ public final class RemoteCanvasRenderer {
             #endif
             commandBuffer.addCompletedHandler { _ in withExtendedLifetime(directFrame) {} }
         }
+        softwareAccess?.track(commandBuffer)
         commandBuffer.present(drawable)
         commandBuffer.commit()
     }
@@ -622,8 +665,20 @@ public final class RemoteCanvasRenderer {
             )
             return nil
         }
-        if directFrame == nil, compositeCommand == nil, let texture, frameWidth == width, frameHeight == height {
-            return texture
+        if let softwareAccess, texture != nil, frameWidth == width, frameHeight == height {
+            if !softwareAccess.isIdle {
+                // A full upload needs no old pixels. Rotate instead of waiting
+                // for the GPU; submitted commands retain the previous texture.
+                if let replacement = allocateFramebufferTexture(device: device, width: width, height: height) {
+                    self.texture = replacement
+                    self.softwareAccess = FramebufferGPUAccess()
+                } else {
+                    softwareAccess.waitForRecovery()
+                }
+            }
+            compositeCommand = nil
+            compositeReadbackRevision = nil
+            return self.texture
         }
 
         guard let newTexture = allocateFramebufferTexture(device: device, width: width, height: height)
@@ -632,6 +687,7 @@ public final class RemoteCanvasRenderer {
         directFrame = nil
         compositeCommand = nil
         compositeReadbackRevision = nil
+        softwareAccess = FramebufferGPUAccess()
         texture = newTexture
         frameWidth = width
         frameHeight = height
@@ -646,7 +702,7 @@ public final class RemoteCanvasRenderer {
     }
 
     private func allocateFramebufferTexture(
-        device: any MTLDevice, width: Int, height: Int, forComposition: Bool = false
+        device: any MTLDevice, width: Int, height: Int
     ) -> (any MTLTexture)? {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm,
@@ -656,7 +712,7 @@ public final class RemoteCanvasRenderer {
         )
         descriptor.usage = [.shaderRead]
         #if os(macOS)
-        descriptor.storageMode = forComposition && device.hasUnifiedMemory ? .shared : .managed
+        descriptor.storageMode = device.hasUnifiedMemory ? .shared : .managed
         #else
         descriptor.storageMode = .shared
         #endif
