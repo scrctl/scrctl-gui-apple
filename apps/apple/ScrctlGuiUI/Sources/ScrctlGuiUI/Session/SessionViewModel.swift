@@ -339,7 +339,11 @@ public final class SessionViewModel {
         guard !isStopping else { return false }
         let action: DisconnectAction = state.isConnected && !isObserving ? profile.supportedDisconnectAction : .none
         guard hasActiveTransfers || action != .none || (alwaysConfirm && state.isConnected) else { return false }
-        disconnectRequest = SessionDisconnectRequest(action: action, interruptsTransfers: hasActiveTransfers)
+        disconnectRequest = SessionDisconnectRequest(
+            action: action,
+            interruptsTransfers: hasActiveTransfers,
+            usesTemporarySpiceFile: service.usesTemporarySpiceFile
+        )
         showingDisconnectRequest = true
         return true
     }

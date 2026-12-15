@@ -51,6 +51,7 @@ struct SessionDisconnectRequest: Identifiable {
     let id = UUID()
     let action: DisconnectAction
     let interruptsTransfers: Bool
+    let usesTemporarySpiceFile: Bool
 
     var message: String {
         var lines: [String] = []
@@ -59,6 +60,9 @@ struct SessionDisconnectRequest: Identifiable {
         }
         if interruptsTransfers {
             lines.append(NSLocalizedString("Disconnecting will cancel the current file transfers.", comment: "Disconnect confirmation"))
+        }
+        if usesTemporarySpiceFile {
+            lines.append(NSLocalizedString("This connection is not saved. To reconnect, open a fresh .vv file.", comment: "Temporary SPICE disconnect"))
         }
         if lines.isEmpty {
             return NSLocalizedString("The remote session ends. You can reconnect from the library at any time.", comment: "Disconnect confirmation")

@@ -614,6 +614,7 @@
 "Check the SPICE hostname and TLS port." = "请检查 SPICE 主机名和 TLS 端口。";
 "Open SPICE File…" = "打开 SPICE 文件…";
 "Open SPICE connection?" = "打开 SPICE 连接？";
+"This connection is not saved. To reconnect, open a fresh .vv file." = "本次连接不会保存。如需重新连接，请打开新的 .vv 文件。";
 "Only open trusted files. This connection will not be saved." = "请确认文件来源可信。本次连接不会保存到连接库。";
 "Cannot open SPICE file" = "无法打开 SPICE 文件";
 "Choose a valid TLS SPICE .vv file up to 256 KB." = "请选择不超过 256 KB 且支持 TLS 的 SPICE .vv 文件。";

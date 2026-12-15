@@ -266,6 +266,25 @@ final class SpiceConnectionTests: XCTestCase {
         XCTAssertTrue(automatic.isEmpty)
     }
 
+    func testSpiceDisconnectExplainsHowToReopenTemporarySessions() async throws {
+        for temporary in [true, false] {
+            let model = SessionViewModel(
+                profile: ConnectionProfile(host: "desktop.test", protocolKind: .spice),
+                service: AgentFixture(temporary: temporary)
+            )
+            model.start()
+            defer { model.stop() }
+            try await waitFor { model.state.isConnected }
+            XCTAssertTrue(model.requestDisconnectConfirmation(alwaysConfirm: true))
+            let request = try XCTUnwrap(model.disconnectRequest)
+            XCTAssertEqual(request.message.contains(".vv"), temporary)
+            let transfer = SessionDisconnectRequest(action: .none, interruptsTransfers: true,
+                                                    usesTemporarySpiceFile: temporary)
+            XCTAssertEqual(transfer.message.contains(".vv"), temporary)
+            XCTAssertEqual(transfer.message.split(separator: "\n").count, temporary ? 2 : 1)
+        }
+    }
+
     func testSpiceTicketFailureDoesNotReplayTemporaryCredentials() async throws {
         for kind in [RemoteFailureKind.authenticationFailed, .closed, .network] {
             let transport = AgentFixture(temporary: true, failure: kind)
