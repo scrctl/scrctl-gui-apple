@@ -25,4 +25,16 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 codesign --force --options runtime --timestamp=none --sign "$identity" "$app"
-codesign --verify --deep --strict "$app"
+requirement="identifier \"org.scrctl.dev.hp-native\" and anchor apple generic and certificate leaf = H\"$identity\""
+codesign --verify --deep --strict -R="$requirement" "$app"
+if [[ -n "${SCRCTL_PREVIOUS_NATIVE_APP:-}" ]]; then
+    old=$SCRCTL_PREVIOUS_NATIVE_APP
+    [[ -d "$old" && ! -L "$old" ]]
+    codesign --verify --deep --strict -R="$requirement" "$old"
+    previous=$(codesign -dr - "$old" 2>&1 | grep '^designated => ')
+    current=$(codesign -dr - "$app" 2>&1 | grep '^designated => ')
+    [[ -n "$previous" && "$previous" == "$current" ]] || {
+        echo 'Native viewer identity changed. Keep the previous installation.' >&2
+        exit 1
+    }
+fi

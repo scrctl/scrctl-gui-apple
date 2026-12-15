@@ -278,8 +278,15 @@ xcrun clang -Wall -Werror -O -fobjc-arc -framework Cocoa \
   scripts/mac-media/NativeViewer.m -o "$out/native-viewer"
 shasum -a 256 "$out/native-viewer"
 # After verification on the development signing Mac
+# For updates, first export SCRCTL_PREVIOUS_NATIVE_APP pointing at the installed test app.
 scripts/mac-media/package-native.sh "$out/native-viewer" "$out/Scrctl Native.app"
 ```
+
+For updates, stage in a fresh directory. Compare the certificate, bundle
+ID and designated requirement against the previous app before replacing
+it in the same location. Keep the old version if the packaging check
+fails. macOS decides whether to reuse a saved login. This helper never
+reads the other test app's keychain item or accepts a password argument.
 
 Run `package-viewer.sh` with that same tools directory to enable **Quick
 Connect → Native Direct**. Only the development bundle checks for the
@@ -293,7 +300,37 @@ the built-in display.
 For this probe, connection alone is insufficient. Check for a virtual
 display, active AVConference stream and a positive first-frame count
 together, then separately verify visible updates. The count tracks stream
-startup, not frame rate. An initial test on macOS 27.2.1 reached the
-session view but failed with errno 65 before authentication. The same
-host was reachable on TCP 5900 from Terminal. Direct playback remains
-unverified.
+startup, not frame rate. The helper bounds the wait for the first video
+frame to 12 s from observing a virtual AVConference stream, including
+reconnects. It does not time out a user entering credentials.
+
+#### Direct test on December 16, 2026
+
+The macOS 27.2.1 (26B131) viewer initially failed with errno 65 despite
+Terminal reaching the same server. Relaunching the identical signed app
+with local network access reached the system sign-in UI. In the first
+attempt the system reported high-performance support but stopped in
+display configuration. The system app passes a ScreenSharingUI
+`SSDisplayConfiguration` to `SSConnectionOptions`. On this build
+`-[SSSession getVirtualDisplaysCount]` maps display type 1 to a single
+virtual display. The revised probe provides this configuration and uses
+`connectToURL:withOptions:` with a preselected address.
+
+With the new configuration the system reused the login, opened direct
+TCP and media UDP sockets, and the M2 host switched to a 3840×2160
+virtual display (1920×1080 logical at 60 Hz). The system reported
+`virtual=1 avc=1`, but the first-frame count remained zero. During the
+same connection, avconferenced logged a failed authorization check for
+`vcMediaStreamSetSessionConfig` with `entitlementStatus=2`. The system
+viewer path did not deliver video. No private entitlements were added.
+Closing this probe restored the built-in 2560×1600 display. The separate
+SSH transport decodes media in Scrctl and does not rely on this service.
+
+A follow-up with the same certificate, designated requirement, bundle
+identifier and installation path reached virtual video setup with no
+further user input. After 12 s with no first frame the probe closed the
+session automatically. Before dismissing the timeout alert, TCP was
+already closed and the remote built-in display was back at 2560×1600.
+The first launch after replacement still returned errno 65 on this
+machine. Relaunching the unchanged binary connected. A matching signing
+identity alone does not establish that local network access will work.
