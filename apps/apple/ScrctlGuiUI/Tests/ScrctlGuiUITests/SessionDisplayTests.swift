@@ -88,15 +88,25 @@ final class SessionDisplayTests: XCTestCase {
     func testRemoteResolutionRequiresSupportAndStopsOnRefusal() async {
         let transport = DisplayTestTransport()
         let model = SessionViewModel(profile: ConnectionProfile(), service: DisplayTestService(transport: transport))
+        XCTAssertEqual(model.resolutionBlock, .offline)
         model.start()
         defer { model.stop() }
         transport.emit(.state(.connected))
         transport.emit(.framebufferSize(width: 1600, height: 1200))
         await waitUntil { model.state.isConnected && model.serverSize != nil }
+        XCTAssertEqual(model.resolutionBlock, .unknown)
+        let first = RemoteDisplay(id: 1, name: "First", width: 800, height: 1200)
+        let second = RemoteDisplay(id: 2, name: "Second", width: 800, height: 1200)
+        transport.emit(.displays([first, second]))
+        await waitUntil { model.displays.count == 2 }
+        XCTAssertEqual(model.resolutionBlock, .multiple)
+        transport.emit(.displays([first]))
+        await waitUntil { model.displays.count == 1 }
         model.resizeDesktop(width: 1280, height: 720)
         XCTAssertFalse(model.resizingDesktop)
         transport.emit(.desktopResizeSupport(true))
         await waitUntil { model.supportsDesktopResize }
+        XCTAssertNil(model.resolutionBlock)
         model.scheduleViewportUpdate(in: CGSize(width: 800, height: 600), screenPixelWidth: 1600)
         model.followWindowSize()
         model.scheduleViewportUpdate(in: CGSize(width: 1000, height: 700), screenPixelWidth: 2000)
@@ -105,6 +115,7 @@ final class SessionDisplayTests: XCTestCase {
         XCTAssertEqual(requests, [CGSize(width: 1000, height: 700)])
         XCTAssertEqual(model.serverSize, CGSize(width: 1600, height: 1200))
         model.isObserving = true
+        XCTAssertEqual(model.resolutionBlock, .observing)
         model.followWindowSize()
         XCTAssertFalse(model.followsWindowSize)
         XCTAssertFalse(DesktopResolution.valid(8192, 8192))

@@ -560,6 +560,13 @@
 "Hardware decoding is unavailable on this device." = "此设备无法使用硬件解码。";
 
 "Remote Resolution" = "远程分辨率";
+"Not connected" = "尚未连接";
+"View-only mode" = "仅观看模式";
+"Unavailable in SPICE sessions" = "SPICE 会话暂不支持";
+"Unavailable with Mac Screen Sharing" = "Mac 屏幕共享暂不支持";
+"Requires a single display" = "仅支持单屏桌面";
+"Server support unconfirmed" = "尚未确认服务器支持";
+"Resizing…" = "正在调整…";
 "Keep Current Resolution" = "保持当前分辨率";
 "Fit Remote Desktop to Window" = "自动适应窗口";
 "Custom Resolution…" = "自定义分辨率…";

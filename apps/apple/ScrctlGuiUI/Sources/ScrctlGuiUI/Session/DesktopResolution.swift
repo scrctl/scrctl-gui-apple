@@ -9,10 +9,59 @@ enum DesktopResolution {
     }
 }
 
+enum ResolutionBlock: String {
+    case offline = "Not connected"
+    case observing = "View-only mode"
+    case spice = "Unavailable in SPICE sessions"
+    case apple = "Unavailable with Mac Screen Sharing"
+    case multiple = "Requires a single display"
+    case unknown = "Server support unconfirmed"
+    case busy = "Resizing…"
+}
+
+extension SessionViewModel {
+    var resolutionBlock: ResolutionBlock? {
+        guard state.isConnected else { return .offline }
+        if isObserving { return .observing }
+        if profile.usesSpice { return .spice }
+        guard supportsDesktopResize else {
+            if isAppleRemote { return .apple }
+            return displays.count > 1 ? .multiple : .unknown
+        }
+        return resizingDesktop ? .busy : nil
+    }
+}
+
 struct DesktopResolutionMenu: View {
     let model: SessionViewModel
 
     var body: some View {
+        if let block = model.resolutionBlock {
+            let reason = NSLocalizedString(block.rawValue, comment: "Remote resolution unavailable")
+            #if os(macOS)
+            // A native menu item has a single title. Keep the explanation visible without hovering.
+            let title = NSLocalizedString("Remote Resolution", comment: "")
+            Button(title + " · " + reason, systemImage: "rectangle.inset.filled") {}
+                .disabled(true)
+            #else
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Remote Resolution")
+                    Text(verbatim: reason).font(.caption).fixedSize(horizontal: false, vertical: true)
+                }
+            } icon: {
+                Image(systemName: "rectangle.inset.filled")
+            }
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+            .disabled(true)
+            #endif
+        } else {
+            resolutionMenu
+        }
+    }
+
+    private var resolutionMenu: some View {
         Menu {
             if let size = model.serverSize {
                 Text(verbatim: "\(Int(size.width)) × \(Int(size.height))")
@@ -37,7 +86,6 @@ struct DesktopResolutionMenu: View {
         } label: {
             Label("Remote Resolution", systemImage: "rectangle.inset.filled")
         }
-        .disabled(model.resizingDesktop)
     }
 }
 
