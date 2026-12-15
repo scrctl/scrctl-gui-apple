@@ -31,6 +31,8 @@ struct PhoneLibraryView: View {
     @State private var groupDialog: GroupDialog?
     @State private var groupName = ""
     @State private var pendingGroupDeletion: LibraryGroup?
+    @Binding var selectingViewer: Bool
+    @State private var pendingViewerPicker = false
     @State private var pendingQuickConnect: URL?
 
     var body: some View {
@@ -54,7 +56,7 @@ struct PhoneLibraryView: View {
                     .environment(store)
                     .environment(settings)
             case .quickConnect:
-                QuickConnectView { url in
+                QuickConnectView(onOpenSpice: { pendingViewerPicker = true }) { url in
                     pendingQuickConnect = url
                 }
                 .presentationDetents([.medium, .large])
@@ -415,6 +417,12 @@ struct PhoneLibraryView: View {
     }
 
     private func connectPendingLink() {
+        // Present the file picker only when Quick Connect has finished dismissing.
+        if pendingViewerPicker {
+            pendingViewerPicker = false
+            selectingViewer = true
+            return
+        }
         guard let url = pendingQuickConnect else { return }
         pendingQuickConnect = nil
         guard let profile = store.resolveLink(url, sharedClipboard: settings.settings.sharedClipboard) else { return }

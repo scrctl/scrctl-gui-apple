@@ -6,11 +6,13 @@ public struct QuickConnectView: View {
     @Environment(\.dismiss) private var dismiss
 
     private let onConnect: (URL) -> Void
+    private let onOpenSpice: (() -> Void)?
 
     @State private var address = ""
     @FocusState private var addressFocused: Bool
 
-    public init(onConnect: @escaping (URL) -> Void) {
+    public init(onOpenSpice: (() -> Void)? = nil, onConnect: @escaping (URL) -> Void) {
+        self.onOpenSpice = onOpenSpice
         self.onConnect = onConnect
     }
 
@@ -33,6 +35,17 @@ public struct QuickConnectView: View {
                     Text("Open a session by entering its vnc:// address.")
                 } footer: {
                     addressHint
+                }
+                if let onOpenSpice {
+                    Section {
+                        Button {
+                            addressFocused = false
+                            onOpenSpice()
+                            dismiss()
+                        } label: {
+                            Label("Open SPICE File…", systemImage: "doc")
+                        }
+                    }
                 }
             }
             .navigationTitle("Quick Connect")
