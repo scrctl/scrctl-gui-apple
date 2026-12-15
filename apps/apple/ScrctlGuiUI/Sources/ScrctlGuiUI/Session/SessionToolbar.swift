@@ -541,12 +541,14 @@ private struct SessionToolbarControl: View {
         Menu {
             if let absolute = model.spiceMouseAbsolute, model.state.isConnected, !model.isObserving {
                 Section("SPICE Mouse") {
-                    Button("Absolute Position", systemImage: absolute ? "checkmark" : "cursorarrow") {
-                        model.requestMouseMode(absolute: true)
-                    }.disabled(!model.canUseSpiceAbsolute)
-                    Button("Relative Motion", systemImage: absolute ? "computermouse" : "checkmark") {
-                        model.requestMouseMode(absolute: false)
-                    }.disabled(!model.canUseSpiceRelative)
+                    Toggle("Absolute Position", isOn: Binding(
+                        get: { absolute },
+                        set: { if $0 { model.requestMouseMode(absolute: true) } }
+                    )).disabled(!model.canUseSpiceAbsolute)
+                    Toggle("Relative Motion", isOn: Binding(
+                        get: { !absolute },
+                        set: { if $0 { model.requestMouseMode(absolute: false) } }
+                    )).disabled(!model.canUseSpiceRelative)
                 }
             }
             if model.state.isConnected && !model.isObserving && model.supportsCurtainMode {
