@@ -79,9 +79,11 @@ struct MacLibraryView: View {
                     .environment(settings)
                     .frame(width: 720, height: 620)
             case .quickConnect:
-                QuickConnectView { url in
-                    guard let profile = store.resolveLink(url, sharedClipboard: settings.settings.sharedClipboard) else { return }
-                    connect(profile)
+                MacQuickConnect {
+                    QuickConnectView { url in
+                        guard let profile = store.resolveLink(url, sharedClipboard: settings.settings.sharedClipboard) else { return }
+                        connect(profile)
+                    }
                 }
                 .environment(store)
                 .environment(settings)

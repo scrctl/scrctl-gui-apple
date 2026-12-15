@@ -519,3 +519,19 @@
 "Live Streaming (Unavailable)" = "实时推流（不可用）";
 "Could not change frame update mode." = "无法切换画面更新方式。";
 "Live streaming requires server support. Other servers use on-demand updates." = "实时推流需要服务器支持。其他服务器使用按需取帧。";
+
+"Connection mode" = "连接模式";
+"Standard" = "标准";
+"High Performance" = "高性能";
+"High Performance · View Only" = "高性能 · 仅观看";
+"Mac LAN IPv4 address" = "Mac 的局域网 IPv4 地址";
+"SSH user" = "SSH 用户名";
+"SSH host key" = "SSH 主机密钥";
+"Previously trusted IPv4 address (optional)" = "此前信任的 IPv4 地址（可选）";
+"Remote resolution" = "远程分辨率";
+"Requires trusted SSH access and Python 3 on the Mac. The remote display may go dark." = "需要已信任的 SSH 连接，且远端 Mac 上需有 Python 3。连接时远端显示器可能变黑。";
+"Continue" = "继续";
+"Waiting for screen sharing…" = "正在等待屏幕共享…";
+"Session ended. Check SSH trust, screen sharing and the selected resolution." = "会话已结束。请检查 SSH 信任、屏幕共享和所选分辨率。";
+"Remote Mac password" = "远端 Mac 的账户密码";
+"Ask to share the screen" = "请求共享屏幕";

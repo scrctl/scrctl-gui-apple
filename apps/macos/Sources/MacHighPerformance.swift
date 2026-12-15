@@ -1,0 +1,268 @@
+import SwiftUI
+import ScrctlGuiCanvas
+import CoreVideo
+
+/// Development builds include the separately signed media tools.
+/// Standard connections keep their existing session service.
+struct HighPerformanceTarget: Codable, Hashable {
+    let user: String
+    let host: String
+    let size: String
+    let alias: String
+    let id: UUID
+
+    static var executable: URL? {
+        #if arch(arm64)
+        let folder = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/ScrctlHP")
+        let probe = folder.appendingPathComponent("media-probe")
+        if FileManager.default.isExecutableFile(atPath: probe.path),
+           FileManager.default.isExecutableFile(atPath: folder.appendingPathComponent("negotiate").path) {
+            return probe
+        }
+        #endif
+        return nil
+    }
+
+    var destination: String { "\(user)@\(host)" }
+}
+
+struct MacQuickConnect<Standard: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openWindow) private var openWindow
+    @State private var highPerformance = false
+    @State private var host = ""
+    @State private var user = NSUserName()
+    @State private var alias = ""
+    @State private var size = "720p"
+    @ViewBuilder let standard: () -> Standard
+
+    private func validLANAddress(_ host: String) -> Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        let octets = parts.compactMap { UInt8($0) }
+        guard parts.count == 4, octets.count == 4,
+              octets.map({ String($0) }).joined(separator: ".") == host
+        else { return false }
+        return octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1]))
+            || (octets[0] == 192 && octets[1] == 168)
+    }
+
+    private var valid: Bool {
+        validLANAddress(host) && (alias.isEmpty || validLANAddress(alias))
+            && !user.isEmpty && user.utf8.count <= 63 && !user.hasPrefix("-")
+            && user.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if HighPerformanceTarget.executable != nil {
+                Picker("Connection mode", selection: $highPerformance) {
+                    Text("Standard").tag(false)
+                    Text("High Performance").tag(true)
+                }.pickerStyle(.segmented).labelsHidden()
+                    .padding([.horizontal, .top], 20)
+            }
+            if highPerformance {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("High Performance · View Only").font(.headline)
+                    TextField("Mac LAN IPv4 address", text: $host)
+                    TextField("SSH user", text: $user)
+                    DisclosureGroup("SSH host key") {
+                        TextField("Previously trusted IPv4 address (optional)", text: $alias)
+                    }
+                    Picker("Remote resolution", selection: $size) {
+                        Text("1280 × 720").tag("720p")
+                        Text("1920 × 1080").tag("1080p")
+                        Text("3840 × 2160").tag("4k")
+                    }
+                    Text("Requires trusted SSH access and Python 3 on the Mac. The remote display may go dark.").font(.callout).foregroundStyle(.secondary)
+                    HStack {
+                        Spacer()
+                        Button("Cancel", role: .cancel) { dismiss() }
+                        Button("Continue") {
+                            let target = HighPerformanceTarget(user: user, host: host, size: size, alias: alias, id: UUID())
+                            dismiss()
+                            openWindow(id: "mac-high-performance", value: target)
+                        }.disabled(!valid).keyboardShortcut(.defaultAction)
+                    }
+                }.padding(20)
+            } else { standard() }
+        }
+    }
+}
+/// The decoder owns the buffer until it yields it. The canvas only reads it.
+private struct DecodedPicture: @unchecked Sendable {
+    let pixel: CVPixelBuffer
+}
+
+private func consumeVideo(_ pipe: FileHandle, size mode: String, to frames: AsyncStream<DecodedPicture>.Continuation) {
+    defer { frames.finish(); try? pipe.close() }
+    func next(_ n: Int) throws -> Data {
+        var bytes = Data()
+        while bytes.count < n {
+            guard let part = try pipe.read(upToCount: n - bytes.count), !part.isEmpty else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            bytes.append(part)
+        }
+        return bytes
+    }
+    do {
+        let meta = try next(5)
+        let ssrc = meta.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        let tiled = meta[4] & 128 != 0
+        guard tiled == (mode == "4k") else { return }
+        let decoder = HEVCRTPDecoder(payloadType: meta[4] & 127, ssrc: ssrc,
+                                     packetization: tiled ? .fourStrips4K : .rfc7798)
+        let (width, height) = mode == "4k" ? (3840, 2160) : mode == "1080p" ? (1920, 1080) : (1280, 720)
+        var incomplete = 0
+        while !Task.isCancelled {
+            let count = try next(2)
+            let size = Int(count[0]) << 8 | Int(count[1])
+            guard size >= 12 else { return }
+            let bytes = try next(size)
+            guard let pixel = try? decoder.decode(authenticatedRTP: bytes) else {
+                // A static screen may send nothing indefinitely. Only start
+                // counting when complete picture boundaries keep arriving.
+                if bytes[1] & 128 != 0 {
+                    incomplete += 1
+                    if incomplete >= (tiled ? 1200 : 300) { return }
+                }
+                continue
+            }
+            incomplete = 0
+            let coded = CVPixelBufferGetHeight(pixel)
+            guard CVPixelBufferGetWidth(pixel) == width,
+                  coded == height || (height == 1080 && coded == 1088) else { return }
+            if case .terminated = frames.yield(DecodedPicture(pixel: pixel)) { return }
+        }
+    } catch { return }
+}
+
+@MainActor
+@Observable
+private final class HighPerformancePlayer {
+    let renderer = RemoteCanvasRenderer()
+    var running = false
+    var visible = false
+    var failure = false
+    private var child: Process?
+    private var consumer: Task<Void, Never>?
+    private var reader: Task<Void, Never>?
+    private var timer: Task<Void, Never>?
+
+    func start(_ target: HighPerformanceTarget, password: String) {
+        guard !running, let probe = HighPerformanceTarget.executable else { failure = true; return }
+        let personal = !password.isEmpty
+        let process = Process()
+        process.executableURL = probe
+        process.arguments = [target.destination, personal ? "--ssh-account-canvas" : "--ssh-canvas", target.size]
+            + (target.alias.isEmpty ? [] : [target.alias])
+        process.environment = ["PATH": "/usr/bin:/bin"]
+        let output = Pipe()
+        process.standardOutput = output
+        let input = Pipe()
+        process.standardInput = input
+        do {
+            if personal {
+                let user = Data(target.user.utf8)
+                guard (1...63).contains(user.count), (1...63).contains(password.utf8.count),
+                      !password.utf8.contains(0) else { failure = true; return }
+                var record = Data([UInt8(user.count)])
+                record.append(user)
+                record.append(UInt8(password.utf8.count))
+                record.append(contentsOf: password.utf8)
+                defer { record.resetBytes(in: 0..<record.count) }
+                try input.fileHandleForWriting.write(contentsOf: record)
+            }
+            try input.fileHandleForWriting.close()
+            try process.run()
+        } catch { failure = true; return }
+        child = process
+        failure = false
+        running = true
+        let (frames, continuation) = AsyncStream<DecodedPicture>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let source = output.fileHandleForReading
+        reader = Task.detached(priority: .userInitiated) { consumeVideo(source, size: target.size, to: continuation) }
+        consumer = Task { [weak self] in
+            for await picture in frames {
+                guard !Task.isCancelled, let self else { return }
+                if renderer.updateFullFrame(pixelBuffer: picture.pixel, visibleHeight: target.size == "1080p" ? 1080 : nil) {
+                    if !visible { visible = true; timer?.cancel() }
+                }
+            }
+            guard !Task.isCancelled else { return }
+            self?.stop()
+            self?.failure = true
+        }
+        timer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(personal ? 40 : 120)) } catch { return }
+            guard self?.visible == false else { return }
+            self?.stop()
+            self?.failure = true
+        }
+    }
+
+    func stop() {
+        consumer?.cancel()
+        reader?.cancel()
+        timer?.cancel()
+        if let child, child.isRunning { child.terminate() }
+        child = nil
+        reader = nil
+        consumer = nil
+        timer = nil
+        running = false
+        visible = false
+    }
+}
+
+struct MacHighPerformanceWindow: View {
+    let target: HighPerformanceTarget
+    @State private var player = HighPerformancePlayer()
+    @State private var password = ""
+    var body: some View {
+        Group {
+            if player.visible {
+                RemoteCanvasView(renderer: player.renderer).background(Color.black)
+            } else if player.running {
+                ProgressView("Waiting for screen sharing…")
+            } else {
+                VStack(spacing: 14) {
+                    Image(systemName: "display").font(.largeTitle)
+                    Text(target.destination).font(.title2)
+                    Text("High Performance · View Only").foregroundStyle(.secondary)
+                    if player.failure {
+                        Text("Session ended. Check SSH trust, screen sharing and the selected resolution.").foregroundStyle(.red)
+                    }
+                    SecureField("Remote Mac password", text: $password)
+                        .onSubmit(connect)
+                    Button("Connect", action: connect).keyboardShortcut(.defaultAction)
+                        .disabled(password.isEmpty || password.utf8.count > 63)
+                    Button("Ask to share the screen") {
+                        password = ""
+                        player.start(target, password: "")
+                    }
+                }.frame(width: 360).padding()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 640, minHeight: 420)
+        .navigationTitle(target.host)
+        .navigationSubtitle("High Performance · View Only")
+        .toolbar {
+            if player.running {
+                Button("Disconnect") { player.stop() }
+            }
+        }
+        .onDisappear { player.stop(); password = "" }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            player.stop()
+        }
+    }
+
+    private func connect() {
+        guard !password.isEmpty else { return }
+        player.start(target, password: password)
+        password = ""
+    }
+}

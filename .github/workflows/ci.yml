@@ -75,7 +75,19 @@ jobs:
         working-directory: apps/macos
         run: |
           xcodegen generate
-          xcodebuild -project ScrctlGui.xcodeproj -scheme ScrctlGui -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
+          xcodebuild -project ScrctlGui.xcodeproj -scheme ScrctlGui -configuration Debug -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/mac-build" CODE_SIGNING_ALLOWED=NO OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
+      # Unsigned GUI only. Never include private media tools or credentials.
+      - name: Collect high performance branch test app
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-high-performance-')
+        run: |
+          ditto -c -k --keepParent "$RUNNER_TEMP/mac-build/Build/Products/Debug/Scrctl.app" "$RUNNER_TEMP/viewer.zip"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-high-performance-')
+        with:
+          name: mac-viewer-unsigned
+          path: ${{ runner.temp }}/viewer.zip
+          retention-days: 1
+          if-no-files-found: error
       - name: Build iOS app
         working-directory: apps/ios
         run: |

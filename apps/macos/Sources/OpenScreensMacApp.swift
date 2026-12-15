@@ -44,6 +44,13 @@ struct OpenScreensMacApp: App {
             }
         }
 
+        WindowGroup(id: "mac-high-performance", for: HighPerformanceTarget.self) { $target in
+            if let target {
+                MacHighPerformanceWindow(target: target)
+            }
+        }
+        .defaultSize(width: 1120, height: 700)
+
         WindowGroup(id: MacSceneID.session, for: SessionRoute.self) { $route in
             Group {
                 if let route {
