@@ -31,6 +31,12 @@ public final class HEVCRTPDecoder {
     private var stripImages = [Int: CVPixelBuffer]()
     private var dirty = false
 
+    /// After the first desktop, stale pixels cannot be used for control
+    /// while a new prediction chain or a complete strip set is pending.
+    public var awaitingDesktop: Bool {
+        needsRandomAccess || (packetization == .fourStrips4K && stripImages.count != 4)
+    }
+
     /// The last sparse update may have no following timestamp. Flush on a
     /// brief idle period, never in the middle of a fragmented picture.
     public var hasPendingDesktop: Bool { dirty && stripImages.count == 4 && completed }
@@ -41,11 +47,11 @@ public final class HEVCRTPDecoder {
         return compose()
     }
 
-    private func discardDesktop() {
+    private func discardDesktop(keepingFragments: Bool = false) {
         stripImages.removeAll(keepingCapacity: true)
         dirty = false
         needsRandomAccess = true
-        timestamp = nil
+        if !keepingFragments { timestamp = nil }
     }
     private var pool: CVPixelBufferPool?
 
@@ -90,7 +96,10 @@ public final class HEVCRTPDecoder {
             let step = strips.accept(lane: Int(lane), timestamp: Self.read32(bytes, at: 4),
                                      sequence: Self.read16(bytes, at: 2), last: last,
                                      markerOrder: last ? Self.stripOrder(bytes) : nil)
-            if step.reset { discardDesktop() }
+            // Marker order is known only at the end of a strip. When
+            // the missing picture precedes this intact one, the current
+            // fragments may already contain the recovery IDR.
+            if step.reset { discardDesktop(keepingFragments: step.intactContinuation) }
             guard step.accept else { return nil }
             let previous = step.newDesktop ? flushDesktop() : nil
             // The four SSRCs share a prediction chain. Keep unchanged strips
@@ -377,7 +386,7 @@ struct StripSequence {
 
     mutating func accept(lane: Int, timestamp ts: UInt32, sequence: UInt16,
                          last: Bool, markerOrder: UInt16?)
-        -> (accept: Bool, reset: Bool, picture: UInt32, newDesktop: Bool) {
+        -> (accept: Bool, reset: Bool, picture: UInt32, newDesktop: Bool, intactContinuation: Bool) {
         let gap = next[lane].map { $0 != sequence } ?? false
         next[lane] = sequence &+ 1
         let changed = timestamp != ts
@@ -392,12 +401,18 @@ struct StripSequence {
         activeLane = last ? nil : lane
         let current = picture
         if last {
-            if let nextOrder, markerOrder != nextOrder { reset = true }
+            if let nextOrder, markerOrder != nextOrder {
+                reset = true
+                // A missing whole picture will also appear as a lane
+                // gap when its SSRC resumes. Start a fresh baseline so
+                // that the same loss cannot invalidate recovery twice.
+                for i in next.indices where i != lane { next[i] = nil }
+            }
             nextOrder = markerOrder.map { $0 &+ 1 }
             lastLane = lane
             picture &+= 1
         }
-        return (!invalid, reset, current, changed)
+        return (!invalid, reset, current, changed, inPicture && !invalid)
     }
 }
 #endif

@@ -129,6 +129,77 @@ final class HEVCRTPDecoderTests: XCTestCase {
         XCTAssertEqual(bytes[1079 * snapshot.bytesPerRow], 255)
     }
 
+    func testSparseStripPixelsAndRecoveryAtFragmentedIDR() throws {
+        // Solid white and black 3840x544 IDRs generated with libx265.
+        let config = ["QAEMAf//AWAAAAMAkAAAAwAAAwB4lZgJ", "QgEBAWAAAAMAkAAAAwAAAwB4oAHgIAiFllZpJMrwFoCAAAADAIAAAAyE", "RAHBcrRiQA=="]
+        let white = Data(base64Encoded: """
+            KAGvHRJ4rx06cuHDiPcBW6rxen7HAB/RMpQVoiaSAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAAD
+            AAADAAADAAADAAADAAADA1qpccoFGIEngAAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAA
+            AwAAAwAAAwAAAwFxkw2UIAAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAA
+            AwAAB8yHAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAABAQAAA
+            AwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAL2AAAAMAAAMAAAMA
+            AAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMABCQAAAMAAAMAAAMAAAMAAAMAAAMA
+            AAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAJeAAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMA
+            AAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAxoAAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMCTg==
+            """, options: .ignoreUnknownCharacters)!
+        let black = Data(base64Encoded: """
+            KAGvHRJ4rx06cuHDiPcBW//yTv7HAB/RMpQVoiaSAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAAD
+            AAADAAADAAADAAADAAADA1qpccoFGIEngAAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAA
+            AwAAAwAAAwAAAwFxkw2UIAAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAA
+            AwAAB8yHAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAAADAABAQAAA
+            AwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAL2AAAAMAAAMAAAMA
+            AAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMABCQAAAMAAAMAAAMAAAMAAAMAAAMA
+            AAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAJeAAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMA
+            AAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAxoAAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMCTg==
+            """, options: .ignoreUnknownCharacters)!
+        let decoder = HEVCRTPDecoder(payloadType: 100, ssrc: 7, packetization: .fourStrips4K)
+        var seq = [UInt16](repeating: 0, count: 4)
+        func strip(_ lane: Int, _ ts: UInt8, _ order: UInt8, _ image: Data) throws -> CVPixelBuffer? {
+            func feed(_ body: Data, last: Bool) throws -> CVPixelBuffer? {
+                var rtp = packet(seq[lane], ts, body, end: last)
+                seq[lane] &+= 1
+                rtp[11] += UInt8(lane)
+                return try decoder.decode(authenticatedRTP: rtp)
+            }
+            let ap = aggregate(config.map { Data(base64Encoded: $0)! })
+            XCTAssertNil(try feed(Data([96, 1, 0, order]) + ap.dropFirst(2), last: false))
+            XCTAssertNil(try feed(Data([98, 1, 0x94, 0, order]) + image[2..<190], last: false))
+            return try feed(Data([98, 1, 0x54, 0, order]) + image.dropFirst(190), last: true)
+        }
+        func rows(_ pixel: CVPixelBuffer) throws -> [Bool] {
+            XCTAssertEqual(CVPixelBufferGetHeight(pixel), 2160)
+            XCTAssertEqual(CVPixelBufferLockBaseAddress(pixel, .readOnly), kCVReturnSuccess)
+            defer { CVPixelBufferUnlockBaseAddress(pixel, .readOnly) }
+            let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pixel))
+            let stride = CVPixelBufferGetBytesPerRow(pixel)
+            return [0, 543, 544, 1087, 1088, 1631, 1632, 2159].map {
+                base.load(fromByteOffset: $0 * stride, as: UInt8.self) > 128
+            }
+        }
+        for lane in 0..<3 { XCTAssertNil(try strip(lane, 1, UInt8(lane), white)) }
+        let original = try XCTUnwrap(strip(3, 1, 3, white))
+        XCTAssertNil(try strip(1, 2, 4, black))
+        XCTAssertTrue(decoder.hasPendingDesktop)
+        XCTAssertFalse(decoder.awaitingDesktop)
+        let changed = try XCTUnwrap(decoder.flushDesktop())
+        XCTAssertEqual(try rows(changed), [true, true, false, false, true, true, true, true])
+        XCTAssertNil(decoder.flushDesktop())
+        XCTAssertEqual(try rows(original), Array(repeating: true, count: 8))
+
+        // Simulate a whole lost picture (#5). The next IDR has a complete
+        // parameter packet and both fragments. Retain that IDR only, never
+        // stale strips, then require the three remaining lanes.
+        seq[2] &+= 3
+        for lane in 0..<3 {
+            XCTAssertNil(try strip(lane, 3, UInt8(lane + 6), black))
+            XCTAssertFalse(decoder.hasPendingDesktop)
+            XCTAssertTrue(decoder.awaitingDesktop)
+        }
+        let recovered = try XCTUnwrap(strip(3, 3, 9, black))
+        XCTAssertFalse(decoder.awaitingDesktop)
+        XCTAssertEqual(try rows(recovered), Array(repeating: false, count: 8))
+    }
+
     func testSparseDesktopPreservesPredictionAcrossWrap() {
         var order = StripSequence()
         for lane in 0..<4 {

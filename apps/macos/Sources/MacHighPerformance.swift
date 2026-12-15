@@ -91,8 +91,9 @@ struct MacQuickConnect<Standard: View>: View {
     }
 }
 /// The decoder owns the buffer until it yields it. The canvas only reads it.
-private struct DecodedPicture: @unchecked Sendable {
-    let pixel: CVPixelBuffer
+private enum DecodedPicture: @unchecked Sendable {
+    case frame(CVPixelBuffer)
+    case interrupted
 }
 
 private func consumeVideo(_ pipe: FileHandle, size mode: String, to frames: AsyncStream<DecodedPicture>.Continuation) {
@@ -116,12 +117,18 @@ private func consumeVideo(_ pipe: FileHandle, size mode: String, to frames: Asyn
                                      packetization: tiled ? .fourStrips4K : .rfc7798)
         let (width, height) = mode == "4k" ? (3840, 2160) : mode == "1080p" ? (1920, 1080) : (1280, 720)
         var incomplete = 0
+        var hasDesktop = false
+        func publish(_ pixel: CVPixelBuffer) -> Bool {
+            hasDesktop = true
+            incomplete = 0
+            if case .terminated = frames.yield(.frame(pixel)) { return false }
+            return true
+        }
         while !Task.isCancelled {
             if decoder.hasPendingDesktop {
                 var descriptor = pollfd(fd: pipe.fileDescriptor, events: Int16(POLLIN), revents: 0)
                 if poll(&descriptor, 1, 24) == 0, let pixel = decoder.flushDesktop() {
-                    incomplete = 0
-                    if case .terminated = frames.yield(DecodedPicture(pixel: pixel)) { return }
+                    guard publish(pixel) else { return }
                 }
             }
             let count = try next(2)
@@ -129,6 +136,10 @@ private func consumeVideo(_ pipe: FileHandle, size mode: String, to frames: Asyn
             guard size >= 12 else { return }
             let bytes = try next(size)
             guard let pixel = try? decoder.decode(authenticatedRTP: bytes) else {
+                if hasDesktop && decoder.awaitingDesktop {
+                    hasDesktop = false
+                    if case .terminated = frames.yield(.interrupted) { return }
+                }
                 // A static screen may send nothing indefinitely. Only start
                 // counting when complete picture boundaries keep arriving.
                 if bytes[1] & 128 != 0 {
@@ -137,11 +148,10 @@ private func consumeVideo(_ pipe: FileHandle, size mode: String, to frames: Asyn
                 }
                 continue
             }
-            incomplete = 0
             let coded = CVPixelBufferGetHeight(pixel)
             guard CVPixelBufferGetWidth(pixel) == width,
                   coded == height || (height == 1080 && coded == 1088) else { return }
-            if case .terminated = frames.yield(DecodedPicture(pixel: pixel)) { return }
+            guard publish(pixel) else { return }
         }
     } catch { return }
 }
@@ -153,13 +163,14 @@ private final class HighPerformancePlayer {
     var running = false
     var visible = false
     var failure = false
+    var interrupted = false
     private var child: Process?
     private var writer: FileHandle?
     var canControl = false
     var controlling = false
 
     func toggleControl() {
-        guard canControl, visible else { return }
+        guard canControl, visible, !interrupted else { return }
         if controlling { send(HPInputRecord.release) }
         controlling = canControl && !controlling
     }
@@ -214,6 +225,7 @@ private final class HighPerformancePlayer {
         } catch { failure = true; return }
         child = process
         failure = false
+        interrupted = false
         running = true
         let (frames, continuation) = AsyncStream<DecodedPicture>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let source = output.fileHandleForReading
@@ -221,8 +233,27 @@ private final class HighPerformancePlayer {
         consumer = Task { [weak self] in
             for await picture in frames {
                 guard !Task.isCancelled, let self else { return }
-                if renderer.updateFullFrame(pixelBuffer: picture.pixel, visibleHeight: target.size == "1080p" ? 1080 : nil) {
-                    if !visible { visible = true; timer?.cancel() }
+                guard case let .frame(pixel) = picture else {
+                    if controlling { toggleControl() }
+                    interrupted = true
+                    // Even a static server may send nothing after damage.
+                    // Keep a bounded recovery window without timing out a
+                    // healthy, idle desktop.
+                    timer?.cancel()
+                    timer = Task { [weak self] in
+                        do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                        guard self?.interrupted == true else { return }
+                        self?.stop()
+                        self?.failure = true
+                    }
+                    continue
+                }
+                if renderer.updateFullFrame(pixelBuffer: pixel, visibleHeight: target.size == "1080p" ? 1080 : nil) {
+                    if interrupted || !visible {
+                        timer?.cancel()
+                        interrupted = false
+                        visible = true
+                    }
                 }
             }
             guard !Task.isCancelled else { return }
@@ -274,7 +305,13 @@ struct MacHighPerformanceWindow: View {
                 RemoteCanvasView(renderer: player.renderer)
                     .background(Color.black)
                     .overlay {
-                        if player.controlling {
+                        if player.interrupted {
+                            ZStack {
+                                Color.black.opacity(0.72)
+                                Text("Waiting for a complete picture. Control is off.")
+                                    .foregroundStyle(.white).padding()
+                            }
+                        } else if player.controlling {
                             HPInputSurface(geometry: HPInputGeometry(target.size), send: player.send)
                         }
                     }
@@ -286,7 +323,11 @@ struct MacHighPerformanceWindow: View {
                     Text(target.destination).font(.title2)
                     Text("High Performance · View Only").foregroundStyle(.secondary)
                     if player.failure {
-                        Text("Session ended. Check SSH trust, screen sharing and the selected resolution.").foregroundStyle(.red)
+                        if player.interrupted {
+                            Text("Video did not recover. Reconnect to continue.").foregroundStyle(.red)
+                        } else {
+                            Text("Session ended. Check SSH trust, screen sharing and the selected resolution.").foregroundStyle(.red)
+                        }
                     }
                     SecureField("Remote Mac password", text: $password)
                         .onSubmit(connect)
@@ -304,7 +345,7 @@ struct MacHighPerformanceWindow: View {
         .navigationTitle(target.host)
         .navigationSubtitle(player.controlling ? Text("High Performance · Control") : Text("High Performance · View Only"))
         .toolbar {
-            if player.visible && player.canControl {
+            if player.visible && player.canControl && !player.interrupted {
                 Button(action: player.toggleControl) {
                     if player.controlling {
                         Label("Stop Control", systemImage: "eye")

@@ -538,3 +538,5 @@
 "Enable Control" = "启用控制";
 "Stop Control" = "停止控制";
 "High Performance · Control" = "高性能 · 控制中";
+"Waiting for a complete picture. Control is off." = "正在等待完整画面，已停止控制。";
+"Video did not recover. Reconnect to continue." = "画面未恢复，请重新连接。";

@@ -194,6 +194,16 @@ A static input panel without serials previously stalled at six uploads
 in 88 ms. With sparse reuse it reached 1,241 uploads spanning 29.826 s.
 That panel cannot satisfy the numbered animation check.
 
+A loss test omitted one entire strip immediately before decoding, after
+150 uploads on a full-height 4K pattern. Two runs delivered 7,188 and
+7,022 marker packets to the test filter in 30 seconds. Neither produced
+a subsequent complete desktop. A single non-incremental RFB refresh at
+marker 800 in the second run did not restore video. These were deliberate
+local omissions, not measured network loss. Neither the filter nor the
+refresh trial is in the viewer. A separate synthetic test uses real HEVC
+black and white strips to verify seams, sparse reuse and recovery on the
+next complete fragmented IDR. There is no active video keyframe request.
+
 ### Development GUI
 
 Use an unmodified development build from the same commit, not a release
@@ -219,7 +229,11 @@ in the toolbar. Guest sessions stay read-only. The input view handles
 only the foreground session. It maps the visible aspect-fit rectangle
 to remote pixels, ignores clicks on the bars and clamps drags. Focus loss,
 Stop Control and input EOF release held keys and buttons. Local system
-shortcuts still take precedence. This path sends physical key events,
+shortcuts still take precedence. When the decoder loses its reference
+picture, the viewer suspends input and waits up to five seconds for a
+complete desktop. A recovered session returns to view-only mode. If
+recovery times out, reconnect. An unchanged desktop alone does not start
+the recovery timer. This path sends physical key events,
 without IME text composition or clipboard synchronization.
 
 For the offscreen event check on macOS, use a development shell:
