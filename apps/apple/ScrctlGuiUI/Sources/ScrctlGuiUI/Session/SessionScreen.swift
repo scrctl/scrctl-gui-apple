@@ -232,6 +232,9 @@ public struct SessionScreen: View {
         )) { preview in
             KeyboardTypingSheet(model: model, preview: preview)
         }
+        #if os(macOS)
+        .modifier(DesktopResolutionPrompt(model: model))
+        #endif
         .sheet(isPresented: $model.showsFileTransfers) {
             SessionFileTransfers(model: model)
         }

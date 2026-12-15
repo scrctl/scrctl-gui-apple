@@ -509,6 +509,11 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         }
     }
 
+    public func setDesktopSize(width: UInt16, height: UInt16) async throws -> Bool {
+        guard let session, !finished, !observing else { throw CancellationError() }
+        return try await session.setDesktopSize(width: width, height: height)
+    }
+
     public func selectDisplay(_ id: Int?) async throws {
         guard let session, !finished else { throw CancellationError() }
         let displayID = id.flatMap { UInt32(exactly: $0) }
@@ -1270,6 +1275,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             }
 
         case .resized(let width, let height):
+            continuation.yield(.desktopResizeSupport(session.supportsDesktopResize()))
             lastFrameSequence = nil
             self.width = width
             self.height = height
@@ -1287,6 +1293,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))
 
         case .desktopLayout(let width, let height, let screens):
+            continuation.yield(.desktopResizeSupport(session.supportsDesktopResize()))
             #if DEBUG
             if CanvasPresentation.isEnabled, !receivedDesktopLayout {
                 logger.info("Received first desktop layout: \(width)x\(height), \(screens.count) displays")

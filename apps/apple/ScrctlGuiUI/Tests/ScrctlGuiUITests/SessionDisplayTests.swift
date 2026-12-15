@@ -85,6 +85,32 @@ final class SessionDisplayTests: XCTestCase {
         XCTAssertEqual(requestedQuality, .high)
     }
 
+    func testRemoteResolutionRequiresSupportAndStopsOnRefusal() async {
+        let transport = DisplayTestTransport()
+        let model = SessionViewModel(profile: ConnectionProfile(), service: DisplayTestService(transport: transport))
+        model.start()
+        defer { model.stop() }
+        transport.emit(.state(.connected))
+        transport.emit(.framebufferSize(width: 1600, height: 1200))
+        await waitUntil { model.state.isConnected && model.serverSize != nil }
+        model.resizeDesktop(width: 1280, height: 720)
+        XCTAssertFalse(model.resizingDesktop)
+        transport.emit(.desktopResizeSupport(true))
+        await waitUntil { model.supportsDesktopResize }
+        model.scheduleViewportUpdate(in: CGSize(width: 800, height: 600), screenPixelWidth: 1600)
+        model.followWindowSize()
+        model.scheduleViewportUpdate(in: CGSize(width: 1000, height: 700), screenPixelWidth: 2000)
+        await waitUntil { !model.followsWindowSize && !model.resizingDesktop }
+        let requests = await transport.resizeRequests
+        XCTAssertEqual(requests, [CGSize(width: 1000, height: 700)])
+        XCTAssertEqual(model.serverSize, CGSize(width: 1600, height: 1200))
+        model.isObserving = true
+        model.followWindowSize()
+        XCTAssertFalse(model.followsWindowSize)
+        XCTAssertFalse(DesktopResolution.valid(8192, 8192))
+        XCTAssertTrue(DesktopResolution.valid(3840, 2160))
+    }
+
     func testSustainedViewportChangesMakeProgressAndFlushLastPosition() async throws {
         let transport = DisplayTestTransport()
         let model = SessionViewModel(profile: ConnectionProfile(), service: DisplayTestService(transport: transport))
@@ -489,6 +515,12 @@ actor DisplayTestTransport: RemoteSessionProtocol {
     private(set) var viewport: (rect: CGRect?, pixels: Int)?
     func setViewport(_ normalizedRect: CGRect?, screenPixelWidth: Int) async {
         viewport = (normalizedRect, screenPixelWidth)
+    }
+
+    private(set) var resizeRequests: [CGSize] = []
+    func setDesktopSize(width: UInt16, height: UInt16) async throws -> Bool {
+        resizeRequests.append(CGSize(width: Int(width), height: Int(height)))
+        return false
     }
 
     func selectDisplay(_ id: Int?) async throws { selections.append(id) }

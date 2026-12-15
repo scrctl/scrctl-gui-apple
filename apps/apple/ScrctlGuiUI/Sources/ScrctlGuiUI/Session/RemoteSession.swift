@@ -306,6 +306,7 @@ public enum RemoteSessionEvent: Sendable {
     case serverFeatures(appleRemote: Bool, fileUpload: Bool, fileDownload: Bool)
     case frameUpdateMode(FrameUpdateMode, liveAvailable: Bool)
     case framebufferSize(width: Int, height: Int)
+    case desktopResizeSupport(Bool)
     case displays([RemoteDisplay])
     case frame(RemoteFrame)
     case frameBatch(RemoteFrameBatch)
@@ -465,6 +466,7 @@ public protocol RemoteSessionProtocol: Sendable {
     func setFrameUpdatePolicy(_ policy: FrameUpdatePolicy) async throws -> FrameUpdateMode
     /// Requests a complete framebuffer update, including when the desktop is idle.
     func requestRefresh() async throws
+    func setDesktopSize(width: UInt16, height: UInt16) async throws -> Bool
     func selectDisplay(_ id: Int?) async throws
     /// Sets the visible crop in normalized framebuffer coordinates (0...1)
     /// and supplies the screen width for sampling. `nil` restores the full
@@ -507,6 +509,7 @@ public extension RemoteSessionProtocol {
     func setQuality(_ quality: ConnectionQuality) async throws {
         throw RemoteSessionFailure(kind: .invalidInput, reason: "This session cannot change picture quality.")
     }
+    func setDesktopSize(width: UInt16, height: UInt16) async throws -> Bool { false }
     func requestRefresh() async throws {}
     /// Transports without viewport cropping ignore the request.
     func setViewport(_ normalizedRect: CGRect?, screenPixelWidth: Int) async {}

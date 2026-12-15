@@ -62,6 +62,14 @@ public final class SessionViewModel {
     public let profile: ConnectionProfile
     private var qualityOverride: ConnectionQuality?
     private var frameUpdatePolicyOverride: FrameUpdatePolicy?
+    var showResolutionInput = false
+    var resolutionWidth = ""
+    var resolutionHeight = ""
+    private(set) var supportsDesktopResize = false
+    private(set) var followsWindowSize = false
+    private(set) var resizingDesktop = false
+    @ObservationIgnored private var resizeTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingWindowSize: CGSize?
     private(set) var frameUpdateMode: FrameUpdateMode?
     private(set) var liveUpdatesAvailable = false
     private(set) var changingFrameUpdatePolicy = false
@@ -107,7 +115,12 @@ public final class SessionViewModel {
     public var cursorMode: CursorMode
     public private(set) var sharedClipboard: Bool
     public var isObserving: Bool {
-        didSet { if isObserving { cancelKeyboardTyping() } }
+        didSet {
+            if isObserving {
+                cancelKeyboardTyping()
+                keepDesktopSize()
+            }
+        }
     }
     private(set) var typingPreview: KeyboardTypingPreview?
     private(set) var isTypingPreview = false
@@ -587,6 +600,11 @@ public final class SessionViewModel {
         cancelDisconnectConfirmation()
         supportsCurtainMode = false
         isAppleRemote = false
+        keepDesktopSize()
+        supportsDesktopResize = false
+        resizingDesktop = false
+        resizeTask?.cancel()
+        resizeTask = nil
         frameUpdateMode = nil
         liveUpdatesAvailable = false
         supportsFileUpload = false
@@ -649,6 +667,10 @@ public final class SessionViewModel {
             isAppleRemote = appleRemote
             supportsFileUpload = fileUpload
             supportsFileDownload = fileDownload
+
+        case .desktopResizeSupport(let supported):
+            supportsDesktopResize = supported
+            if !supported { keepDesktopSize() }
 
         case .frameUpdateMode(let mode, let liveAvailable):
             frameUpdateMode = mode
@@ -1366,7 +1388,10 @@ public final class SessionViewModel {
     public func scheduleViewportUpdate(
         in size: CGSize, screenPixelWidth: CGFloat, renderBounds: CGRect? = nil
     ) {
-        if canvasSize != size { stopRecentering() }
+        if canvasSize != size {
+            stopRecentering()
+            if followsWindowSize { scheduleDesktopResize(size) }
+        }
         constrainViewZoom(in: size)
         recenterTrackpad(in: size)
         canvasSize = size
@@ -1881,6 +1906,57 @@ public final class SessionViewModel {
                 store?.setFrameUpdatePolicy(policy, for: profile.id)
             } catch {
                 showMessage(NSLocalizedString("Could not change frame update mode.", comment: "Frame update mode"))
+            }
+        }
+    }
+
+    func keepDesktopSize() {
+        showResolutionInput = false
+        followsWindowSize = false
+        pendingWindowSize = nil
+        if !resizingDesktop {
+            resizeTask?.cancel()
+            resizeTask = nil
+        }
+    }
+
+    func followWindowSize() {
+        guard !isObserving, supportsDesktopResize else { return }
+        followsWindowSize = true
+        scheduleDesktopResize(canvasSize)
+    }
+
+    private func scheduleDesktopResize(_ size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        pendingWindowSize = size
+        guard !resizingDesktop else { return }
+        resizeTask?.cancel()
+        resizeTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            guard let self, self.followsWindowSize, let target = self.pendingWindowSize else { return }
+            pendingWindowSize = nil
+            // Fit using logical window points, independent of local pinch zoom.
+            let w = min(4096, max(320, Int(target.width.rounded())))
+            let h = min(4096, max(200, Int(target.height.rounded())))
+            resizeDesktop(width: w, height: h, automatic: true)
+        }
+    }
+
+    func resizeDesktop(width: Int, height: Int, automatic: Bool = false) {
+        guard state.isConnected, !isObserving, supportsDesktopResize, !resizingDesktop,
+              let session, DesktopResolution.valid(width, height) else { return }
+        if !automatic { keepDesktopSize() }
+        guard serverSize != CGSize(width: width, height: height) else { return }
+        resizingDesktop = true
+        resizeTask = Task { [weak self] in
+            let accepted = try? await session.setDesktopSize(width: UInt16(width), height: UInt16(height))
+            guard !Task.isCancelled, let self else { return }
+            self.resizingDesktop = false
+            if accepted != true {
+                keepDesktopSize()
+                showMessage(NSLocalizedString("The server did not confirm the requested resolution.", comment: "VNC"))
+            } else if followsWindowSize, let target = pendingWindowSize {
+                scheduleDesktopResize(target)
             }
         }
     }

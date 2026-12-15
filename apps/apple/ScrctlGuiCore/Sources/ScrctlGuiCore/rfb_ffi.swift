@@ -907,6 +907,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
      */
     func setDctBackend(token: UInt64)  -> Bool
 
+    func setDesktopSize(width: UInt16, height: UInt16) async throws  -> Bool
+
     func setFrameDiagnosticsEnabled(enabled: Bool)
 
     /**
@@ -937,6 +939,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     func startDragOut(handle: UInt32) async throws 
     
     func supportsCurtainMode()  -> Bool
+
+    func supportsDesktopResize()  -> Bool
     
     /**
      * Reports whether the Apple server advertised drag-out support.
@@ -1423,6 +1427,22 @@ open func setDctBackend(token: UInt64) -> Bool  {
 })
 }
 
+open func setDesktopSize(width: UInt16, height: UInt16)async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_set_desktop_size(
+                        self.uniffiCloneHandle(),FfiConverterUInt16.lower(width),FfiConverterUInt16.lower(height)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_i8,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_i8,
+            freeFunc: ffi_rfb_ffi_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
 open func setFrameDiagnosticsEnabled(enabled: Bool)  {try! rustCall() {
         uniffiCallStatus in
     uniffi_rfb_ffi_fn_method_remotesession_set_frame_diagnostics_enabled(
@@ -1540,6 +1560,15 @@ open func supportsCurtainMode() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_rfb_ffi_fn_method_remotesession_supports_curtain_mode(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func supportsDesktopResize() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_remotesession_supports_desktop_resize(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -3875,6 +3904,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_remotesession_set_dct_backend() != 33640) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_set_desktop_size() != 1021) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_remotesession_set_frame_diagnostics_enabled() != 51971) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3897,6 +3929,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_supports_curtain_mode() != 26734) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_supports_desktop_resize() != 25729) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_supports_file_download() != 2911) {

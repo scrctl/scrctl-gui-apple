@@ -161,6 +161,11 @@ struct SessionToolbar: View {
                     .font(.subheadline)
                     .frame(minHeight: 44)
                 }
+                if model.supportsDesktopResize && !model.isObserving && model.state.isConnected {
+                    DesktopResolutionMenu(model: model)
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
                 displayHeading("Scaling")
                 displayRow("Scale to Fit", icon: "arrow.down.right.and.arrow.up.left") { model.zoomToFit() }
                 displayRow("Scale to Fill", icon: "arrow.up.left.and.arrow.down.right") { model.zoomToFill() }
@@ -194,6 +199,7 @@ struct SessionToolbar: View {
             }
             .padding(14)
         }
+        .modifier(DesktopResolutionPrompt(model: model))
         .frame(width: 246, height: model.frameUpdateMode == nil ? 398 : 550)
     }
 
@@ -538,6 +544,9 @@ private struct SessionToolbarControl: View {
                 Section {
                     Toggle("Debug information", isOn: diagnosticsEnabled)
                 }
+            }
+            if model.supportsDesktopResize && !model.isObserving && model.state.isConnected {
+                DesktopResolutionMenu(model: model)
             }
             Section("Scaling") {
                 Button("Scale to Fit", systemImage: "arrow.down.right.and.arrow.up.left") { model.setScaling(.fit) }

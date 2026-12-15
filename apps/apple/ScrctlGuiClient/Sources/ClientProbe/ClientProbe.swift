@@ -25,6 +25,8 @@ struct ClientProbe {
                 switch event {
                 case .state(let state):
                     print("state: \(state.label)")
+                case .desktopResizeSupport(let supported):
+                    print("desktop resize support: \(supported)")
                 case .curtainModeSupport(let supported):
                     print("curtain mode support: \(supported)")
                 case .serverFeatures(let appleRemote, let fileUpload, let fileDownload):
