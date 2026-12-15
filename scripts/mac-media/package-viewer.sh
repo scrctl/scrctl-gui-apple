@@ -21,6 +21,13 @@ mkdir -p "$folder"
 for name in media-probe negotiate; do
     install -m 700 "$tools/$name" "$folder/$name"
 done
+native="$tools/Scrctl Native.app"
+if [[ -e "$native" ]]; then
+    [[ -d "$native" && ! -L "$native" ]]
+    [[ "$(plutil -extract CFBundleIdentifier raw "$native/Contents/Info.plist")" == org.scrctl.dev.hp-native ]]
+    codesign --verify --deep --strict -R="anchor apple generic and certificate leaf = H\"$id\"" "$native"
+    ditto "$native" "$out/Contents/Helpers/Scrctl Native.app"
+fi
 plist="$out/Contents/Info.plist"
 plutil -replace CFBundleIdentifier -string org.scrctl.dev.hp-viewer "$plist"
 plutil -remove SUFeedURL "$plist" 2>/dev/null || true

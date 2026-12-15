@@ -24,13 +24,27 @@ struct HighPerformanceTarget: Codable, Hashable {
         return nil
     }
 
+    static var nativeViewer: URL? {
+        #if arch(arm64)
+        guard Bundle.main.bundleIdentifier == "org.scrctl.dev.hp-viewer" else { return nil }
+        let app = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Scrctl Native.app")
+        if FileManager.default.isExecutableFile(atPath: app.appendingPathComponent("Contents/MacOS/native-viewer").path) {
+            return app
+        }
+        #endif
+        return nil
+    }
+
     var destination: String { "\(user)@\(host)" }
 }
 
 struct MacQuickConnect<Standard: View>: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
-    @State private var highPerformance = false
+    private enum Mode: Hashable { case standard, highPerformance, native }
+    @State private var mode = Mode.standard
+    @State private var launching = false
+    @State private var launchFailed = false
     @State private var host = ""
     @State private var user = NSUserName()
     @State private var alias = ""
@@ -55,14 +69,44 @@ struct MacQuickConnect<Standard: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if HighPerformanceTarget.executable != nil {
-                Picker("Connection mode", selection: $highPerformance) {
-                    Text("Standard").tag(false)
-                    Text("High Performance").tag(true)
+            let native = HighPerformanceTarget.nativeViewer
+            let hasRelay = HighPerformanceTarget.executable != nil
+            if hasRelay || native != nil {
+                Picker("Connection mode", selection: $mode) {
+                    Text("Standard").tag(Mode.standard)
+                    if hasRelay { Text("High Performance").tag(Mode.highPerformance) }
+                    if native != nil { Text("Native Direct").tag(Mode.native) }
                 }.pickerStyle(.segmented).labelsHidden()
                     .padding([.horizontal, .top], 20)
             }
-            if highPerformance {
+            if mode == .native, let native {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Native Direct · Experimental").font(.headline)
+                    TextField("Mac LAN IPv4 address", text: $host)
+                    Text("Choose High Performance and one SDR display in the system dialog. The remote display may go dark.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    if launchFailed { Text("Could not open the native viewer.").foregroundStyle(.red) }
+                    HStack {
+                        Spacer()
+                        Button("Cancel", role: .cancel) { dismiss() }
+                        Button("Continue") {
+                            guard validLANAddress(host), !launching else { return }
+                            launching = true
+                            launchFailed = false
+                            let config = NSWorkspace.OpenConfiguration()
+                            config.createsNewApplicationInstance = true
+                            config.arguments = [host]
+                            Task { @MainActor in
+                                defer { launching = false }
+                                do {
+                                    _ = try await NSWorkspace.shared.openApplication(at: native, configuration: config)
+                                    dismiss()
+                                } catch { launchFailed = true }
+                            }
+                        }.disabled(!validLANAddress(host) || launching).keyboardShortcut(.defaultAction)
+                    }
+                }.padding(20)
+            } else if mode == .highPerformance {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("High Performance · View Only").font(.headline)
                     TextField("Mac LAN IPv4 address", text: $host)

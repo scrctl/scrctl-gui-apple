@@ -259,3 +259,41 @@ xcrun swiftc -swift-version 6 -parse-as-library scripts/mac-media/InputCheck.swi
 
 The test invokes AppKit view methods on synthetic events. It does not
 post system input or establish a connection.
+
+### Experimental system-view direct connection
+
+`NativeViewer.m` hosts a system `SSSessionView` in a separate signed
+AppKit process. This experiment asks the system to manage the connection,
+authentication, media and rendering. It does not implement Apple's native
+encrypted transport in the Rust engine. The SSH viewer and its PLI tests
+are independent. The private APIs are unsupported and may change. Keep
+the helper out of all production and distribution builds.
+
+On the test build Mac, compile in an isolated directory. On the signing
+Mac, verify the resulting binary against the build hash, then use the
+same Apple Development identity as the other helpers.
+
+```sh
+xcrun clang -Wall -Werror -O -fobjc-arc -framework Cocoa \
+  scripts/mac-media/NativeViewer.m -o "$out/native-viewer"
+shasum -a 256 "$out/native-viewer"
+# After verification on the development signing Mac
+scripts/mac-media/package-native.sh "$out/native-viewer" "$out/Scrctl Native.app"
+```
+
+Run `package-viewer.sh` with that same tools directory to enable **Quick
+Connect → Native Direct**. Only the development bundle checks for the
+optional nested app. To isolate the helper, use
+`open -n "$out/Scrctl Native.app" --args "$test_lan_ipv4"`. The sole
+argument is a private IPv4 address. Local network permission may be
+required. Use the system sign-in UI and select one high-performance SDR
+display. Close the test window after the check and verify restoration of
+the built-in display.
+
+For this probe, connection alone is insufficient. Check for a virtual
+display, active AVConference stream and a positive first-frame count
+together, then separately verify visible updates. The count tracks stream
+startup, not frame rate. An initial test on macOS 27.2.1 reached the
+session view but failed with errno 65 before authentication. The same
+host was reachable on TCP 5900 from Terminal. Direct playback remains
+unverified.

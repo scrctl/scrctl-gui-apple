@@ -540,3 +540,8 @@
 "High Performance · Control" = "高性能 · 控制中";
 "Waiting for a complete picture. Control is off." = "正在等待完整画面，已停止控制。";
 "Video did not recover. Reconnect to continue." = "画面未恢复，请重新连接。";
+
+"Native Direct" = "原生直连";
+"Native Direct · Experimental" = "原生直连 · 实验性";
+"Choose High Performance and one SDR display in the system dialog. The remote display may go dark." = "请在系统对话框中选择高性能、单显示器和 SDR。远端屏幕可能会变黑。";
+"Could not open the native viewer." = "无法打开原生直连窗口。";
