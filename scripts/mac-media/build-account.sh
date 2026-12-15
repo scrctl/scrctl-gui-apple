@@ -1,10 +1,47 @@
 #!/bin/bash
-# Run on the test Mac with the three development binaries in $1.
+# Sign the three helpers before embedding their hashes. For split builds,
+# run both signing stages on the developer Mac with the same certificate.
 set -euo pipefail
 umask 077
+out=$(cd "${1:?supply a private build directory}" && pwd -P)
 cd "$(dirname "$0")"
-out=$(cd "$1" && pwd)
 app="$out/Scrctl Local Test.app"
+stage=${2:---all}
+case "$stage" in
+    --all|--sign-helpers|--assemble|--sign-app) ;;
+    *) echo 'Unknown build stage' >&2; exit 2 ;;
+esac
+if [[ "$stage" != --assemble ]]; then
+    identity=${SCRCTL_DEV_IDENTITY:?Set the SHA-1 fingerprint of your Apple Development certificate}
+    [[ "$identity" =~ ^[[:xdigit:]]{40}$ ]] || exit 2
+    identity=$(printf '%s' "$identity" | tr '[:lower:]' '[:upper:]')
+    security find-identity -v -p codesigning | awk -v id="$identity" \
+        '$2 == id && /"Apple Development:/ { found = 1 } END { exit !found }'
+fi
+
+sign_dev() {
+    codesign --force --options runtime --timestamp=none --sign "$identity" "$1"
+    codesign --verify --strict "$1"
+}
+finish_app() {
+    for name in media-probe negotiate first-frame; do
+        codesign --verify --strict -R="anchor apple generic and certificate leaf = H\"$identity\"" "$app/Contents/MacOS/$name"
+    done
+    sign_dev "$app"
+    codesign --verify --deep --strict "$app"
+}
+
+if [[ "$stage" == --sign-app ]]; then
+    finish_app
+    exit
+fi
+if [[ "$stage" != --assemble ]]; then
+    for name in media-probe negotiate first-frame; do
+        [[ -f "$out/$name" && ! -L "$out/$name" ]]
+        sign_dev "$out/$name"
+    done
+    if [[ "$stage" == --sign-helpers ]]; then exit; fi
+fi
 mkdir "$app"
 bin="$app/Contents/MacOS"
 mkdir -p "$bin"
@@ -32,6 +69,7 @@ cat > "$app/Contents/Info.plist" <<'END'
 END
 xcrun swiftc -parse-as-library -swift-version 6 -target arm64-apple-macos15.0 \
     -O -module-cache-path "$out/modules" LocalAccount.swift "$tmp/HelperHashes.swift" -o "$bin/LocalAccount"
-codesign --force --options runtime --sign - "$app"
-codesign --verify --deep --strict "$app"
-"$bin/LocalAccount" --verify-bundle
+if [[ "$stage" == --all ]]; then
+    finish_app
+    "$bin/LocalAccount" --verify-bundle
+fi
