@@ -5,6 +5,8 @@ import Foundation
 struct SessionInputQueue {
     enum Input: Sendable {
         case pointer(PointerEvent)
+        case spiceMode(Bool)
+        case spiceRelative(UInt8, Int32, Int32, Int32)
         case scroll(CGPoint, Int32, Int32)
         case key(RemoteKeyEvent)
         case typing(RemoteTypingBatch)
@@ -22,6 +24,9 @@ struct SessionInputQueue {
         Task {
             for await event in stream {
                 switch event {
+                case .spiceMode(let absolute): await session.requestSpiceMouseMode(absolute: absolute)
+                case .spiceRelative(let mask, let dx, let dy, let wheel):
+                    await session.sendSpiceRelative(mask: mask, dx: dx, dy: dy, wheel: wheel)
                 case .pointer(let pointer): await session.sendPointer(pointer)
                 case .scroll(let point, let x, let y): await session.sendScroll(at: point, stepsX: x, stepsY: y)
                 case .key(let key): await session.sendKey(key)

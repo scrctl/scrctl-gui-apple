@@ -925,6 +925,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     
     func requestRefresh() async throws 
     
+    func requestSpiceMouseMode(absolute: Bool) async throws
+
     /**
      * Selects an Apple display by id; `None` shows all displays.
      */
@@ -937,6 +939,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     func sendPointer(mask: UInt8, x: UInt16, y: UInt16) async throws 
     
     func sendScroll(x: UInt16, y: UInt16, stepsX: Int32, stepsY: Int32) async throws 
+
+    func sendSpiceRelative(mask: UInt8, dx: Int32, dy: Int32, wheel: Int32) async throws
     
     func serverName()  -> String
     
@@ -1332,6 +1336,22 @@ open func requestRefresh()async throws   {
         )
 }
     
+open func requestSpiceMouseMode(absolute: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_request_spice_mouse_mode(
+                        self.uniffiCloneHandle(),FfiConverterBool.lower(absolute)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
     /**
      * Selects an Apple display by id; `None` shows all displays.
      */
@@ -1405,6 +1425,22 @@ open func sendScroll(x: UInt16, y: UInt16, stepsX: Int32, stepsY: Int32)async th
             rustFutureFunc: {
                 uniffi_rfb_ffi_fn_method_remotesession_send_scroll(
                         self.uniffiCloneHandle(),FfiConverterUInt16.lower(x),FfiConverterUInt16.lower(y),FfiConverterInt32.lower(stepsX),FfiConverterInt32.lower(stepsY)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
+open func sendSpiceRelative(mask: UInt8, dx: Int32, dy: Int32, wheel: Int32)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_send_spice_relative(
+                        self.uniffiCloneHandle(),FfiConverterUInt8.lower(mask),FfiConverterInt32.lower(dx),FfiConverterInt32.lower(dy),FfiConverterInt32.lower(wheel)
                 )
             },
             pollFunc: ffi_rfb_ffi_rust_future_poll_void,
@@ -2784,6 +2820,8 @@ public enum SessionEvent: Equatable, Hashable {
     )
     case cursor(hotspotX: UInt16, hotspotY: UInt16, width: UInt16, height: UInt16, pixels: Data
     )
+    case spiceMouseMode(absolute: Bool, canAbsolute: Bool, canRelative: Bool
+    )
     case pointerPosition(x: UInt16, y: UInt16
     )
     case uploadRequest(handle: UInt32, path: String
@@ -2847,25 +2885,28 @@ public struct FfiConverterTypeSessionEvent: FfiConverterRustBuffer {
         case 9: return .cursor(hotspotX: try FfiConverterUInt16.read(from: &buf), hotspotY: try FfiConverterUInt16.read(from: &buf), width: try FfiConverterUInt16.read(from: &buf), height: try FfiConverterUInt16.read(from: &buf), pixels: try FfiConverterData.read(from: &buf)
         )
         
-        case 10: return .pointerPosition(x: try FfiConverterUInt16.read(from: &buf), y: try FfiConverterUInt16.read(from: &buf)
+        case 10: return .spiceMouseMode(absolute: try FfiConverterBool.read(from: &buf), canAbsolute: try FfiConverterBool.read(from: &buf), canRelative: try FfiConverterBool.read(from: &buf)
         )
         
-        case 11: return .uploadRequest(handle: try FfiConverterUInt32.read(from: &buf), path: try FfiConverterString.read(from: &buf)
+        case 11: return .pointerPosition(x: try FfiConverterUInt16.read(from: &buf), y: try FfiConverterUInt16.read(from: &buf)
         )
         
-        case 12: return .dragOutInfo(handle: try FfiConverterUInt32.read(from: &buf), files: try FfiConverterSequenceTypeRemoteFileInfo.read(from: &buf)
+        case 12: return .uploadRequest(handle: try FfiConverterUInt32.read(from: &buf), path: try FfiConverterString.read(from: &buf)
         )
         
-        case 13: return .fileTransfer(subtype: try FfiConverterUInt16.read(from: &buf), handle: try FfiConverterUInt32.read(from: &buf), payload: try FfiConverterData.read(from: &buf)
+        case 13: return .dragOutInfo(handle: try FfiConverterUInt32.read(from: &buf), files: try FfiConverterSequenceTypeRemoteFileInfo.read(from: &buf)
         )
         
-        case 14: return .downloadProgress(handle: try FfiConverterUInt32.read(from: &buf), name: try FfiConverterOptionString.read(from: &buf), bytes: try FfiConverterUInt64.read(from: &buf), total: try FfiConverterUInt64.read(from: &buf)
+        case 14: return .fileTransfer(subtype: try FfiConverterUInt16.read(from: &buf), handle: try FfiConverterUInt32.read(from: &buf), payload: try FfiConverterData.read(from: &buf)
         )
         
-        case 15: return .downloadComplete(handle: try FfiConverterUInt32.read(from: &buf), files: try FfiConverterUInt32.read(from: &buf), directories: try FfiConverterUInt32.read(from: &buf), bytes: try FfiConverterUInt64.read(from: &buf), error: try FfiConverterOptionString.read(from: &buf)
+        case 15: return .downloadProgress(handle: try FfiConverterUInt32.read(from: &buf), name: try FfiConverterOptionString.read(from: &buf), bytes: try FfiConverterUInt64.read(from: &buf), total: try FfiConverterUInt64.read(from: &buf)
         )
 
-        case 16: return .disconnected(kind: try FfiConverterTypeSessionFailureKind.read(from: &buf), reason: try FfiConverterString.read(from: &buf)
+        case 16: return .downloadComplete(handle: try FfiConverterUInt32.read(from: &buf), files: try FfiConverterUInt32.read(from: &buf), directories: try FfiConverterUInt32.read(from: &buf), bytes: try FfiConverterUInt64.read(from: &buf), error: try FfiConverterOptionString.read(from: &buf)
+        )
+
+        case 17: return .disconnected(kind: try FfiConverterTypeSessionFailureKind.read(from: &buf), reason: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -2929,33 +2970,40 @@ public struct FfiConverterTypeSessionEvent: FfiConverterRustBuffer {
             FfiConverterData.write(pixels, into: &buf)
             
         
-        case let .pointerPosition(x,y):
+        case let .spiceMouseMode(absolute,canAbsolute,canRelative):
             writeInt(&buf, Int32(10))
+            FfiConverterBool.write(absolute, into: &buf)
+            FfiConverterBool.write(canAbsolute, into: &buf)
+            FfiConverterBool.write(canRelative, into: &buf)
+
+
+        case let .pointerPosition(x,y):
+            writeInt(&buf, Int32(11))
             FfiConverterUInt16.write(x, into: &buf)
             FfiConverterUInt16.write(y, into: &buf)
             
         
         case let .uploadRequest(handle,path):
-            writeInt(&buf, Int32(11))
+            writeInt(&buf, Int32(12))
             FfiConverterUInt32.write(handle, into: &buf)
             FfiConverterString.write(path, into: &buf)
             
         
         case let .dragOutInfo(handle,files):
-            writeInt(&buf, Int32(12))
+            writeInt(&buf, Int32(13))
             FfiConverterUInt32.write(handle, into: &buf)
             FfiConverterSequenceTypeRemoteFileInfo.write(files, into: &buf)
             
         
         case let .fileTransfer(subtype,handle,payload):
-            writeInt(&buf, Int32(13))
+            writeInt(&buf, Int32(14))
             FfiConverterUInt16.write(subtype, into: &buf)
             FfiConverterUInt32.write(handle, into: &buf)
             FfiConverterData.write(payload, into: &buf)
             
         
         case let .downloadProgress(handle,name,bytes,total):
-            writeInt(&buf, Int32(14))
+            writeInt(&buf, Int32(15))
             FfiConverterUInt32.write(handle, into: &buf)
             FfiConverterOptionString.write(name, into: &buf)
             FfiConverterUInt64.write(bytes, into: &buf)
@@ -2963,7 +3011,7 @@ public struct FfiConverterTypeSessionEvent: FfiConverterRustBuffer {
             
         
         case let .downloadComplete(handle,files,directories,bytes,error):
-            writeInt(&buf, Int32(15))
+            writeInt(&buf, Int32(16))
             FfiConverterUInt32.write(handle, into: &buf)
             FfiConverterUInt32.write(files, into: &buf)
             FfiConverterUInt32.write(directories, into: &buf)
@@ -2972,7 +3020,7 @@ public struct FfiConverterTypeSessionEvent: FfiConverterRustBuffer {
             
         
         case let .disconnected(kind,reason):
-            writeInt(&buf, Int32(16))
+            writeInt(&buf, Int32(17))
             FfiConverterTypeSessionFailureKind.write(kind, into: &buf)
             FfiConverterString.write(reason, into: &buf)
             
@@ -4079,6 +4127,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_remotesession_request_refresh() != 18496) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_request_spice_mouse_mode() != 60262) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_remotesession_select_display() != 55335) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4092,6 +4143,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_send_scroll() != 30956) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_send_spice_relative() != 2737) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_server_name() != 53654) {

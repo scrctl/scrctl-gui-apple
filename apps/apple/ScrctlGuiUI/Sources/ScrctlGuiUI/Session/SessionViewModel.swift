@@ -187,6 +187,25 @@ public final class SessionViewModel {
     @ObservationIgnored private var inputQueue: SessionInputQueue?
     #if os(macOS)
     @ObservationIgnored lazy var mouseInput = RemoteMouseInput(model: self)
+    private(set) var spiceMouseAbsolute: Bool?
+    private(set) var canUseSpiceAbsolute = false
+    private(set) var canUseSpiceRelative = false
+    var mouseCaptured = false
+
+    var usesRelativeMouse: Bool {
+        spiceMouseAbsolute == false && state.isConnected && !isObserving
+    }
+
+    func requestMouseMode(absolute: Bool) {
+        guard state.isConnected, !isObserving, spiceMouseAbsolute != absolute,
+              absolute ? canUseSpiceAbsolute : canUseSpiceRelative else { return }
+        mouseInput.cancel()
+        inputQueue?.events.yield(.spiceMode(absolute))
+    }
+
+    func sendCapturedMotion(mask: UInt8, dx: Int32 = 0, dy: Int32 = 0, wheel: Int32 = 0) {
+        inputQueue?.events.yield(.spiceRelative(mask, dx, dy, wheel))
+    }
     #endif
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var connectTask: Task<Void, Never>?
@@ -612,6 +631,11 @@ public final class SessionViewModel {
         supportsFileUpload = false
         supportsFileDownload = false
         releasePointerInput()
+        #if os(macOS)
+        spiceMouseAbsolute = nil
+        canUseSpiceAbsolute = false
+        canUseSpiceRelative = false
+        #endif
         inputQueue?.close()
         inputQueue = nil
         resetClipboard()
@@ -771,6 +795,16 @@ public final class SessionViewModel {
                 remoteCursorImage = makeCursorImage(shape)
             }
 
+        case .spiceMouseMode(let absolute, let canAbsolute, let canRelative):
+            #if os(macOS)
+            guard profile.usesSpice else { return }
+            if spiceMouseAbsolute != absolute { mouseInput.cancel() }
+            spiceMouseAbsolute = absolute
+            canUseSpiceAbsolute = canAbsolute
+            canUseSpiceRelative = canRelative
+            #else
+            break
+            #endif
         case .pointerPosition(let x, let y):
             #if os(iOS)
             // Interactive mobile sessions predict their local pointer. In

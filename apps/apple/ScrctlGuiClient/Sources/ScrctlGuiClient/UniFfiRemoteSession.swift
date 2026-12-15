@@ -57,6 +57,8 @@ public struct UniFfiSessionService: ScrctlGuiUI.RemoteSessionService {
 }
 
 private enum InputCommand: Sendable {
+    case spiceMode(Bool)
+    case spiceRelative(UInt8, Int32, Int32, Int32)
     case pointer(mask: UInt8, x: UInt16, y: UInt16)
     case scroll(x: UInt16, y: UInt16, stepsX: Int32, stepsY: Int32)
     case key(down: Bool, keysym: UInt32)
@@ -432,6 +434,16 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         eventTask?.cancel()
         await native.disconnect()
         finish(reason: reason)
+    }
+
+    public func requestSpiceMouseMode(absolute: Bool) async {
+        guard isSpice, !observing else { return }
+        inputContinuation.yield(.spiceMode(absolute))
+    }
+
+    public func sendSpiceRelative(mask: UInt8, dx: Int32, dy: Int32, wheel: Int32) async {
+        guard isSpice, !observing else { return }
+        inputContinuation.yield(.spiceRelative(mask, dx, dy, wheel))
     }
 
     public func sendPointer(_ event: PointerEvent) async {
@@ -1545,6 +1557,8 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             }
             continuation.yield(.cursor(shape))
 
+        case .spiceMouseMode(let absolute, let canAbsolute, let canRelative):
+            continuation.yield(.spiceMouseMode(absolute: absolute, canAbsolute: canAbsolute, canRelative: canRelative))
         case .pointerPosition(let x, let y):
             guard width > 0, height > 0 else { return }
             if isSpice {
@@ -1636,6 +1650,10 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             for await command in stream {
                 do {
                     switch command {
+                    case .spiceMode(let absolute):
+                        try await session.requestSpiceMouseMode(absolute: absolute)
+                    case .spiceRelative(let mask, let dx, let dy, let wheel):
+                        try await session.sendSpiceRelative(mask: mask, dx: dx, dy: dy, wheel: wheel)
                     case .pointer(let mask, let x, let y):
                         try await session.sendPointer(mask: mask, x: x, y: y)
                     case .scroll(let x, let y, let stepsX, let stepsY):

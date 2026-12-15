@@ -315,6 +315,17 @@ public struct SessionScreen: View {
         GeometryReader { proxy in
             #if os(macOS)
             RemoteMouseSurface(model: model, size: proxy.size, focusKeyboard: focusHardwareKeyboard)
+                .overlay(alignment: .top) {
+                    if model.usesRelativeMouse {
+                        Text(model.mouseCaptured ? LocalizedStringKey("Press Esc to release the mouse")
+                             : LocalizedStringKey("Click to capture the mouse"))
+                            .font(.callout)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(.regularMaterial, in: Capsule())
+                            .padding(.top, 10)
+                            .allowsHitTesting(false)
+                    }
+                }
             #else
             RemoteTouchSurface(
                 onTap: { model.tap(at: $0, in: proxy.size) },

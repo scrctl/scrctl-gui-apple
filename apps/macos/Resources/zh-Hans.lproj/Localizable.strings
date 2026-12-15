@@ -605,3 +605,9 @@
 "Cannot open SPICE file" = "无法打开 SPICE 文件";
 "Choose a valid TLS SPICE .vv file up to 256 KB." = "请选择不超过 256 KB 且支持 TLS 的 SPICE .vv 文件。";
 "Download a fresh .vv file and open it again." = "请重新下载 .vv 文件并打开。";
+
+"SPICE Mouse" = "SPICE 鼠标";
+"Absolute Position" = "绝对定位";
+"Relative Motion" = "相对移动";
+"Press Esc to release the mouse" = "按 Esc 释放鼠标";
+"Click to capture the mouse" = "点击画面捕获鼠标";

@@ -311,6 +311,7 @@ public enum RemoteSessionEvent: Sendable {
     case frame(RemoteFrame)
     case frameBatch(RemoteFrameBatch)
     case cursor(RemoteCursorShape)
+    case spiceMouseMode(absolute: Bool, canAbsolute: Bool, canRelative: Bool)
     /// Pointer position reported by the server, normalized to 0...1.
     case pointerPosition(x: Double, y: Double)
     case clipboard(String)
@@ -448,6 +449,8 @@ public protocol RemoteSessionProtocol: Sendable {
     var events: AsyncStream<RemoteSessionEvent> { get }
     func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?) async throws
     func disconnect() async
+    func requestSpiceMouseMode(absolute: Bool) async
+    func sendSpiceRelative(mask: UInt8, dx: Int32, dy: Int32, wheel: Int32) async
     func sendPointer(_ event: PointerEvent) async
     /// Sends wheel clicks at a normalized remote position. Positive Y scrolls
     /// the remote content down; positive X scrolls it right.
@@ -488,6 +491,9 @@ public protocol RemoteSessionProtocol: Sendable {
 }
 
 public extension RemoteSessionProtocol {
+    func requestSpiceMouseMode(absolute: Bool) async {}
+    func sendSpiceRelative(mask: UInt8, dx: Int32, dy: Int32, wheel: Int32) async {}
+
     func sendTyping(_ batch: RemoteTypingBatch) async {
         await batch.perform { key in await self.sendKey(key) }
     }

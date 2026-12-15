@@ -539,6 +539,16 @@ private struct SessionToolbarControl: View {
     #if os(macOS)
     private var displayMenu: some View {
         Menu {
+            if let absolute = model.spiceMouseAbsolute, model.state.isConnected, !model.isObserving {
+                Section("SPICE Mouse") {
+                    Button("Absolute Position", systemImage: absolute ? "checkmark" : "cursorarrow") {
+                        model.requestMouseMode(absolute: true)
+                    }.disabled(!model.canUseSpiceAbsolute)
+                    Button("Relative Motion", systemImage: absolute ? "computermouse" : "checkmark") {
+                        model.requestMouseMode(absolute: false)
+                    }.disabled(!model.canUseSpiceRelative)
+                }
+            }
             if model.state.isConnected && !model.isObserving && model.supportsCurtainMode {
                 Section("Curtain Mode") {
                     Button("Enable Curtain Mode") { model.requestCurtainMode(true) }
