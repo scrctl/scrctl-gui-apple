@@ -226,6 +226,12 @@ public struct SessionScreen: View {
         } message: { request in
             Text(request.message)
         }
+        .sheet(item: Binding(
+            get: { model.typingPreview },
+            set: { if $0 == nil { model.cancelKeyboardTyping() } }
+        )) { preview in
+            KeyboardTypingSheet(model: model, preview: preview)
+        }
         .sheet(isPresented: $model.showsFileTransfers) {
             SessionFileTransfers(model: model)
         }

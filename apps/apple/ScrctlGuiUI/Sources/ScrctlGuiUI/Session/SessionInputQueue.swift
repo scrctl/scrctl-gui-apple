@@ -7,6 +7,7 @@ struct SessionInputQueue {
         case pointer(PointerEvent)
         case scroll(CGPoint, Int32, Int32)
         case key(RemoteKeyEvent)
+        case typing(RemoteTypingBatch)
         case observe(Bool)
     }
 
@@ -24,6 +25,7 @@ struct SessionInputQueue {
                 case .pointer(let pointer): await session.sendPointer(pointer)
                 case .scroll(let point, let x, let y): await session.sendScroll(at: point, stepsX: x, stepsY: y)
                 case .key(let key): await session.sendKey(key)
+                case .typing(let batch): await session.sendTyping(batch)
                 case .observe(let enabled): await session.setObserveMode(enabled)
                 }
             }

@@ -83,6 +83,7 @@ public final class SessionViewModel {
 
     public private(set) var state: RemoteSessionState = .idle {
         didSet {
+            if !state.isConnected { cancelKeyboardTyping() }
             updateIdleTimer()
         }
     }
@@ -105,7 +106,11 @@ public final class SessionViewModel {
 
     public var cursorMode: CursorMode
     public private(set) var sharedClipboard: Bool
-    public var isObserving: Bool
+    public var isObserving: Bool {
+        didSet { if isObserving { cancelKeyboardTyping() } }
+    }
+    private(set) var typingPreview: KeyboardTypingPreview?
+    private(set) var isTypingPreview = false
     public var scaling: RemoteContentMode
     public var showsChrome = true
     public var zoomEnabled: Bool { profile.controls.zoomEnabled ?? true }
@@ -349,7 +354,10 @@ public final class SessionViewModel {
     /// reports an error, which would leave the last frame on screen forever.
     public func handleScenePhase(_ phase: ScenePhase) {
         sceneIsActive = phase == .active
-        if !sceneIsActive { cancelClipboardFetch() }
+        if !sceneIsActive {
+            cancelClipboardFetch()
+            cancelKeyboardTyping()
+        }
         if phase == .background { previewRecorder.flush() }
         guard recoveryTiming.enabled else { return }
         if phase == .background { backgroundedAt = Date() }
@@ -1548,7 +1556,7 @@ public final class SessionViewModel {
     // MARK: - Keyboard input
 
     public func type(_ text: String) {
-        guard !text.isEmpty, state.isConnected, !isObserving else { return }
+        guard typingPreview == nil, !text.isEmpty, state.isConnected, !isObserving else { return }
         verifyAfterInput()
         if !keyboardModifiers.isEmpty, let first = text.unicodeScalars.first {
             // The accessory modifiers apply to one remote key, even when an
@@ -1564,7 +1572,7 @@ public final class SessionViewModel {
     }
 
     public func sendKey(_ key: RemoteKey, extraModifiers: RemoteModifiers = []) {
-        guard state.isConnected, !isObserving else { return }
+        guard typingPreview == nil, state.isConnected, !isObserving else { return }
         verifyAfterInput()
         let modifiers = keyboardModifiers.union(extraModifiers)
         keyboardModifiers = []
@@ -1603,12 +1611,51 @@ public final class SessionViewModel {
 
     // MARK: - Clipboard
 
+    private var canTypePreview: Bool {
+        sceneIsActive && state.isConnected && !isStopping && !isObserving && inputQueue != nil
+    }
+
+    func previewKeyboardTyping() {
+        guard canTypePreview, typingPreview == nil else { return }
+        isKeyboardActive = false
+        clearStickyModifiers()
+        let text = readClipboard() ?? ""
+        guard canTypePreview else { return }
+        typingPreview = KeyboardTypingPreview(text: text)
+    }
+
+    func cancelKeyboardTyping() {
+        typingPreview = nil
+        isTypingPreview = false
+    }
+
+    func confirmKeyboardTyping(id: UUID, text: String) {
+        guard canTypePreview, typingPreview?.id == id, !isTypingPreview, let inputQueue,
+              let plan = try? KeyboardTypingPlan(text) else { return }
+        clearStickyModifiers()
+        verifyAfterInput()
+        isTypingPreview = true
+        let batch = RemoteTypingBatch(plan: plan, isCurrent: { [weak self] in
+            guard let self else { return false }
+            return self.canTypePreview && self.typingPreview?.id == id && self.isTypingPreview
+        }, finish: { [weak self] sent in
+            guard let self, self.typingPreview?.id == id else { return }
+            self.cancelKeyboardTyping()
+            if !sent { self.showMessage(NSLocalizedString("Keyboard input stopped.", comment: "Typing failed")) }
+        })
+        guard case .enqueued = inputQueue.events.yield(.typing(batch)) else {
+            batch.finish(false)
+            return
+        }
+    }
+
     private func cancelClipboardFetch() {
         fetchTask?.cancel()
         fetchTask = nil
     }
 
     private func resetClipboard() {
+        cancelKeyboardTyping()
         cancelClipboardFetch()
         latestRemoteText = nil
         clipboardChangeCount = nil

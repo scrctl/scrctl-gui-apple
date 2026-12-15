@@ -57,6 +57,7 @@ private enum InputCommand: Sendable {
     case pointer(mask: UInt8, x: UInt16, y: UInt16)
     case scroll(x: UInt16, y: UInt16, stepsX: Int32, stepsY: Int32)
     case key(down: Bool, keysym: UInt32)
+    case typing(RemoteTypingBatch)
 }
 
 /// A regular file described for the Apple drag-and-drop upload protocol.
@@ -83,6 +84,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     private var presentationSequence: UInt64 = 0
     private var lastMeasuredFrame: UInt64?
     private var inputTask: Task<Void, Never>?
+    private var closingInput = false
 
     private var width: UInt16 = 0
     private var height: UInt16 = 0
@@ -331,6 +333,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     }
 
     public func disconnect() async {
+        closingInput = true
         connecting?.cancel()
         let reason = NSLocalizedString("Connection closed", comment: "Session disconnect reason")
         guard let native = session else {
@@ -419,6 +422,24 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         for keysym in modifiers.reversed() {
             inputContinuation.yield(.key(down: false, keysym: keysym))
         }
+    }
+
+    public func sendTyping(_ batch: RemoteTypingBatch) async {
+        guard !observing, !finished, !closingInput, session != nil,
+              case .enqueued = inputContinuation.yield(.typing(batch)) else {
+            await batch.finish(false)
+            return
+        }
+    }
+
+    private func sendTypedKey(_ event: RemoteKeyEvent, to native: ScrctlGuiCore.RemoteSession) async throws {
+        guard !observing, !finished, !closingInput, session === native,
+              let symbol = Keysym.keysym(for: event.key) else { throw RemoteTransferError.notConnected }
+        let modifiers = Keysym.modifiers(event.modifiers)
+        for modifier in modifiers { try await native.sendKey(down: true, keysym: modifier) }
+        try await native.sendKey(down: true, keysym: symbol)
+        try await native.sendKey(down: false, keysym: symbol)
+        for modifier in modifiers.reversed() { try await native.sendKey(down: false, keysym: modifier) }
     }
 
     public func setClipboardSharing(_ enabled: Bool) async throws {
@@ -1420,7 +1441,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
 
     private func startInputPump(_ session: ScrctlGuiCore.RemoteSession) {
         let stream = inputStream
-        inputTask = Task {
+        inputTask = Task { [weak self] in
             for await command in stream {
                 do {
                     switch command {
@@ -1430,6 +1451,11 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                         try await session.sendScroll(x: x, y: y, stepsX: stepsX, stepsY: stepsY)
                     case .key(let down, let keysym):
                         try await session.sendKey(down: down, keysym: keysym)
+                    case .typing(let batch):
+                        await batch.perform { [weak self] key in
+                            guard let self else { throw RemoteTransferError.notConnected }
+                            try await self.sendTypedKey(key, to: session)
+                        }
                     }
                 } catch {
                     return

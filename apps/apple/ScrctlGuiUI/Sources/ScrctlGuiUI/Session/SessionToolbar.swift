@@ -467,6 +467,13 @@ private struct SessionToolbarControl: View {
             .disabled(model.isObserving)
 
             Button {
+                model.previewKeyboardTyping()
+            } label: {
+                Label("Simulate Keyboard Input", systemImage: "keyboard")
+            }
+            .disabled(model.isObserving || model.typingPreview != nil)
+
+            Button {
                 model.fetchRemoteClipboard()
             } label: {
                 Label("Copy Remote Clipboard", systemImage: "arrow.down.doc")
@@ -484,7 +491,7 @@ private struct SessionToolbarControl: View {
         .buttonStyle(.plain)
         .disabled(!model.state.isConnected)
         .accessibilityLabel("Clipboard")
-        .accessibilityHint(Text("Send or fetch clipboard text"))
+        .accessibilityHint(Text("Send, type or fetch clipboard text"))
     }
 
     /// Parks the remote pointer on a screen edge, so the host's hot corners

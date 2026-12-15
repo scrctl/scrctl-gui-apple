@@ -452,6 +452,7 @@ public protocol RemoteSessionProtocol: Sendable {
     /// the remote content down; positive X scrolls it right.
     func sendScroll(at point: CGPoint, stepsX: Int32, stepsY: Int32) async
     func sendKey(_ event: RemoteKeyEvent) async
+    func sendTyping(_ batch: RemoteTypingBatch) async
     func sendClipboard(_ text: String, automatic: Bool) async throws
     func setClipboardSharing(_ enabled: Bool) async throws
     /// True when a request was sent. Push-only sessions return false.
@@ -485,6 +486,10 @@ public protocol RemoteSessionProtocol: Sendable {
 }
 
 public extension RemoteSessionProtocol {
+    func sendTyping(_ batch: RemoteTypingBatch) async {
+        await batch.perform { key in await self.sendKey(key) }
+    }
+
     func setFrameDiagnosticsEnabled(_ enabled: Bool) async {}
     func frameDiagnostics() async -> FrameDiagnosticsSnapshot? { nil }
 

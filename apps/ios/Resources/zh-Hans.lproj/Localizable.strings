@@ -221,7 +221,19 @@
 "Clipboard" = "剪贴板";
 "Send Local Clipboard" = "发送本地剪贴板";
 "Copy Remote Clipboard" = "复制远程剪贴板";
-"Send or fetch clipboard text" = "发送或获取剪贴板文本";
+"Send, type or fetch clipboard text" = "发送、模拟键盘输入或获取剪贴板文本";
+"Simulate Keyboard Input" = "模拟键盘输入";
+"Review the text before typing it into the focused remote field. Results depend on the remote keyboard layout and Unicode support." = "请核对文本，点击“输入”后将逐键输入到远端当前焦点处。输入结果取决于远端键盘布局和 Unicode 支持。";
+"Text to type" = "待输入文本";
+"Enter text to type." = "请输入文本。";
+"Limit the text to 4096 Unicode scalars." = "文本不能超过 4096 个 Unicode 标量。";
+"Remove control characters other than line breaks and tabs." = "请移除换行符、制表符以外的控制字符。";
+"Line breaks press Return and may run commands." = "换行会按下回车键，可能执行命令。";
+"Tabs may move focus to another field." = "制表符可能将焦点切换到其他输入框。";
+"Typing…" = "正在输入…";
+"Stop" = "停止";
+"Type" = "输入";
+"Keyboard input stopped." = "键盘输入已停止。";
 "Shared clipboard is turned off for this connection" = "此连接已关闭共享剪贴板";
 
 /* MARK: - Keyboard accessory */
