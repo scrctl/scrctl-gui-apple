@@ -54,7 +54,10 @@ struct PlaybackStats {
               sample.serial != previous else { return }
         if !checkedRows {
             let stride = CVPixelBufferGetBytesPerRow(pixel)
-            let rows = (0..<CVPixelBufferGetHeight(pixel)).filter { base.load(fromByteOffset: $0 * stride + 81, as: UInt8.self) > 220 }
+            let top = (CVPixelBufferGetHeight(pixel) - activeHeight) / 2
+            let rows = (0..<activeHeight).filter {
+                base.load(fromByteOffset: ($0 + top) * stride + 81, as: UInt8.self) > 220
+            }
             if rows.count == 32 && rows == (0..<4).flatMap({ i in (96..<104).map { $0 + i * activeHeight / 4 } }) {
                 report("playback fiducials=\([0,8,16,24].map { rows[$0] })")
                 checkedRows = true

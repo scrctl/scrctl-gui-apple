@@ -105,6 +105,30 @@ final class HEVCRTPDecoderTests: XCTestCase {
         XCTAssertNotNil(try decoder.decode(authenticatedRTP: packet(9, 6, idr)))
     }
 
+    @MainActor
+    func testCodedPaddingIsRemovedFromBothEdges() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("Metal unavailable") }
+        var pixel: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, 64, 1088, kCVPixelFormatType_32BGRA, nil, &pixel), kCVReturnSuccess)
+        let image = try XCTUnwrap(pixel)
+        XCTAssertEqual(CVPixelBufferLockBaseAddress(image, []), kCVReturnSuccess)
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(image))
+        let stride = CVPixelBufferGetBytesPerRow(image)
+        for row in 0..<1088 {
+            memset(base.advanced(by: row * stride), (4..<1084).contains(row) ? 255 : 0, stride)
+        }
+        CVPixelBufferUnlockBaseAddress(image, [])
+        let renderer = RemoteCanvasRenderer()
+        XCTAssertFalse(renderer.updateFullFrame(pixelBuffer: image, visibleHeight: 1089))
+        XCTAssertTrue(renderer.updateFullFrame(pixelBuffer: image, visibleHeight: 1080))
+        let snapshot = try XCTUnwrap(renderer.snapshot())
+        XCTAssertEqual(snapshot.height, 1080)
+        let data = try XCTUnwrap(snapshot.dataProvider?.data)
+        let bytes = try XCTUnwrap(CFDataGetBytePtr(data))
+        XCTAssertEqual(bytes[0], 255)
+        XCTAssertEqual(bytes[1079 * snapshot.bytesPerRow], 255)
+    }
+
     func testStripSequenceRejectsMixedFramesAndGaps() {
         var order = StripSequence()
         for lane in 0..<4 {

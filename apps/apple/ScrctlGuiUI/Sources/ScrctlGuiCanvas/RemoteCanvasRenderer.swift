@@ -159,6 +159,7 @@ public final class RemoteCanvasRenderer {
 
     #if os(macOS)
     /// Uploads the decoder's BGRA output with its native row stride.
+    /// The single-strip 1080p encoder centres 1080 rows within 1088.
     @discardableResult
     public func updateFullFrame(pixelBuffer: CVPixelBuffer, visibleHeight: Int? = nil) -> Bool {
         guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA,
@@ -169,6 +170,7 @@ public final class RemoteCanvasRenderer {
         let width = CVPixelBufferGetWidth(pixelBuffer)
         let height = visibleHeight ?? CVPixelBufferGetHeight(pixelBuffer)
         guard height > 0, height <= CVPixelBufferGetHeight(pixelBuffer) else { return false }
+        let top = (CVPixelBufferGetHeight(pixelBuffer) - height) / 2
         let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
         guard let base = CVPixelBufferGetBaseAddress(pixelBuffer),
               let texture = makeTextureIfNeeded(width: width, height: height)
@@ -177,7 +179,7 @@ public final class RemoteCanvasRenderer {
         texture.replace(
             region: MTLRegionMake2D(0, 0, width, height),
             mipmapLevel: 0,
-            withBytes: base,
+            withBytes: base.advanced(by: top * bytesPerRow),
             bytesPerRow: bytesPerRow
         )
         didUpload()

@@ -1,7 +1,6 @@
 # Single-display media check (development only)
 
-These programs are development tools, outside every app and package
-target. The negotiator uses a private macOS framework with no stable API.
+These programs are development tools built separately from the app and package targets. The negotiator uses a private macOS framework with no stable API.
 Do not ship these tools. Use only an authorized, attended Apple silicon
 test Mac. A virtual display can blank the physical display. Close unrelated
 test sessions and check that the original display returns after disconnect.
@@ -33,7 +32,8 @@ disk. Its Metal check reads the texture into memory without opening a window.
 For two-host discovery, run `"$out/media-probe" HOST` on the viewer.
 This stops at the notification and socket reservation. The current RFB
 guest transport does not protect media configuration records on the LAN,
-so the full exchange refuses any host other than literal IPv4 loopback.
+so a direct full exchange requires literal IPv4 loopback. For the
+protected two-host development transport see below.
 
 ## Optional local account verification
 
@@ -137,3 +137,63 @@ draws invalidates an animated benchmark even if decoding succeeded.
   source drawing callback to texture upload. No viewer window is drawn.
   Draw counts need not equal captured updates. This cannot establish
   network latency, on-screen FPS or loss before server encoding.
+
+## Two Macs over an SSH-protected connection
+
+Use the same helper build on an Apple silicon viewer. The server needs
+Screen Sharing, a trusted SSH login with TCP forwarding to its loopback
+port 5900, and a working `/usr/bin/python3`. This is a development
+transport, not native Apple LAN control encryption. The first SSH
+channel carries the RFB control stream. A second channel runs a
+session-scoped loopback UDP reader on the server. It returns length-framed
+SRTP without access to the negotiated keys. No service is installed.
+There is no audio output. The viewer negotiates and decodes locally.
+
+To build a dedicated signed test launcher, run the account packaging
+steps above through `--assemble`. On the signing Mac, before `--sign-app`
+and with the helpers unchanged, set these non-secret Info.plist values:
+
+```sh
+plist="$out/Scrctl Local Test.app/Contents/Info.plist"
+plutil -replace CFBundleIdentifier -string org.scrctl.dev.lan-media "$plist"
+plutil -replace CFBundleName -string "Scrctl LAN Test" "$plist"
+plutil -insert TestHost -string "$LAN_IPV4" "$plist"
+plutil -insert TestUser -string "$SSH_USER" "$plist"
+# Only if this same Mac was previously trusted under another address:
+if [ -n "${KNOWN_HOST_IPV4:-}" ]; then
+    plutil -insert TestHostKeyAlias -string "$KNOWN_HOST_IPV4" "$plist"
+fi
+scripts/mac-media/build-account.sh "$out" --sign-app
+mv "$out/Scrctl Local Test.app" "$out/Scrctl LAN Test.app"
+open "$out/Scrctl LAN Test.app"
+```
+
+The launcher uses its own endpoint-specific opt-in Keychain entry. Do
+not pass a password to the shell. Start `source-pattern 720p` on the
+server immediately before launching the viewer through Launch Services
+as above with `--playback 720p`. Use the same argument on both Macs.
+Repeat with `1080p` and `4k` sequentially. Check the decoder exit status,
+the four reference bars, changes of frame number, final Metal readback
+and display restoration. A cross-host test does not report draw-to-upload
+latency because the two monotonic clocks have different origins. At 4K,
+four RTP markers are needed for one full upload.
+
+### Development GUI
+
+Use an unmodified development build from the same commit, not a release
+installation. The high-performance branch CI retains an unsigned GUI
+for one day. Check the run and artifact provenance before local signing.
+With the same signed tools and Apple Development identity, run:
+
+```sh
+scripts/mac-media/package-viewer.sh "$debug_app" "$out" "$out/Scrctl HP.app"
+open "$out/Scrctl HP.app"
+```
+
+In Quick Connect, choose High Performance, a trusted private IPv4 address,
+the SSH login name and a single SDR resolution. The screen sharing account
+must use that same short name. Enter the password in the viewer window.
+The GUI does not save it. A guest approval request may time out without
+a prompt on the server. Close the window or choose Disconnect to end
+the session. Only the dedicated copy includes the helper executables.
+The viewer is read-only. The server relay expires after one hour.
