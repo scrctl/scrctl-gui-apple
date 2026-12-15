@@ -63,3 +63,29 @@ Both account operations use literal 127.0.0.1, port 5900, and require
 Apple account authentication. They do not downgrade to VNC password,
 guest access or no authentication. A locked Keychain, changed app signature
 or separated login session may require local interaction.
+
+### Starting the check from SSH
+
+On the M2 running macOS 27.0, running the executable directly from SSH
+returned Keychain status -25308. Launching the same bundle with Launch
+Services in the logged-in user's desktop session worked twice, in separate
+processes, after opt-in enrollment. Neither check requested a virtual
+display. This requires an available desktop and accessible login Keychain.
+
+Run the following as the same user on the test host. Set `app` to the
+existing bundle built above. Check the probe result explicitly because
+`open` alone only reports launch success.
+
+```sh
+(
+    umask 077
+    result=$(mktemp) || exit 1
+    trap 'unlink "$result"' EXIT
+    open -n -W --stderr "$result" "$app" --args --check &&
+        grep -Fx 'Apple account login verified; connection closed' "$result"
+)
+```
+
+To start a separately authorized media test, use the same desktop
+launch method with `--media` and check the decoder and Metal output.
+Do not treat a successful login check as a media result.
