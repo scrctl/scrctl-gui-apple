@@ -83,6 +83,13 @@ public final class SessionViewModel {
     public private(set) var supportsFileDownload = false
 
     public var supportsFileTransfer: Bool { supportsFileUpload || supportsFileDownload }
+    private(set) var supportsSpiceAudio = false
+    private(set) var spiceAudioEnabled = false
+    private(set) var changingSpiceAudio = false
+    @ObservationIgnored private var spiceAudioTask: Task<Void, Never>?
+    @ObservationIgnored private var spiceUploadTask: Task<Void, Never>?
+    private(set) var spiceUploadContext = UUID()
+    var sendingSpiceFile: Bool { profile.usesSpice && activeUploads > 0 }
 
     var quality: ConnectionQuality {
         qualityOverride ?? (store?.connection(id: profile.id) ?? profile).initialQuality
@@ -648,6 +655,12 @@ public final class SessionViewModel {
         liveUpdatesAvailable = false
         supportsFileUpload = false
         supportsFileDownload = false
+        spiceAudioTask?.cancel()
+        spiceAudioTask = nil
+        supportsSpiceAudio = false
+        spiceAudioEnabled = false
+        changingSpiceAudio = false
+        invalidateSpiceUpload()
         releasePointerInput()
         #if os(macOS)
         spiceMouseAbsolute = nil
@@ -714,8 +727,17 @@ public final class SessionViewModel {
             supportsFileUpload = fileUpload
             supportsFileDownload = fileDownload
 
-        case .spiceAgent(let clipboard, let resize):
+        case .spiceAudio(let available, let enabled):
             guard profile.usesSpice else { return }
+            supportsSpiceAudio = available
+            spiceAudioEnabled = available && enabled
+
+        case .spiceAgent(let clipboard, let resize, let upload):
+            guard profile.usesSpice else { return }
+            if supportsFileUpload != upload {
+                invalidateSpiceUpload()
+                supportsFileUpload = upload
+            }
             if spiceClipboard != clipboard {
                 resetClipboard()
                 spiceClipboard = clipboard
@@ -861,6 +883,7 @@ public final class SessionViewModel {
             PlatformFeedback.selection()
 
         case .transferProgress(let name, let fraction):
+            guard !profile.usesSpice || sendingSpiceFile else { return }
             if let name, !name.isEmpty {
                 uploadFileName = name
             }
@@ -873,6 +896,7 @@ public final class SessionViewModel {
             }
 
         case .transferFinished(let names, let destination):
+            guard !profile.usesSpice else { return }
             activeUploads = max(0, activeUploads - 1)
             if activeUploads == 0 { clearUploadState() }
             sentFiles.insert(contentsOf: names.map {
@@ -1886,12 +1910,80 @@ public final class SessionViewModel {
         }
     }
 
+    // MARK: - SPICE playback and guest-agent upload
+
+    func setSpiceAudio(_ enabled: Bool) {
+        guard state.isConnected, supportsSpiceAudio, !changingSpiceAudio,
+              spiceAudioEnabled != enabled, let session else { return }
+        changingSpiceAudio = true
+        spiceAudioTask = Task { [weak self] in
+            do {
+                try Task.checkCancellation()
+                try await session.setSpiceAudio(enabled)
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                spiceAudioEnabled = false
+                showMessage(NSLocalizedString("Could not change SPICE audio playback.", comment: "Playback failure"))
+            }
+            guard !Task.isCancelled, let self else { return }
+            changingSpiceAudio = false
+            spiceAudioTask = nil
+        }
+    }
+
+    func sendSelectedSpiceFile(_ urls: [URL], context: UUID?) {
+        guard profile.usesSpice, context == spiceUploadContext, urls.count == 1, let file = urls.first,
+              file.isFileURL, state.isConnected, supportsFileUpload, !isObserving,
+              !sendingSpiceFile, let session else { return }
+        let name = file.lastPathComponent
+        uploadFileName = name
+        uploadFraction = nil
+        activeUploads = 1
+        spiceUploadTask = Task { [weak self] in
+            let accepted: Bool
+            do {
+                try Task.checkCancellation()
+                try await session.sendSpiceFile(file)
+                accepted = true
+            } catch {
+                accepted = false
+            }
+            guard let self, context == self.spiceUploadContext else { return }
+            spiceUploadTask = nil
+            activeUploads = 0
+            clearUploadState()
+            if Task.isCancelled {
+                showMessage(NSLocalizedString("Upload canceled.", comment: "SPICE file transfer"))
+            } else if accepted {
+                sentFiles.insert(SessionTransferItem(
+                    name: name, folder: NSLocalizedString("SPICE guest", comment: "Transfer destination")
+                ), at: 0)
+                showMessage(NSLocalizedString("File sent to the SPICE guest.", comment: "SPICE file transfer"))
+            } else {
+                showMessage(NSLocalizedString("The SPICE upload failed. Choose a regular file and check the guest agent.", comment: "SPICE file transfer"))
+            }
+        }
+    }
+
+    func cancelSpiceUpload() {
+        spiceUploadTask?.cancel()
+    }
+
+    private func invalidateSpiceUpload() {
+        guard profile.usesSpice else { return }
+        spiceUploadContext = UUID()
+        cancelSpiceUpload()
+        spiceUploadTask = nil
+        activeUploads = 0
+        clearUploadState()
+    }
+
     // MARK: - File transfer
 
     /// Sends files dropped onto the remote screen. The transport announces the
     /// drag first and uploads once the server answers with a destination.
     public func uploadFiles(_ urls: [URL]) {
-        guard state.isConnected, supportsFileUpload, !isObserving, !urls.isEmpty, let session else { return }
+        guard !profile.usesSpice, state.isConnected, supportsFileUpload, !isObserving, !urls.isEmpty, let session else { return }
         if urls.count == 1 {
             let name = urls[0].lastPathComponent
             uploadFileName = name.isEmpty
@@ -1996,6 +2088,7 @@ public final class SessionViewModel {
         isObserving.toggle()
         if profile.usesSpice {
             resetClipboard()
+            invalidateSpiceUpload()
             if isObserving { cancelDesktopResize() }
         }
         if isObserving {

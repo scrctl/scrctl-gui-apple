@@ -53,8 +53,10 @@ struct ClientProbe {
                     print("clipboard: \(text.count) chars")
                 case .cursor(let shape):
                     print("cursor: \(shape.width)x\(shape.height)")
-                case .spiceAgent(let clipboard, let resize):
-                    print("SPICE guest agent clipboard: \(clipboard), resize: \(resize)")
+                case .spiceAgent(let clipboard, let resize, let upload):
+                    print("SPICE guest agent clipboard: \(clipboard), resize: \(resize), upload: \(upload)")
+                case .spiceAudio(let available, let enabled):
+                    print("SPICE playback available: \(available), enabled: \(enabled)")
                 case .spiceMouseMode(let absolute, _, _):
                     print(absolute ? "SPICE absolute" : "SPICE relative")
                 case .pointerPosition(let x, let y):

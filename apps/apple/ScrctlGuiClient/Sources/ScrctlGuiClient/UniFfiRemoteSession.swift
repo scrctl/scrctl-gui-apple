@@ -120,6 +120,11 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     private var spiceViewOnly = false
     private var spiceClipboard = false
     private var spiceResize = false
+    private var spiceUpload = false
+    private var spiceUploadID: UInt32 = 0
+    private var sendingSpiceFile = false
+    private var audioTask: Task<Void, Never>?
+    private var playback: SpicePlayback?
     private var spiceMultipleDisplays = false
     private var spiceRegion: SpiceDisplayRegion?
     private var spiceCursorPosition: (x: UInt16, y: UInt16)?
@@ -410,6 +415,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))
             }
             continuation.yield(.state(.connected))
+            continuation.yield(.spiceAudio(available: native.supportsSpiceAudio(), enabled: false))
             startEventPump(native)
             startInputPump(native)
         } catch {
@@ -423,6 +429,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
 
     public func disconnect() async {
         closingInput = true
+        stopPlayback()
         connecting?.cancel()
         let reason = NSLocalizedString("Connection closed", comment: "Session disconnect reason")
         guard let native = session else {
@@ -494,9 +501,8 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             UInt16(clamping: min(Int(point.x * Double(width)), Int(width) - 1)),
             UInt16(clamping: min(Int(point.y * Double(height)), Int(height) - 1))
         )
-        let stepsX = isSpice ? 0 : stepsX
-        guard stepsX != 0 || stepsY != 0 else { return }
-        if buttonMask == 0 {
+        // Core preserves held buttons and translates horizontal SPICE scroll.
+        if isSpice || buttonMask == 0 {
             inputContinuation.yield(.scroll(x: x, y: y, stepsX: stepsX, stepsY: stepsY))
         } else {
             // The plain wheel helper releases to mask zero. During a drag each
@@ -642,7 +648,9 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
 
     private func publishDesktopSupport(_ session: ScrctlGuiCore.RemoteSession) {
         if isSpice {
-            continuation.yield(.spiceAgent(clipboard: spiceClipboard, resize: canResizeSpiceDesktop(session)))
+            continuation.yield(.spiceAgent(
+                clipboard: spiceClipboard, resize: canResizeSpiceDesktop(session), upload: spiceUpload
+            ))
         } else {
             continuation.yield(.desktopResizeSupport(session.supportsDesktopResize()))
         }
@@ -918,6 +926,66 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         let batch = RemoteFrameBatch(frame)
         pendingFrameBatch = batch
         continuation.yield(.frameBatch(batch))
+    }
+
+    // MARK: - SPICE guest services
+
+    public func setSpiceAudio(_ enabled: Bool) async throws {
+        guard isSpice, let session, !finished, !closingInput, session.supportsSpiceAudio() else {
+            throw RemoteTransferError.unsupported
+        }
+        stopPlayback()
+        try await session.enableSpiceAudio(enabled: enabled)
+        guard !finished, !closingInput else { throw CancellationError() }
+        continuation.yield(.spiceAudio(available: true, enabled: enabled))
+        guard enabled else { return }
+        playback = SpicePlayback()
+        audioTask = Task { [weak self] in
+            while !Task.isCancelled, let packet = await session.nextSpiceAudio() {
+                guard !Task.isCancelled, let self else { return }
+                do {
+                    try await self.playAudio(packet)
+                } catch {
+                    break
+                }
+            }
+            if !Task.isCancelled { await self?.playbackFailed(session) }
+        }
+    }
+
+    private func playAudio(_ packet: ScrctlGuiCore.SpiceAudioPacket) throws {
+        guard !Task.isCancelled else { return }
+        try playback?.play(packet.pcm, rate: Int(packet.sampleRate), channels: Int(packet.channels))
+    }
+
+    private func stopPlayback() {
+        audioTask?.cancel()
+        audioTask = nil
+        playback?.stop()
+        playback = nil
+    }
+
+    private func playbackFailed(_ session: ScrctlGuiCore.RemoteSession) async {
+        guard !Task.isCancelled, !finished, !closingInput else { return }
+        audioTask = nil
+        stopPlayback()
+        try? await session.enableSpiceAudio(enabled: false)
+        guard !finished, !closingInput, playback == nil else { return }
+        continuation.yield(.spiceAudio(available: session.supportsSpiceAudio(), enabled: false))
+        continuation.yield(.failure(NSLocalizedString("SPICE audio playback stopped.", comment: "Playback failure")))
+    }
+
+    public func sendSpiceFile(_ file: URL) async throws {
+        guard isSpice, spiceUpload, !observing, !sendingSpiceFile, !finished, !closingInput, let session else {
+            throw RemoteTransferError.unsupported
+        }
+        spiceUploadID = spiceUploadID == .max ? 1 : spiceUploadID + 1
+        sendingSpiceFile = true
+        defer { sendingSpiceFile = false }
+        let events = continuation
+        try await SpiceUpload.send(file, id: spiceUploadID, to: session) { fraction in
+            events.yield(.transferProgress(name: nil, fraction: fraction))
+        }
     }
 
     // MARK: - File upload
@@ -1554,10 +1622,11 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 }
             }
 
-        case .spiceAgent(let clipboard, let resize):
+        case .spiceAgent(let clipboard, let resize, let upload):
             guard isSpice else { return }
             spiceClipboard = clipboard
             spiceResize = resize
+            spiceUpload = upload
             publishDesktopSupport(session)
 
         case .clipboard(let text):
@@ -1715,6 +1784,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     private func finish(reason: String?, kind: RemoteFailureKind = .unknown) {
         guard !finished else { return }
         finished = true
+        stopPlayback()
         dctFrameSource = nil
         hasDecoderBaseline = false
         viewport = nil

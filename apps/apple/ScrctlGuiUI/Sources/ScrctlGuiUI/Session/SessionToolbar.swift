@@ -167,6 +167,11 @@ struct SessionToolbar: View {
                         .frame(minHeight: 44)
                     }
                 }
+                if model.supportsSpiceAudio {
+                    SpiceAudioToggle(model: model)
+                        .font(.subheadline)
+                        .frame(minHeight: 44)
+                }
                 DesktopResolutionMenu(model: model)
                     .font(.subheadline)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -277,6 +282,18 @@ struct SessionToolbar: View {
     }
 }
 
+private struct SpiceAudioToggle: View {
+    let model: SessionViewModel
+
+    var body: some View {
+        Toggle("Play Guest Audio", isOn: Binding(
+            get: { model.spiceAudioEnabled },
+            set: { model.setSpiceAudio($0) }
+        ))
+        .disabled(!model.state.isConnected || model.changingSpiceAudio)
+    }
+}
+
 private struct SessionToolbarControl: View {
     let model: SessionViewModel
     let item: SessionToolbarItem
@@ -312,9 +329,18 @@ private struct SessionToolbarControl: View {
             clipboardMenu
         case .download:
             Menu {
-                if model.supportsFileUpload {
-                    Button("Send Files…", systemImage: "arrow.up.doc", action: onUpload)
-                        .disabled(model.isObserving)
+                if model.sendingSpiceFile {
+                    Button("Cancel Upload", systemImage: "xmark.circle", role: .destructive) {
+                        model.cancelSpiceUpload()
+                    }
+                } else if model.supportsFileUpload {
+                    if model.profile.usesSpice {
+                        Button("Send File to Guest…", systemImage: "arrow.up.doc", action: onUpload)
+                            .disabled(model.isObserving)
+                    } else {
+                        Button("Send Files…", systemImage: "arrow.up.doc", action: onUpload)
+                            .disabled(model.isObserving)
+                    }
                 }
                 if model.supportsFileDownload {
                     Button("Download Remote File", systemImage: "arrow.down.doc", action: onDownload)
@@ -568,6 +594,7 @@ private struct SessionToolbarControl: View {
                     Toggle("Debug information", isOn: diagnosticsEnabled)
                 }
             }
+            if model.supportsSpiceAudio { SpiceAudioToggle(model: model) }
             DesktopResolutionMenu(model: model)
             Section("Scaling") {
                 Button("Scale to Fit", systemImage: "arrow.down.right.and.arrow.up.left") { model.setScaling(.fit) }

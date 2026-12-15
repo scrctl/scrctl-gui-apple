@@ -586,6 +586,16 @@
 "The server did not confirm the requested resolution." = "服务器未确认新分辨率，请核对远端画面。";
 
 /* SPICE TLS */
+"Play Guest Audio" = "播放来宾音频";
+"SPICE audio playback stopped." = "SPICE 音频播放已停止。";
+"Could not change SPICE audio playback." = "无法切换 SPICE 音频播放。";
+"Send File to Guest…" = "发送文件到来宾…";
+"Cancel Upload" = "取消上传";
+"Upload canceled." = "已取消上传。";
+"SPICE guest" = "SPICE 来宾";
+"Waiting for guest confirmation…" = "正在等待来宾确认…";
+"File sent to the SPICE guest." = "文件已发送到 SPICE 来宾。";
+"The SPICE upload failed. Choose a regular file and check the guest agent." = "SPICE 上传失败。请选择普通文件并检查来宾代理。";
 "Saving a different protocol removes the previous protocol’s saved password or ticket." = "切换协议并保存后，将移除原协议已保存的密码或票据。";
 "VNC" = "VNC";
 "SPICE TLS (Experimental)" = "SPICE TLS（实验性）";

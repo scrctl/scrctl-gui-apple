@@ -25,6 +25,7 @@ public struct SessionScreen: View {
     @State private var presentedChallenge: RemoteFailureKind?
     @State private var isDropTargeted = false
     @State private var showingUploadPicker = false
+    @State private var spiceUploadContext: UUID?
     @State private var showingDownloadDialog = false
     @State private var downloadPath = ""
     @State private var appliedChromeDefault = false
@@ -238,8 +239,15 @@ public struct SessionScreen: View {
         .sheet(isPresented: $model.showsFileTransfers) {
             SessionFileTransfers(model: model)
         }
-        .fileImporter(isPresented: $showingUploadPicker, allowedContentTypes: [.item], allowsMultipleSelection: true) {
-            if case .success(let urls) = $0 { model.uploadFiles(urls) }
+        .fileImporter(isPresented: $showingUploadPicker, allowedContentTypes: [.item],
+                      allowsMultipleSelection: !model.profile.usesSpice) { result in
+            defer { spiceUploadContext = nil }
+            guard case .success(let urls) = result else { return }
+            if model.profile.usesSpice {
+                model.sendSelectedSpiceFile(urls, context: spiceUploadContext)
+            } else {
+                model.uploadFiles(urls)
+            }
         }
         .alert("Download Remote File", isPresented: $showingDownloadDialog) {
             TextField("/path/on/remote/computer", text: $downloadPath)
@@ -641,7 +649,10 @@ public struct SessionScreen: View {
             orientation: orientation,
             items: settings.settings.toolbarItems,
             availableLength: availableLength,
-            onUpload: { showingUploadPicker = true },
+            onUpload: {
+                spiceUploadContext = model.spiceUploadContext
+                showingUploadPicker = true
+            },
             onDownload: {
                 downloadPath = ""
                 showingDownloadDialog = true
@@ -826,6 +837,9 @@ public struct SessionScreen: View {
 
     private func uploadStatusText(_ name: String) -> String {
         if let fraction = model.uploadFraction {
+            if model.sendingSpiceFile && fraction >= 1 {
+                return NSLocalizedString("Waiting for guest confirmation…", comment: "SPICE file transfer")
+            }
             return String(
                 format: NSLocalizedString("Sending %@… %lld%%", comment: "Upload progress"),
                 name,
@@ -892,7 +906,7 @@ public struct SessionScreen: View {
 
     #if os(macOS)
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
-        guard model.state.isConnected, model.supportsFileUpload, !model.isObserving else { return false }
+        guard !model.profile.usesSpice, model.state.isConnected, model.supportsFileUpload, !model.isObserving else { return false }
         let fileProviders = providers.filter {
             $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
         }
@@ -934,7 +948,7 @@ public struct SessionScreen: View {
     }
     #else
     private func handleDrop(urls: [URL]) -> Bool {
-        guard model.state.isConnected, model.supportsFileUpload, !model.isObserving, !urls.isEmpty else { return false }
+        guard !model.profile.usesSpice, model.state.isConnected, model.supportsFileUpload, !model.isObserving, !urls.isEmpty else { return false }
         model.uploadFiles(urls)
         return true
     }

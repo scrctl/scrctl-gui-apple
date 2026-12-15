@@ -76,6 +76,54 @@ final class SpiceConnectionTests: XCTestCase {
         }
     }
 
+    func testSpiceAudioIsOptInAndFilePickerConsentIsSessionScoped() async throws {
+        let transport = AgentFixture()
+        let profile = ConnectionProfile(host: "desktop.test", protocolKind: .spice)
+        let model = SessionViewModel(profile: profile, service: transport)
+        model.start()
+        defer { model.stop() }
+        try await waitFor { model.state.isConnected }
+        XCTAssertFalse(model.supportsSpiceAudio)
+        model.setSpiceAudio(true)
+        transport.output.yield(.spiceAudio(available: true, enabled: false))
+        transport.output.yield(.spiceAgent(clipboard: false, resize: false, upload: true))
+        try await waitFor { model.supportsFileUpload }
+        XCTAssertTrue(model.supportsSpiceAudio)
+        XCTAssertFalse(model.spiceAudioEnabled)
+        model.setSpiceAudio(true)
+        try await waitFor { model.spiceAudioEnabled && !model.changingSpiceAudio }
+        model.setSpiceAudio(false)
+        try await waitFor { !model.spiceAudioEnabled && !model.changingSpiceAudio }
+        let audio = await transport.audio
+        XCTAssertEqual(audio, [true, false])
+
+        let file = URL(fileURLWithPath: "/tmp/example.txt")
+        let oldContext = model.spiceUploadContext
+        model.uploadFiles([file]) // VNC drop route must not start a SPICE transfer.
+        model.sendSelectedSpiceFile([file, file], context: oldContext)
+        XCTAssertFalse(model.hasActiveTransfers)
+        model.toggleObserveMode()
+        model.sendSelectedSpiceFile([file], context: model.spiceUploadContext)
+        XCTAssertFalse(model.hasActiveTransfers)
+        model.toggleObserveMode()
+        model.sendSelectedSpiceFile([file], context: oldContext)
+        XCTAssertFalse(model.hasActiveTransfers)
+        model.sendSelectedSpiceFile([file], context: model.spiceUploadContext)
+        try await waitFor { await transport.uploads == 1 }
+        XCTAssertTrue(model.hasActiveTransfers)
+        XCTAssertTrue(model.sentFiles.isEmpty)
+        model.cancelSpiceUpload()
+        try await waitFor { !model.hasActiveTransfers }
+        XCTAssertTrue(model.sentFiles.isEmpty)
+        model.sendSelectedSpiceFile([file], context: model.spiceUploadContext)
+        try await waitFor { model.sentFiles.count == 1 }
+        XCTAssertEqual(model.sentFiles.first?.name, "example.txt")
+        let context = model.spiceUploadContext
+        transport.output.yield(.spiceAgent(clipboard: false, resize: false, upload: false))
+        try await waitFor { !model.supportsFileUpload }
+        XCTAssertNotEqual(model.spiceUploadContext, context)
+    }
+
     func testTemporarySpiceClipboardRequiresExplicitActionAndFreshAgent() async throws {
         let transport = AgentFixture(temporary: true)
         var profile = ConnectionProfile(host: "desktop.test", protocolKind: .spice)
@@ -91,10 +139,10 @@ final class SpiceConnectionTests: XCTestCase {
         model.sendLocalClipboard()
         model.fetchRemoteClipboard()
         XCTAssertFalse(model.clipboardAvailable)
-        transport.output.yield(.spiceAgent(clipboard: true, resize: false))
+        transport.output.yield(.spiceAgent(clipboard: true, resize: false, upload: false))
         transport.output.yield(.clipboardRequest)
         transport.output.yield(.clipboard("unsolicited"))
-        transport.output.yield(.spiceAgent(clipboard: true, resize: true))
+        transport.output.yield(.spiceAgent(clipboard: true, resize: true, upload: false))
         try await waitFor { model.supportsDesktopResize }
         XCTAssertTrue(model.clipboardAvailable)
         XCTAssertFalse(model.canShareClipboard)
@@ -111,10 +159,10 @@ final class SpiceConnectionTests: XCTestCase {
         try await waitFor { local == "远程 🐢" }
         model.fetchRemoteClipboard()
         try await waitFor { await transport.requests == 2 }
-        transport.output.yield(.spiceAgent(clipboard: false, resize: false))
-        transport.output.yield(.spiceAgent(clipboard: true, resize: false))
+        transport.output.yield(.spiceAgent(clipboard: false, resize: false, upload: false))
+        transport.output.yield(.spiceAgent(clipboard: true, resize: false, upload: false))
         transport.output.yield(.clipboard("late reply"))
-        transport.output.yield(.spiceAgent(clipboard: false, resize: false))
+        transport.output.yield(.spiceAgent(clipboard: false, resize: false, upload: false))
         try await waitFor { !model.clipboardAvailable }
         XCTAssertEqual(local, "远程 🐢")
         XCTAssertEqual(reads, 1)
@@ -135,7 +183,7 @@ final class SpiceConnectionTests: XCTestCase {
         model.start()
         defer { model.stop() }
         try await waitFor { model.state.isConnected }
-        transport.output.yield(.spiceAgent(clipboard: true, resize: false))
+        transport.output.yield(.spiceAgent(clipboard: true, resize: false, upload: false))
         try await waitFor { model.clipboardAvailable }
         XCTAssertFalse(model.sharedClipboard)
         model.setClipboardSharing(true)
@@ -168,7 +216,7 @@ final class SpiceConnectionTests: XCTestCase {
         defer { model.stop() }
         try await waitFor { model.state.isConnected }
         XCTAssertEqual(model.resolutionBlock, .spice)
-        transport.output.yield(.spiceAgent(clipboard: true, resize: true))
+        transport.output.yield(.spiceAgent(clipboard: true, resize: true, upload: false))
         try await waitFor { model.resolutionBlock == nil }
         model.resizeDesktop(width: 1280, height: 720)
         try await waitFor { await transport.sizes == [[1280, 720]] }
@@ -184,7 +232,7 @@ final class SpiceConnectionTests: XCTestCase {
         transport.output.yield(.displays([first]))
         try await waitFor { model.resolutionBlock == nil }
         model.showResolutionInput = true
-        transport.output.yield(.spiceAgent(clipboard: true, resize: false))
+        transport.output.yield(.spiceAgent(clipboard: true, resize: false, upload: false))
         try await waitFor { model.resolutionBlock == .spice }
         XCTAssertFalse(model.showResolutionInput)
         XCTAssertTrue(model.clipboardAvailable)
@@ -203,7 +251,7 @@ final class SpiceConnectionTests: XCTestCase {
         model.start()
         defer { model.stop() }
         try await waitFor { model.state.isConnected }
-        transport.output.yield(.spiceAgent(clipboard: true, resize: false))
+        transport.output.yield(.spiceAgent(clipboard: true, resize: false, upload: false))
         try await waitFor { model.clipboardAvailable }
         model.toggleStickyModifier(.control)
         model.type("a中")
@@ -283,6 +331,18 @@ private actor AgentFixture: RemoteSessionProtocol, RemoteSessionService {
     private(set) var requests = 0
     private(set) var sizes: [[UInt16]] = []
     private(set) var keys: [RemoteKey] = []
+    private(set) var uploads = 0
+    private(set) var audio: [Bool] = []
+
+    func setSpiceAudio(_ enabled: Bool) async throws {
+        audio.append(enabled)
+        output.yield(.spiceAudio(available: true, enabled: enabled))
+    }
+
+    func sendSpiceFile(_ file: URL) async throws {
+        uploads += 1
+        if uploads == 1 { try await Task.sleep(for: .seconds(5)) }
+    }
 
     init(temporary: Bool = false, failure: RemoteFailureKind? = nil) {
         usesTemporarySpiceFile = temporary

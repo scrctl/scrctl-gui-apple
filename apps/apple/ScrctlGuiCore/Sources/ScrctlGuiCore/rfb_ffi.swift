@@ -883,6 +883,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
      */
     func beginDragOut(handle: UInt32?) async throws  -> UInt32
     
+    func cancelSpiceUpload(id: UInt32) async throws
+
     func cancelTransfer(handle: UInt32) async throws 
     
     /**
@@ -897,6 +899,10 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     
     func disconnect() async 
     
+    func enableSpiceAudio(enabled: Bool) async throws
+
+    func finishSpiceUpload(id: UInt32) async throws
+
     func frameDiagnostics()  -> FrameDiagnostics?
 
     /**
@@ -910,6 +916,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     func isAppleRemote()  -> Bool
 
     func nextEvent() async  -> SessionEvent?
+
+    func nextSpiceAudio() async  -> SpiceAudioPacket?
     
     func nextTransferHandle()  -> UInt32
     
@@ -984,6 +992,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     
     func startDragOut(handle: UInt32) async throws 
     
+    func startSpiceUpload(id: UInt32, name: String, size: UInt64) async throws
+
     func supportsCurtainMode()  -> Bool
 
     func supportsDesktopResize()  -> Bool
@@ -998,6 +1008,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
      */
     func supportsFileUpload()  -> Bool
 
+    func supportsSpiceAudio()  -> Bool
+
     func uploadComplete(handle: UInt32) async throws 
     
     func uploadData(handle: UInt32, chunk: Data) async throws 
@@ -1007,6 +1019,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     func uploadEntry(handle: UInt32, entry: TransferEntry) async throws 
     
     func uploadSummary(handle: UInt32, totalBytes: UInt64, files: UInt32, directories: UInt32) async throws 
+
+    func writeSpiceUpload(id: UInt32, chunk: Data) async throws
     
 }
 open class RemoteSession: RemoteSessionProtocol, @unchecked Sendable {
@@ -1147,6 +1161,22 @@ open func beginDragOut(handle: UInt32?)async throws  -> UInt32  {
         )
 }
     
+open func cancelSpiceUpload(id: UInt32)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_cancel_spice_upload(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(id)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
 open func cancelTransfer(handle: UInt32)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -1207,6 +1237,38 @@ open func disconnect()async   {
         )
 }
     
+open func enableSpiceAudio(enabled: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_enable_spice_audio(
+                        self.uniffiCloneHandle(),FfiConverterBool.lower(enabled)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
+open func finishSpiceUpload(id: UInt32)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_finish_spice_upload(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(id)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
 open func frameDiagnostics() -> FrameDiagnostics?  {
     return try!  FfiConverterOptionTypeFrameDiagnostics.lift(try! rustCall() {
         uniffiCallStatus in
@@ -1254,6 +1316,23 @@ open func nextEvent()async  -> SessionEvent?  {
             completeFunc: ffi_rfb_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_rfb_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterOptionTypeSessionEvent.lift,
+            errorHandler: nil
+
+        )
+}
+
+open func nextSpiceAudio()async  -> SpiceAudioPacket?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_next_spice_audio(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_rfb_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeSpiceAudioPacket.lift,
             errorHandler: nil
             
         )
@@ -1634,6 +1713,22 @@ open func startDragOut(handle: UInt32)async throws   {
         )
 }
     
+open func startSpiceUpload(id: UInt32, name: String, size: UInt64)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_start_spice_upload(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(id),FfiConverterString.lower(name),FfiConverterUInt64.lower(size)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
 open func supportsCurtainMode() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
@@ -1671,6 +1766,15 @@ open func supportsFileUpload() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_rfb_ffi_fn_method_remotesession_supports_file_upload(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func supportsSpiceAudio() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_remotesession_supports_spice_audio(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -1746,6 +1850,22 @@ open func uploadSummary(handle: UInt32, totalBytes: UInt64, files: UInt32, direc
             rustFutureFunc: {
                 uniffi_rfb_ffi_fn_method_remotesession_upload_summary(
                         self.uniffiCloneHandle(),FfiConverterUInt32.lower(handle),FfiConverterUInt64.lower(totalBytes),FfiConverterUInt32.lower(files),FfiConverterUInt32.lower(directories)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
+open func writeSpiceUpload(id: UInt32, chunk: Data)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_write_spice_upload(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(id),FfiConverterData.lower(chunk)
                 )
             },
             pollFunc: ffi_rfb_ffi_rust_future_poll_void,
@@ -2553,6 +2673,68 @@ public func FfiConverterTypeSessionSize_lower(_ value: SessionSize) -> RustBuffe
 }
 
 
+public struct SpiceAudioPacket: Equatable, Hashable {
+    public var timeMs: UInt32
+    public var sampleRate: UInt32
+    public var channels: UInt8
+    public var pcm: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(timeMs: UInt32, sampleRate: UInt32, channels: UInt8, pcm: Data) {
+        self.timeMs = timeMs
+        self.sampleRate = sampleRate
+        self.channels = channels
+        self.pcm = pcm
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SpiceAudioPacket: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSpiceAudioPacket: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SpiceAudioPacket {
+        return
+            try SpiceAudioPacket(
+                timeMs: FfiConverterUInt32.read(from: &buf),
+                sampleRate: FfiConverterUInt32.read(from: &buf),
+                channels: FfiConverterUInt8.read(from: &buf),
+                pcm: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SpiceAudioPacket, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.timeMs, into: &buf)
+        FfiConverterUInt32.write(value.sampleRate, into: &buf)
+        FfiConverterUInt8.write(value.channels, into: &buf)
+        FfiConverterData.write(value.pcm, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSpiceAudioPacket_lift(_ buf: RustBuffer) throws -> SpiceAudioPacket {
+    return try FfiConverterTypeSpiceAudioPacket.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSpiceAudioPacket_lower(_ value: SpiceAudioPacket) -> RustBuffer {
+    return FfiConverterTypeSpiceAudioPacket.lower(value)
+}
+
+
 public struct TransferEntry: Equatable, Hashable {
     public var kind: TransferEntryKind
     public var name: String
@@ -2820,7 +3002,7 @@ public enum SessionEvent: Equatable, Hashable {
     )
     case cursor(hotspotX: UInt16, hotspotY: UInt16, width: UInt16, height: UInt16, pixels: Data
     )
-    case spiceAgent(clipboard: Bool, resize: Bool
+    case spiceAgent(clipboard: Bool, resize: Bool, upload: Bool
     )
     case spiceMouseMode(absolute: Bool, canAbsolute: Bool, canRelative: Bool
     )
@@ -2887,7 +3069,7 @@ public struct FfiConverterTypeSessionEvent: FfiConverterRustBuffer {
         case 9: return .cursor(hotspotX: try FfiConverterUInt16.read(from: &buf), hotspotY: try FfiConverterUInt16.read(from: &buf), width: try FfiConverterUInt16.read(from: &buf), height: try FfiConverterUInt16.read(from: &buf), pixels: try FfiConverterData.read(from: &buf)
         )
         
-        case 10: return .spiceAgent(clipboard: try FfiConverterBool.read(from: &buf), resize: try FfiConverterBool.read(from: &buf)
+        case 10: return .spiceAgent(clipboard: try FfiConverterBool.read(from: &buf), resize: try FfiConverterBool.read(from: &buf), upload: try FfiConverterBool.read(from: &buf)
         )
         
         case 11: return .spiceMouseMode(absolute: try FfiConverterBool.read(from: &buf), canAbsolute: try FfiConverterBool.read(from: &buf), canRelative: try FfiConverterBool.read(from: &buf)
@@ -2975,10 +3157,11 @@ public struct FfiConverterTypeSessionEvent: FfiConverterRustBuffer {
             FfiConverterData.write(pixels, into: &buf)
             
         
-        case let .spiceAgent(clipboard,resize):
+        case let .spiceAgent(clipboard,resize,upload):
             writeInt(&buf, Int32(10))
             FfiConverterBool.write(clipboard, into: &buf)
             FfiConverterBool.write(resize, into: &buf)
+            FfiConverterBool.write(upload, into: &buf)
 
 
         case let .spiceMouseMode(absolute,canAbsolute,canRelative):
@@ -3720,6 +3903,30 @@ fileprivate struct FfiConverterOptionTypeSessionSize: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeSpiceAudioPacket: FfiConverterRustBuffer {
+    typealias SwiftType = SpiceAudioPacket?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeSpiceAudioPacket.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeSpiceAudioPacket.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeMacSessionTarget: FfiConverterRustBuffer {
     typealias SwiftType = MacSessionTarget?
 
@@ -4099,6 +4306,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_remotesession_begin_drag_out() != 61368) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_cancel_spice_upload() != 50652) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_remotesession_cancel_transfer() != 22553) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4111,6 +4321,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_remotesession_disconnect() != 3357) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_enable_spice_audio() != 27185) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_finish_spice_upload() != 22017) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_remotesession_frame_diagnostics() != 62232) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4121,6 +4337,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_next_event() != 40415) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_next_spice_audio() != 61156) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_next_transfer_handle() != 13031) {
@@ -4195,6 +4414,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_remotesession_start_drag_out() != 1458) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_start_spice_upload() != 60032) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_remotesession_supports_curtain_mode() != 26734) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4205,6 +4427,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_supports_file_upload() != 49819) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_supports_spice_audio() != 53978) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_upload_complete() != 6976) {
@@ -4220,6 +4445,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_upload_summary() != 45751) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_write_spice_upload() != 27436) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_spiceviewerfile_address() != 30167) {

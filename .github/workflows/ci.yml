@@ -114,6 +114,20 @@ jobs:
           git diff --exit-code -- ScrctlGui.xcodeproj
           xcodebuild -project ScrctlGui.xcodeproj -scheme ScrctlGui -configuration Debug -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO SYMROOT="$PWD/build" OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
           python3 ../../scripts/ci/check-ios-sdk.py build/Debug-iphoneos/Scrctl.app
+      - name: Package unsigned iOS test build for development signing
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/test/')
+        working-directory: apps/ios
+        run: |
+          app=build/Debug-iphoneos/Scrctl.app
+          test ! -e "$app/embedded.mobileprovision"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/Scrctl-iOS-test.zip"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/test/')
+        with:
+          name: Scrctl-iOS-test
+          path: ${{ runner.temp }}/Scrctl-iOS-test.zip
+          if-no-files-found: error
+          retention-days: 1
       - name: Package unsigned iOS device build
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         working-directory: apps/ios

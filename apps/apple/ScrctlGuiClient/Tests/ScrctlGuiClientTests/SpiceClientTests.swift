@@ -1,9 +1,58 @@
+import AVFAudio
 import CoreGraphics
 import ScrctlGuiUI
 @testable import ScrctlGuiClient
 import XCTest
 
 final class SpiceClientTests: XCTestCase {
+    func testSpicePCMIsLittleEndianInterleavedAndBounded() throws {
+        let raw = Data([0, 128, 255, 127, 0, 0, 0, 64])
+        let pcm = try XCTUnwrap(SpicePlayback.decode(raw, rate: 48_000, channels: 2))
+        XCTAssertEqual(pcm.frameLength, 2)
+        let channels = try XCTUnwrap(pcm.floatChannelData)
+        XCTAssertEqual(channels[0][0], -1)
+        XCTAssertEqual(channels[1][0], Float(32767) / 32768)
+        XCTAssertEqual(channels[0][1], 0)
+        XCTAssertEqual(channels[1][1], 0.5)
+        XCTAssertNil(SpicePlayback.decode(Data([0]), rate: 48_000, channels: 1))
+        XCTAssertNil(SpicePlayback.decode(raw, rate: 0, channels: 1))
+        XCTAssertNil(SpicePlayback.decode(raw, rate: 48_000, channels: 0))
+        XCTAssertNil(SpicePlayback.decode(Data(count: 4_002), rate: 8_000, channels: 1))
+        var budget = SpicePlayback.Budget()
+        XCTAssertTrue(budget.reserve(12_000, rate: 48_000))
+        XCTAssertFalse(budget.reserve(1, rate: 48_000))
+        budget.release(12_000)
+        for _ in 0..<16 { XCTAssertTrue(budget.reserve(1, rate: 48_000)) }
+        XCTAssertFalse(budget.reserve(1, rate: 48_000))
+    }
+
+    func testSpiceUploadSendsOnlyBasenameAndWaitsForGuest() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("文件.txt")
+        let sink = UploadFixture()
+        try Data(count: 65_537).write(to: file)
+        try await SpiceUpload.send(file, id: 1, to: sink) { _ in }
+        try Data().write(to: file)
+        try await SpiceUpload.send(file, id: 2, to: sink) { _ in }
+        do {
+            try await SpiceUpload.send(file, id: 3, to: sink) { _ in }
+            XCTFail("Unconfirmed transfer reported success")
+        } catch {}
+        let link = folder.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        for invalid in [link, folder] {
+            do {
+                try await SpiceUpload.send(invalid, id: 4, to: sink) { _ in }
+                XCTFail("Expected a regular file")
+            } catch {}
+        }
+        let calls = await sink.calls
+        XCTAssertEqual(calls, ["1 文件.txt 65537", "1 chunk 65536", "1 chunk 1", "1 finish",
+                               "2 文件.txt 0", "2 finish", "3 文件.txt 0", "3 finish", "3 cancel"])
+    }
+
     func testFileCreatesOnlyAnEphemeralProfile() throws {
         let file = "[virt-viewer]\ntype=spice\nhost=desktop.invalid\ntls-port=6301\npassword=sample-secret\n"
         let request = try SpiceFileRequest(contents: Data(file.utf8))
@@ -55,5 +104,22 @@ final class SpiceClientTests: XCTestCase {
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("SPICE"))
         }
+    }
+}
+
+private actor UploadFixture: SpiceUploadSink {
+    private(set) var calls: [String] = []
+    func startSpiceUpload(id: UInt32, name: String, size: UInt64) {
+        calls.append("\(id) \(name) \(size)")
+    }
+    func writeSpiceUpload(id: UInt32, chunk: Data) {
+        calls.append("\(id) chunk \(chunk.count)")
+    }
+    func finishSpiceUpload(id: UInt32) throws {
+        calls.append("\(id) finish")
+        if id == 3 { throw CocoaError(.fileWriteUnknown) }
+    }
+    func cancelSpiceUpload(id: UInt32) {
+        calls.append("\(id) cancel")
     }
 }

@@ -312,7 +312,8 @@ public enum RemoteSessionEvent: Sendable {
     case frameBatch(RemoteFrameBatch)
     case cursor(RemoteCursorShape)
     case spiceMouseMode(absolute: Bool, canAbsolute: Bool, canRelative: Bool)
-    case spiceAgent(clipboard: Bool, resize: Bool)
+    case spiceAgent(clipboard: Bool, resize: Bool, upload: Bool)
+    case spiceAudio(available: Bool, enabled: Bool)
     /// Pointer position reported by the server, normalized to 0...1.
     case pointerPosition(x: Double, y: Double)
     case clipboard(String)
@@ -450,6 +451,8 @@ public protocol RemoteSessionProtocol: Sendable {
     var events: AsyncStream<RemoteSessionEvent> { get }
     func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?) async throws
     func disconnect() async
+    func setSpiceAudio(_ enabled: Bool) async throws
+    func sendSpiceFile(_ file: URL) async throws
     func requestSpiceMouseMode(absolute: Bool) async
     func sendSpiceRelative(mask: UInt8, dx: Int32, dy: Int32, wheel: Int32) async
     func sendPointer(_ event: PointerEvent) async
@@ -492,6 +495,8 @@ public protocol RemoteSessionProtocol: Sendable {
 }
 
 public extension RemoteSessionProtocol {
+    func setSpiceAudio(_ enabled: Bool) async throws { throw RemoteTransferError.unsupported }
+    func sendSpiceFile(_ file: URL) async throws { throw RemoteTransferError.unsupported }
     func requestSpiceMouseMode(absolute: Bool) async {}
     func sendSpiceRelative(mask: UInt8, dx: Int32, dy: Int32, wheel: Int32) async {}
 
