@@ -29,7 +29,7 @@ final class StaticFirstFrameTests: XCTestCase {
         ]
         for (attempt, (metadata, firstRectangle, pixels)) in scenarios.enumerated() {
             if attempt == 0 { model.start() } else { model.reconnect() }
-            let peer = try await Task.detached { try Self.acceptAppleClient(listener) }.value
+            let peer = try await Task.detached { try StaticFirstFrameTests.acceptAppleClient(listener) }.value
             try await Self.expectRequest(peer, incremental: false)
             for rectangles in metadata {
                 try peer.write(contentsOf: Self.update(rectangles))
@@ -70,7 +70,7 @@ final class StaticFirstFrameTests: XCTestCase {
         defer { model.stop() }
 
         model.start()
-        let peer = try await Task.detached { try Self.acceptAppleClient(listener, side: 240) }.value
+        let peer = try await Task.detached { try StaticFirstFrameTests.acceptAppleClient(listener, side: 240) }.value
         defer { try? peer.close() }
         try await Self.expectRequest(peer, incremental: false, side: 240)
         let initial = Self.update([Self.rawRectangle(width: 240, height: 240, pixels: Data(repeating: 255, count: 240 * 240 * 4))])
@@ -120,7 +120,7 @@ final class StaticFirstFrameTests: XCTestCase {
         let connection = Task {
             try await session.connect(profile: profile, password: nil, macSessionChoice: nil)
         }
-        let peer = try await Task.detached { try Self.acceptAppleClient(listener, side: 240) }.value
+        let peer = try await Task.detached { try StaticFirstFrameTests.acceptAppleClient(listener, side: 240) }.value
         defer { try? peer.close() }
         try await connection.value
         try await Self.expectRequest(peer, incremental: false, side: 240)

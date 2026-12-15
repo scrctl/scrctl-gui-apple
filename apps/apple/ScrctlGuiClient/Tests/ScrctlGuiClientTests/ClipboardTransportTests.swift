@@ -28,7 +28,7 @@ final class ClipboardTransportTests: XCTestCase {
     private func exercise(apple: Bool) async throws {
         let listener = try LoopbackListener()
         let server = Task.detached {
-            try listener.accept { peer in try Self.serve(peer, apple: apple) }
+            try listener.accept { peer in try ClipboardTransportTests.serve(peer, apple: apple) }
         }
         let client = UniFfiRemoteSession()
         let profile = ConnectionProfile(
