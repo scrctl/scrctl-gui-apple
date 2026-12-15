@@ -68,6 +68,29 @@ final class HEVCRTPDecoderTests: XCTestCase {
         XCTAssertEqual(CVPixelBufferGetWidth(image), 128)
     }
 
+    func testAppleScreenSharingFieldIsPerPacketNotPerNAL() throws {
+        let decoder = HEVCRTPDecoder(payloadType: 100, ssrc: 7, packetization: .appleScreenSharing)
+        let ap = Data([96, 1, 0, 9]) + aggregate([vps, sps, pps]).dropFirst(2)
+        let first = Data([98, 1, 0x94, 0, 10]) + idr[2..<12]
+        let last = Data([98, 1, 0x54, 0, 10]) + idr.dropFirst(12)
+        XCTAssertNil(try decoder.decode(authenticatedRTP: packet(1, 1, ap, end: false)))
+        XCTAssertNil(try decoder.decode(authenticatedRTP: packet(2, 1, first, end: false)))
+        let frame = try XCTUnwrap(decoder.decode(authenticatedRTP: packet(3, 1, last)))
+        XCTAssertEqual(CVPixelBufferGetWidth(frame), 128)
+        XCTAssertEqual(CVPixelBufferGetHeight(frame), 72)
+    }
+
+    func testAppleRejectsTruncatedFUAndWaitsForRandomAccess() throws {
+        let decoder = HEVCRTPDecoder(payloadType: 100, ssrc: 7, packetization: .appleScreenSharing)
+        let ap = Data([96, 1, 0, 1]) + aggregate([vps, sps, pps]).dropFirst(2)
+        XCTAssertNil(try decoder.decode(authenticatedRTP: packet(1, 1, ap)))
+        let truncated = Data([98, 1, 0x94, 0, 2])
+        XCTAssertNil(try decoder.decode(authenticatedRTP: packet(2, 2, truncated)))
+        let single = Data(idr.prefix(2)) + Data([0, 3]) + idr.dropFirst(2)
+        let image = try XCTUnwrap(decoder.decode(authenticatedRTP: packet(3, 3, single)))
+        XCTAssertEqual(CVPixelBufferGetHeight(image), 72)
+    }
+
     func testDamagedAggregateCannotConfigureDecoder() throws {
         let decoder = HEVCRTPDecoder(payloadType: 100, ssrc: 7)
         let bad = aggregate([vps, sps, pps]) + Data([0, 9, 1])

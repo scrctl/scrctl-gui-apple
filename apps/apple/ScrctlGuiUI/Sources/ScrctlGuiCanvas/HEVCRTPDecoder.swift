@@ -3,9 +3,17 @@ import CoreMedia
 import CoreVideo
 import Foundation
 
-/// Receives one HEVC RTP stream with no decoding-order numbers (RFC 7798).
+/// Receives one HEVC RTP stream in the selected packetization.
 /// The transport must authenticate, decrypt, and order packets before delivery.
 public final class HEVCRTPDecoder {
+    public enum Packetization {
+        case rfc7798
+        /// Remote Desktop uses one extra 16-bit field per payload, including
+        /// each continuation fragment. It does not repeat it between AP units.
+        case appleScreenSharing
+    }
+
+    private let packetization: Packetization
     private var decoder: HEVCSDRDecoder?
     private var format: CMVideoFormatDescription?
     private let inBand: Bool
@@ -27,6 +35,7 @@ public final class HEVCRTPDecoder {
     private static let maxAccessUnitSize = 16 * 1024 * 1024
 
     public init(format: CMVideoFormatDescription, payloadType: UInt8, ssrc: UInt32) throws {
+        packetization = .rfc7798
         inBand = false
         self.format = format
         self.payloadType = payloadType
@@ -36,7 +45,8 @@ public final class HEVCRTPDecoder {
 
     /// Bootstrap a single-layer SDR stream from in-band VPS, SPS and PPS.
     /// Start decoding only on a random-access picture with a complete format.
-    public init(payloadType: UInt8, ssrc: UInt32) {
+    public init(payloadType: UInt8, ssrc: UInt32, packetization: Packetization = .rfc7798) {
+        self.packetization = packetization
         inBand = true
         self.payloadType = payloadType
         self.ssrc = ssrc
@@ -136,12 +146,17 @@ public final class HEVCRTPDecoder {
         let index = payload.startIndex
         let first = payload[index]
         let second = payload[index + 1]
+        let extra = packetization == .appleScreenSharing ? 2 : 0
+        guard payload.count >= 2 + extra else { return false }
         switch (first >> 1) & 0x3f {
         case 0...47:
-            return fragment.isEmpty && appendNAL(payload)
+            guard fragment.isEmpty else { return false }
+            if extra == 0 { return appendNAL(payload) }
+            guard payload.count > 2 + extra else { return false }
+            return appendNAL([first, second] + payload.dropFirst(2 + extra))
         case 48:
             guard fragment.isEmpty else { return false }
-            var cursor = index + 2
+            var cursor = index + 2 + extra
             var count = 0
             while cursor < payload.endIndex {
                 guard payload.endIndex - cursor >= 2 else { return false }
@@ -154,7 +169,7 @@ public final class HEVCRTPDecoder {
             }
             return count >= 2
         case 49:
-            guard payload.count >= 4 else { return false }
+            guard payload.count >= 4 + extra else { return false }
             let header = payload[index + 2]
             let start = header & 0x80 != 0
             let end = header & 0x40 != 0
@@ -169,7 +184,7 @@ public final class HEVCRTPDecoder {
                     return false
                 }
             }
-            let data = payload.dropFirst(3)
+            let data = payload.dropFirst(3 + extra)
             guard fragment.count + data.count <= Self.maxAccessUnitSize - accessUnit.count else {
                 return false
             }
