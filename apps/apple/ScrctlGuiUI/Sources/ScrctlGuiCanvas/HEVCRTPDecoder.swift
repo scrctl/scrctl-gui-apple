@@ -28,7 +28,25 @@ public final class HEVCRTPDecoder {
     private let ssrc: UInt32
 
     private var strips = StripSequence()
-    private var stripImages = [CVPixelBuffer]()
+    private var stripImages = [Int: CVPixelBuffer]()
+    private var dirty = false
+
+    /// The last sparse update may have no following timestamp. Flush on a
+    /// brief idle period, never in the middle of a fragmented picture.
+    public var hasPendingDesktop: Bool { dirty && stripImages.count == 4 && completed }
+
+    public func flushDesktop() -> CVPixelBuffer? {
+        guard hasPendingDesktop else { return nil }
+        dirty = false
+        return compose()
+    }
+
+    private func discardDesktop() {
+        stripImages.removeAll(keepingCapacity: true)
+        dirty = false
+        needsRandomAccess = true
+        timestamp = nil
+    }
     private var pool: CVPixelBufferPool?
 
     private var timestamp: UInt32?
@@ -70,21 +88,28 @@ public final class HEVCRTPDecoder {
             guard lane < 4 else { return nil }
             let last = bytes[1] & 128 != 0
             let step = strips.accept(lane: Int(lane), timestamp: Self.read32(bytes, at: 4),
-                                     sequence: Self.read16(bytes, at: 2), last: last)
-            if step.reset {
-                stripImages.removeAll(keepingCapacity: true)
-                needsRandomAccess = true
-                timestamp = nil
-            }
+                                     sequence: Self.read16(bytes, at: 2), last: last,
+                                     markerOrder: last ? Self.stripOrder(bytes) : nil)
+            if step.reset { discardDesktop() }
             guard step.accept else { return nil }
-            // Four consecutive SSRCs carry one HEVC prediction chain. Each
-            // marker closes one coded picture, not the entire desktop.
-            let image = try decodePicture(bytes, timestamp: step.picture, gap: false)
-            if let image, last, stripImages.count == Int(lane) { stripImages.append(image) }
-            guard last, lane == 3 else { return nil }
-            defer { stripImages.removeAll(keepingCapacity: true) }
-            guard stripImages.count == 4 else { return nil }
-            return compose()
+            let previous = step.newDesktop ? flushDesktop() : nil
+            // The four SSRCs share a prediction chain. Keep unchanged strips
+            // only while both lane sequences and coded picture order agree.
+            do {
+                let image = try decodePicture(bytes, timestamp: step.picture, gap: false)
+                guard last else { return previous }
+                guard let image, CVPixelBufferGetWidth(image) == 3840,
+                      CVPixelBufferGetHeight(image) == 544 else {
+                    discardDesktop()
+                    return previous
+                }
+                stripImages[Int(lane)] = image
+                dirty = true
+                return lane == 3 ? (flushDesktop() ?? previous) : previous
+            } catch {
+                discardDesktop()
+                throw error
+            }
         }
         guard Self.read32(bytes, at: 8) == ssrc else { return nil }
 
@@ -173,7 +198,8 @@ public final class HEVCRTPDecoder {
         defer { CVPixelBufferUnlockBaseAddress(output, []) }
         guard let dest = CVPixelBufferGetBaseAddress(output) else { return nil }
         let dstStride = CVPixelBufferGetBytesPerRow(output)
-        for (i, image) in stripImages.enumerated() {
+        for i in 0..<4 {
+            guard let image = stripImages[i] else { return nil }
             guard CVPixelBufferGetWidth(image) == width, CVPixelBufferGetHeight(image) == 544,
                   CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_32BGRA,
                   CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else { return nil }
@@ -210,6 +236,15 @@ public final class HEVCRTPDecoder {
         }
         guard end - start >= 2 else { return nil }
         return bytes[start..<end]
+    }
+
+    // In mode 7 the 16-bit field on marker packets increases by one
+    // across all lanes, including when the encoder omits unchanged strips.
+    private static func stripOrder(_ bytes: [UInt8]) -> UInt16? {
+        guard let body = payload(bytes) else { return nil }
+        let offset = (body[body.startIndex] >> 1) & 63 == 49 ? 3 : 2
+        guard body.count >= offset + 2 else { return nil }
+        return read16(bytes, at: body.startIndex + offset)
     }
 
     private func appendPayload(_ payload: ArraySlice<UInt8>) -> Bool {
@@ -330,33 +365,39 @@ public final class HEVCRTPDecoder {
     }
 }
 
-/// Ordered relay only. Each strip has its own RTP sequence counter.
-/// After damage, restart only at the top of a new desktop frame.
+/// Ordered relay only. Sparse desktops have increasing (not necessarily
+/// consecutive) lanes. A missing whole picture still breaks marker order.
 struct StripSequence {
     private var next = [UInt16?](repeating: nil, count: 4)
     private var timestamp: UInt32?
-    private var expected = 0
+    private var activeLane: Int?
+    private var lastLane = -1
     private var picture: UInt32 = 0
-    private var broken = false
+    private var nextOrder: UInt16?
 
-    mutating func accept(lane: Int, timestamp ts: UInt32, sequence: UInt16, last: Bool)
-        -> (accept: Bool, reset: Bool, picture: UInt32) {
+    mutating func accept(lane: Int, timestamp ts: UInt32, sequence: UInt16,
+                         last: Bool, markerOrder: UInt16?)
+        -> (accept: Bool, reset: Bool, picture: UInt32, newDesktop: Bool) {
         let gap = next[lane].map { $0 != sequence } ?? false
         next[lane] = sequence &+ 1
-        var reset = gap
-        if timestamp != ts {
-            reset = reset || (timestamp != nil && expected != 4)
+        let changed = timestamp != ts
+        let interrupted = activeLane.map { changed || $0 != lane } ?? false
+        let inPicture = activeLane == lane && !changed
+        if changed {
             timestamp = ts
-            expected = 0
-            broken = false
-        } else if gap { broken = true }
-        if broken || expected != lane {
-            broken = true
-            return (false, true, picture)
+            lastLane = -1
         }
+        let invalid = lane <= lastLane || (gap && inPicture) || (last && markerOrder == nil)
+        var reset = gap || interrupted || invalid
+        activeLane = last ? nil : lane
         let current = picture
-        if last { expected += 1; picture &+= 1 }
-        return (true, reset, current)
+        if last {
+            if let nextOrder, markerOrder != nextOrder { reset = true }
+            nextOrder = markerOrder.map { $0 &+ 1 }
+            lastLane = lane
+            picture &+= 1
+        }
+        return (!invalid, reset, current, changed)
     }
 }
 #endif

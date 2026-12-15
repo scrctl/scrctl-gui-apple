@@ -117,6 +117,13 @@ private func consumeVideo(_ pipe: FileHandle, size mode: String, to frames: Asyn
         let (width, height) = mode == "4k" ? (3840, 2160) : mode == "1080p" ? (1920, 1080) : (1280, 720)
         var incomplete = 0
         while !Task.isCancelled {
+            if decoder.hasPendingDesktop {
+                var descriptor = pollfd(fd: pipe.fileDescriptor, events: Int16(POLLIN), revents: 0)
+                if poll(&descriptor, 1, 24) == 0, let pixel = decoder.flushDesktop() {
+                    incomplete = 0
+                    if case .terminated = frames.yield(DecodedPicture(pixel: pixel)) { return }
+                }
+            }
             let count = try next(2)
             let size = Int(count[0]) << 8 | Int(count[1])
             guard size >= 12 else { return }

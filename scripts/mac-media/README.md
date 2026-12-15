@@ -176,7 +176,23 @@ Repeat with `1080p` and `4k` sequentially. Check the decoder exit status,
 the four reference bars, changes of frame number, final Metal readback
 and display restoration. A cross-host test does not report draw-to-upload
 latency because the two monotonic clocks have different origins. At 4K,
-four RTP markers are needed for one full upload.
+one marker closes a coded strip. After all four strips are available,
+the server may omit unchanged strips. Run `source-pattern 4k --sparse`
+on the server with the same `--playback 4k` viewer to exercise this.
+The GUI also flushes the last pending desktop after 24 ms of pipe
+inactivity if there is no following timestamp. A sequence discontinuity
+invalidates the strip cache and requires random access again.
+
+In a 30 s two-Mac SDR run, the sparse animation produced 1,790 texture
+uploads from 3,884 markers, with 1,756 different serials. The full-height
+animation produced 1,642 uploads and 1,642 serials from 6,570 markers.
+Both had zero decoder input sequence gaps, zero decode errors and four
+correct reference bars. Intervals of 100 ms or more between serial
+changes occurred 44 times for sparse content and never for the full
+pattern. These are upload timings, not physical presentation timings.
+A static input panel without serials previously stalled at six uploads
+in 88 ms. With sparse reuse it reached 1,241 uploads spanning 29.826 s.
+That panel cannot satisfy the numbered animation check.
 
 ### Development GUI
 

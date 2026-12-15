@@ -129,25 +129,41 @@ final class HEVCRTPDecoderTests: XCTestCase {
         XCTAssertEqual(bytes[1079 * snapshot.bytesPerRow], 255)
     }
 
-    func testStripSequenceRejectsMixedFramesAndGaps() {
+    func testSparseDesktopPreservesPredictionAcrossWrap() {
         var order = StripSequence()
         for lane in 0..<4 {
-            let step = order.accept(lane: lane, timestamp: 42, sequence: .max, last: true)
+            let step = order.accept(lane: lane, timestamp: 42, sequence: .max, last: true,
+                                    markerOrder: 65532 + UInt16(lane))
             XCTAssertTrue(step.accept)
             XCTAssertFalse(step.reset)
+            XCTAssertEqual(step.newDesktop, lane == 0)
             XCTAssertEqual(step.picture, UInt32(lane))
         }
-        XCTAssertTrue(order.accept(lane: 0, timestamp: 43, sequence: 0, last: true).accept)
-        let lost = order.accept(lane: 2, timestamp: 43, sequence: 0, last: true)
+        let onlyTop = order.accept(lane: 0, timestamp: 43, sequence: 0, last: true, markerOrder: 0)
+        XCTAssertTrue(onlyTop.accept && onlyTop.newDesktop && !onlyTop.reset)
+        let middle = order.accept(lane: 1, timestamp: 44, sequence: 0, last: false, markerOrder: nil)
+        XCTAssertTrue(middle.accept && middle.newDesktop && !middle.reset)
+        let end = order.accept(lane: 1, timestamp: 44, sequence: 1, last: true, markerOrder: 1)
+        XCTAssertTrue(end.accept && !end.newDesktop && !end.reset)
+        XCTAssertEqual(middle.picture, end.picture)
+        let bottom = order.accept(lane: 3, timestamp: 44, sequence: 0, last: true, markerOrder: 2)
+        XCTAssertTrue(bottom.accept && !bottom.reset)
+        let missing = order.accept(lane: 0, timestamp: 45, sequence: 1, last: true, markerOrder: 4)
+        XCTAssertTrue(missing.reset)
+    }
+
+    func testStripSequenceRejectsMixedFragmentsAndGaps() {
+        var order = StripSequence()
+        XCTAssertTrue(order.accept(lane: 0, timestamp: 1, sequence: 1, last: false, markerOrder: nil).accept)
+        let lost = order.accept(lane: 0, timestamp: 1, sequence: 3, last: true, markerOrder: 0)
         XCTAssertFalse(lost.accept)
         XCTAssertTrue(lost.reset)
-        XCTAssertFalse(order.accept(lane: 3, timestamp: 43, sequence: 0, last: true).accept)
-        XCTAssertTrue(order.accept(lane: 0, timestamp: 44, sequence: 1, last: false).accept)
-        XCTAssertFalse(order.accept(lane: 0, timestamp: 44, sequence: 3, last: true).accept)
-        XCTAssertFalse(order.accept(lane: 1, timestamp: 45, sequence: 1, last: true).accept)
-        for lane in 0..<4 {
-            XCTAssertTrue(order.accept(lane: lane, timestamp: 46, sequence: [4,2,1,1][lane], last: true).accept)
-        }
+        XCTAssertTrue(order.accept(lane: 2, timestamp: 2, sequence: 1, last: false, markerOrder: nil).accept)
+        XCTAssertTrue(order.accept(lane: 3, timestamp: 2, sequence: 1, last: true, markerOrder: 1).reset)
+        XCTAssertFalse(order.accept(lane: 1, timestamp: 2, sequence: 1, last: true, markerOrder: 2).accept)
+        XCTAssertTrue(order.accept(lane: 1, timestamp: 3, sequence: 2, last: false, markerOrder: nil).accept)
+        XCTAssertTrue(order.accept(lane: 1, timestamp: 4, sequence: 3, last: true, markerOrder: 3).reset)
+        XCTAssertFalse(order.accept(lane: 0, timestamp: 5, sequence: 4, last: true, markerOrder: nil).accept)
     }
 
     func testDamagedAggregateCannotConfigureDecoder() throws {

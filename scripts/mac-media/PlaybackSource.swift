@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 private final class Pattern: NSView {
+    private let sparse = CommandLine.arguments.contains("--sparse")
     private(set) var serial: UInt16 = 0
     override func draw(_ dirtyRect: NSRect) {
         serial &+= 1
@@ -10,7 +11,8 @@ private final class Pattern: NSView {
         bounds.fill()
         NSColor.systemTeal.setFill()
         let offset = Int(serial) * 9 % Int(bounds.width)
-        NSRect(x: offset, y: 0, width: 150, height: Int(bounds.height)).fill()
+        NSRect(x: offset, y: sparse ? Int(bounds.midY) - 75 : 0, width: 150,
+               height: sparse ? 150 : Int(bounds.height)).fill()
         NSColor.white.setFill()
         for i in 0..<4 {
             NSRect(x: 10, y: Int(bounds.height) - 104 - i * Int(bounds.height) / 4, width: 32, height: 8).fill()
