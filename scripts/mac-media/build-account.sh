@@ -68,7 +68,7 @@ cat > "$app/Contents/Info.plist" <<'END'
 </dict></plist>
 END
 xcrun swiftc -parse-as-library -swift-version 6 -target arm64-apple-macos15.0 \
-    -O -module-cache-path "$out/modules" LocalAccount.swift "$tmp/HelperHashes.swift" -o "$bin/LocalAccount"
+    -O -module-cache-path "${SCRCTL_MODULE_CACHE:-$out/modules}" LocalAccount.swift "$tmp/HelperHashes.swift" -o "$bin/LocalAccount"
 if [[ "$stage" == --all ]]; then
     finish_app
     "$bin/LocalAccount" --verify-bundle

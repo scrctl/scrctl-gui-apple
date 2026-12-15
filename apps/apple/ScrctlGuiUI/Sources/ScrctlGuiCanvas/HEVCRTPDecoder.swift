@@ -11,6 +11,7 @@ public final class HEVCRTPDecoder {
         /// Remote Desktop uses one extra 16-bit field per payload, including
         /// each continuation fragment. It does not repeat it between AP units.
         case appleScreenSharing
+        case fourStrips4K
     }
 
     private let packetization: Packetization
@@ -25,6 +26,10 @@ public final class HEVCRTPDecoder {
     private var randomAccess = false
     private let payloadType: UInt8
     private let ssrc: UInt32
+
+    private var strips = StripSequence()
+    private var stripImages = [CVPixelBuffer]()
+    private var pool: CVPixelBufferPool?
 
     private var timestamp: UInt32?
     private var nextSequence: UInt16?
@@ -59,7 +64,29 @@ public final class HEVCRTPDecoder {
     public func decode(authenticatedRTP datagram: Data) throws -> CVPixelBuffer? {
         let bytes = [UInt8](datagram)
         guard bytes.count >= 12, bytes[0] >> 6 == 2, bytes[1] & 0x7f == payloadType,
-              Self.read32(bytes, at: 8) == ssrc else { return nil }
+              bytes.count <= 65_535 else { return nil }
+        if packetization == .fourStrips4K {
+            let lane = Self.read32(bytes, at: 8) &- ssrc
+            guard lane < 4 else { return nil }
+            let last = bytes[1] & 128 != 0
+            let step = strips.accept(lane: Int(lane), timestamp: Self.read32(bytes, at: 4),
+                                     sequence: Self.read16(bytes, at: 2), last: last)
+            if step.reset {
+                stripImages.removeAll(keepingCapacity: true)
+                needsRandomAccess = true
+                timestamp = nil
+            }
+            guard step.accept else { return nil }
+            // Four consecutive SSRCs carry one HEVC prediction chain. Each
+            // marker closes one coded picture, not the entire desktop.
+            let image = try decodePicture(bytes, timestamp: step.picture, gap: false)
+            if let image, last, stripImages.count == Int(lane) { stripImages.append(image) }
+            guard last, lane == 3 else { return nil }
+            defer { stripImages.removeAll(keepingCapacity: true) }
+            guard stripImages.count == 4 else { return nil }
+            return compose()
+        }
+        guard Self.read32(bytes, at: 8) == ssrc else { return nil }
 
         let sequence = Self.read16(bytes, at: 2)
         let packetTimestamp = Self.read32(bytes, at: 4)
@@ -73,10 +100,17 @@ public final class HEVCRTPDecoder {
         }
         nextSequence = sequence &+ 1
 
+        return try decodePicture(bytes, timestamp: packetTimestamp, gap: gap)
+    }
+
+    private func decodePicture(_ bytes: [UInt8], timestamp packetTimestamp: UInt32, gap: Bool) throws -> CVPixelBuffer? {
         if inBand && (gap || (timestamp != nil && timestamp != packetTimestamp && !completed)) {
             needsRandomAccess = true
         }
-        if timestamp != packetTimestamp {
+        // A gap before the first packet of a *new* picture does not
+        // damage a complete IDR. Mid-picture gaps still discard the unit.
+        let newPicture = timestamp != packetTimestamp
+        if newPicture {
             pending.removeAll(keepingCapacity: true)
             hasPicture = false
             randomAccess = false
@@ -87,7 +121,7 @@ public final class HEVCRTPDecoder {
             fragment.removeAll(keepingCapacity: true)
         }
         guard !damaged, !completed else { return nil }
-        guard !gap, let payload = Self.payload(bytes), appendPayload(payload) else {
+        guard !gap || (inBand && newPicture), let payload = Self.payload(bytes), appendPayload(payload) else {
             damaged = true
             needsRandomAccess = true
             return nil
@@ -126,6 +160,42 @@ public final class HEVCRTPDecoder {
         }
     }
 
+    private func compose() -> CVPixelBuffer? {
+        let width = 3840, height = 2160
+        if pool == nil {
+            let attrs = [kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height,
+                         kCVPixelBufferPixelFormatTypeKey: Int(kCVPixelFormatType_32BGRA)] as CFDictionary
+            guard CVPixelBufferPoolCreate(nil, nil, attrs, &pool) == kCVReturnSuccess else { return nil }
+        }
+        var output: CVPixelBuffer?
+        guard let pool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &output) == kCVReturnSuccess,
+              let output, CVPixelBufferLockBaseAddress(output, []) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(output, []) }
+        guard let dest = CVPixelBufferGetBaseAddress(output) else { return nil }
+        let dstStride = CVPixelBufferGetBytesPerRow(output)
+        for (i, image) in stripImages.enumerated() {
+            guard CVPixelBufferGetWidth(image) == width, CVPixelBufferGetHeight(image) == 544,
+                  CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_32BGRA,
+                  CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else { return nil }
+            defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+            guard let src = CVPixelBufferGetBaseAddress(image) else { return nil }
+            let srcStride = CVPixelBufferGetBytesPerRow(image)
+            // The first three strips use all 544 lines. Only the bottom
+            // strip has padding. Cropping every strip would shift the seams.
+            let origin = i * 544
+            let rows = min(544, height - origin)
+            let target = dest.advanced(by: origin * dstStride)
+            if srcStride == dstStride && dstStride == width * 4 {
+                target.copyMemory(from: src, byteCount: rows * dstStride)
+            } else {
+                for row in 0..<rows {
+                    target.advanced(by: row * dstStride).copyMemory(from: src.advanced(by: row * srcStride), byteCount: width * 4)
+                }
+            }
+        }
+        return output
+    }
+
     private static func payload(_ bytes: [UInt8]) -> ArraySlice<UInt8>? {
         var start = 12 + Int(bytes[0] & 0x0f) * 4
         var end = bytes.count
@@ -146,7 +216,7 @@ public final class HEVCRTPDecoder {
         let index = payload.startIndex
         let first = payload[index]
         let second = payload[index + 1]
-        let extra = packetization == .appleScreenSharing ? 2 : 0
+        let extra = packetization == .rfc7798 ? 0 : 2
         guard payload.count >= 2 + extra else { return false }
         switch (first >> 1) & 0x3f {
         case 0...47:
@@ -211,6 +281,9 @@ public final class HEVCRTPDecoder {
                 return true
             }
             if kind < 32 && !hasPicture {
+                // first_slice_segment_in_pic_flag. A missing first slice
+                // must never make the remaining IDR slices look complete.
+                guard nal.count >= 3, nal[nal.index(nal.startIndex, offsetBy: 2)] & 0x80 != 0 else { return false }
                 hasPicture = true
                 randomAccess = (16...21).contains(kind)
             }
@@ -254,6 +327,36 @@ public final class HEVCRTPDecoder {
 
     private static func read32(_ bytes: [UInt8], at offset: Int) -> UInt32 {
         UInt32(read16(bytes, at: offset)) << 16 | UInt32(read16(bytes, at: offset + 2))
+    }
+}
+
+/// Ordered relay only. Each strip has its own RTP sequence counter.
+/// After damage, restart only at the top of a new desktop frame.
+struct StripSequence {
+    private var next = [UInt16?](repeating: nil, count: 4)
+    private var timestamp: UInt32?
+    private var expected = 0
+    private var picture: UInt32 = 0
+    private var broken = false
+
+    mutating func accept(lane: Int, timestamp ts: UInt32, sequence: UInt16, last: Bool)
+        -> (accept: Bool, reset: Bool, picture: UInt32) {
+        let gap = next[lane].map { $0 != sequence } ?? false
+        next[lane] = sequence &+ 1
+        var reset = gap
+        if timestamp != ts {
+            reset = reset || (timestamp != nil && expected != 4)
+            timestamp = ts
+            expected = 0
+            broken = false
+        } else if gap { broken = true }
+        if broken || expected != lane {
+            broken = true
+            return (false, true, picture)
+        }
+        let current = picture
+        if last { expected += 1; picture &+= 1 }
+        return (true, reset, current)
     }
 }
 #endif

@@ -1,7 +1,7 @@
 #if os(macOS)
 import CoreVideo
 import Metal
-import ScrctlGuiCanvas
+@testable import ScrctlGuiCanvas
 import XCTest
 
 final class HEVCRTPDecoderTests: XCTestCase {
@@ -89,6 +89,41 @@ final class HEVCRTPDecoderTests: XCTestCase {
         let single = Data(idr.prefix(2)) + Data([0, 3]) + idr.dropFirst(2)
         let image = try XCTUnwrap(decoder.decode(authenticatedRTP: packet(3, 3, single)))
         XCTAssertEqual(CVPixelBufferGetHeight(image), 72)
+    }
+
+    func testLossBeforeIDRAndWithinPicture() throws {
+        let decoder = HEVCRTPDecoder(payloadType: 100, ssrc: 7)
+        let frame = aggregate([vps, sps, pps, idr])
+        XCTAssertNotNil(try decoder.decode(authenticatedRTP: packet(1, 1, frame)))
+        XCTAssertNotNil(try decoder.decode(authenticatedRTP: packet(3, 3, frame)))
+        let start = Data([98, 1, 0x94]) + idr.dropFirst(2).prefix(6)
+        XCTAssertNil(try decoder.decode(authenticatedRTP: packet(4, 4, start, end: false)))
+        XCTAssertNil(try decoder.decode(authenticatedRTP: packet(6, 4, idr)))
+        var laterSlice = idr
+        laterSlice[2] &= 0x7f
+        XCTAssertNil(try decoder.decode(authenticatedRTP: packet(8, 5, laterSlice)))
+        XCTAssertNotNil(try decoder.decode(authenticatedRTP: packet(9, 6, idr)))
+    }
+
+    func testStripSequenceRejectsMixedFramesAndGaps() {
+        var order = StripSequence()
+        for lane in 0..<4 {
+            let step = order.accept(lane: lane, timestamp: 42, sequence: .max, last: true)
+            XCTAssertTrue(step.accept)
+            XCTAssertFalse(step.reset)
+            XCTAssertEqual(step.picture, UInt32(lane))
+        }
+        XCTAssertTrue(order.accept(lane: 0, timestamp: 43, sequence: 0, last: true).accept)
+        let lost = order.accept(lane: 2, timestamp: 43, sequence: 0, last: true)
+        XCTAssertFalse(lost.accept)
+        XCTAssertTrue(lost.reset)
+        XCTAssertFalse(order.accept(lane: 3, timestamp: 43, sequence: 0, last: true).accept)
+        XCTAssertTrue(order.accept(lane: 0, timestamp: 44, sequence: 1, last: false).accept)
+        XCTAssertFalse(order.accept(lane: 0, timestamp: 44, sequence: 3, last: true).accept)
+        XCTAssertFalse(order.accept(lane: 1, timestamp: 45, sequence: 1, last: true).accept)
+        for lane in 0..<4 {
+            XCTAssertTrue(order.accept(lane: lane, timestamp: 46, sequence: [4,2,1,1][lane], last: true).accept)
+        }
     }
 
     func testDamagedAggregateCannotConfigureDecoder() throws {

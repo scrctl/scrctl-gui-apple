@@ -160,14 +160,15 @@ public final class RemoteCanvasRenderer {
     #if os(macOS)
     /// Uploads the decoder's BGRA output with its native row stride.
     @discardableResult
-    public func updateFullFrame(pixelBuffer: CVPixelBuffer) -> Bool {
+    public func updateFullFrame(pixelBuffer: CVPixelBuffer, visibleHeight: Int? = nil) -> Bool {
         guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA,
               CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly) == kCVReturnSuccess
         else { return false }
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
 
         let width = CVPixelBufferGetWidth(pixelBuffer)
-        let height = CVPixelBufferGetHeight(pixelBuffer)
+        let height = visibleHeight ?? CVPixelBufferGetHeight(pixelBuffer)
+        guard height > 0, height <= CVPixelBufferGetHeight(pixelBuffer) else { return false }
         let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
         guard let base = CVPixelBufferGetBaseAddress(pixelBuffer),
               let texture = makeTextureIfNeeded(width: width, height: height)

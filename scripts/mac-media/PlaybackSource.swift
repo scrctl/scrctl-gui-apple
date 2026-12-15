@@ -9,12 +9,16 @@ private final class Pattern: NSView {
         NSColor(calibratedWhite: 0.15, alpha: 1).setFill()
         bounds.fill()
         NSColor.systemTeal.setFill()
-        let offset = Int(serial) * 9 % 1280
-        NSRect(x: offset, y: 0, width: 150, height: 720).fill()
+        let offset = Int(serial) * 9 % Int(bounds.width)
+        NSRect(x: offset, y: 0, width: 150, height: Int(bounds.height)).fill()
+        NSColor.white.setFill()
+        for i in 0..<4 {
+            NSRect(x: 10, y: Int(bounds.height) - 104 - i * Int(bounds.height) / 4, width: 32, height: 8).fill()
+        }
         for i in 0..<PlaybackMarker.cells {
             (bits & (1 << i) == 0 ? NSColor.black : .white).setFill()
-            let x = PlaybackMarker.left + i * PlaybackMarker.size
-            NSRect(x: x, y: 328, width: PlaybackMarker.size, height: 64).fill()
+            let x = PlaybackMarker.left(Int(bounds.width)) + i * PlaybackMarker.size
+            NSRect(x: x, y: Int(bounds.midY) - 32, width: PlaybackMarker.size, height: 64).fill()
         }
     }
 }
@@ -22,6 +26,7 @@ private final class Pattern: NSView {
 @main
 private struct Source {
     @MainActor static func main() {
+        let (width,height) = PlaybackMarker.dimensions(CommandLine.arguments.dropFirst().first)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let start = PlaybackMarker.milliseconds
@@ -32,7 +37,7 @@ private struct Source {
             MainActor.assumeIsolated {
                 let now = PlaybackMarker.milliseconds
                 let screen = NSScreen.screens.first {
-                    $0.frame.size == CGSize(width: 1280, height: 720) && $0.backingScaleFactor == 1
+                    $0.frame.size == CGSize(width: width, height: height) && $0.backingScaleFactor == 1
                 }
                 if panel == nil, let screen {
                     let win = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],

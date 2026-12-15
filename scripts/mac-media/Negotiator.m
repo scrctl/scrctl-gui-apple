@@ -36,7 +36,7 @@ static NSData *readBlob(void) {
     return fread(data.mutableBytes, data.length, 1, stdin) == 1 ? data : nil;
 }
 
-static int negotiate(BOOL local) {
+static int negotiate(BOOL local, BOOL tiled) {
     void *av = dlopen("/System/Library/PrivateFrameworks/AVConference.framework/AVConference",
                       RTLD_LOCAL | RTLD_NOW);
     if (!av) return 2;
@@ -56,7 +56,7 @@ static int negotiate(BOOL local) {
     NSData *offers[2] = {nil, nil};
     for (int i = 0; i < 2; i++) {
         NSError *error = nil;
-        clients[i] = [[cls alloc] initWithMode:(i ? 5 : 8) options:options[i] error:&error];
+        clients[i] = [[cls alloc] initWithMode:(i ? (tiled ? 7 : 5) : 8) options:options[i] error:&error];
         offers[i] = clients[i].offer;
         if (![offers[i] isKindOfClass:NSData.class] || !offers[i].length) return 3;
         if (!local && !writeBlob(offers[i])) return 4;
@@ -82,12 +82,12 @@ static int negotiate(BOOL local) {
             NSNumber *tiles = [video valueForKey:@"tilesPerFrame"];
             fprintf(stderr, "video tiles=%lu fps=%ld\n", tiles.unsignedLongValue,
                     (long)[[video valueForKey:@"framerate"] integerValue]);
-            if (tiles.unsignedIntegerValue != 1) return 8;
+            if (tiles.unsignedIntegerValue != (tiled ? 4 : 1)) return 8;
         }
         if (!local && i) {
             uint32_t source = htonl(ssrc.unsignedIntValue);
             if (fwrite(&source, sizeof(source), 1, stdout) != 1 ||
-                fputc(pt.intValue, stdout) == EOF || fflush(stdout)) return 4;
+                fputc(pt.intValue | (tiled ? 128 : 0), stdout) == EOF || fflush(stdout)) return 4;
         }
     }
     return 0;
@@ -95,11 +95,11 @@ static int negotiate(BOOL local) {
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        if (argc != 2 || (strcmp(argv[1], "--self-test") && strcmp(argv[1], "--pipe"))) return 1;
+        if (argc != 2 || (strcmp(argv[1], "--self-test") && strcmp(argv[1], "--pipe") && strcmp(argv[1], "--tiles"))) return 1;
         signal(SIGPIPE, SIG_IGN);
         alarm(45);
         @try {
-            return negotiate(!strcmp(argv[1], "--self-test"));
+            return negotiate(!strcmp(argv[1], "--self-test"), !strcmp(argv[1], "--tiles"));
         } @catch (NSException *exception) {
             fprintf(stderr, "incompatible AVConference API\n");
             return 7;

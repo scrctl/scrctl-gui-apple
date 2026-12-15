@@ -19,12 +19,17 @@ guard let metadata = readBytes(5) else { exit(2) }
 let source = metadata.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
 // The single-tile and tiled modes may differ. Keep independent state and
 // accept only a complete decoded random access picture, never a partial tile.
-let formats: [HEVCRTPDecoder.Packetization] = [.rfc7798, .appleScreenSharing]
-let decoders = formats.map { HEVCRTPDecoder(payloadType: metadata[4], ssrc: source, packetization: $0) }
+let formats: [HEVCRTPDecoder.Packetization] = metadata[4] & 128 != 0 ? [.fourStrips4K] : [.rfc7798, .appleScreenSharing]
+let decoders = formats.map { HEVCRTPDecoder(payloadType: metadata[4] & 127, ssrc: source, packetization: $0) }
+let size = CommandLine.arguments.dropFirst(2).first
+let (width,height) = PlaybackMarker.dimensions(size)
 var stats = PlaybackStats()
+stats.activeHeight = height
+stats.sameClock = size == nil || size == "local"
 var selected: Int?
 var renderer: RemoteCanvasRenderer?
 var packets = 0
+var unmatched = Set<String>()
 while let length = readBytes(2) {
     let size = (Int(length[0]) << 8) | Int(length[1])
     guard size >= 12, let packet = readBytes(size) else { exit(2) }
@@ -36,8 +41,14 @@ while let length = readBytes(2) {
             guard let pixel = try decoder.decode(authenticatedRTP: packet) else { continue }
             let ready = DispatchTime.now().uptimeNanoseconds
             let w = CVPixelBufferGetWidth(pixel)
-            let h = CVPixelBufferGetHeight(pixel)
-            guard (w == 1280 && h == 720) || (CommandLine.arguments.contains("--fixture") && w == 128 && h == 72) else { exit(4) }
+            let coded = CVPixelBufferGetHeight(pixel)
+            let h = (coded == 1088 && height == 1080 && w == 1920) ? 1080 : coded
+            guard (w == width && h == height) || (CommandLine.arguments.contains("--fixture") && w == 128 && h == 72) else {
+                let info = "decoded \(w)x\(h) expected \(width)x\(height)"
+                if unmatched.insert(info).inserted { report(info) }
+                if selected != nil || unmatched.count > 4 || packets > 600 { exit(4) }
+                continue
+            }
             let first = selected == nil
             if first {
                 let hw = decoder.hardwareAccelerated.map { String($0) } ?? "unknown"
@@ -47,7 +58,7 @@ while let length = readBytes(2) {
                 selected = i
             }
             let uploadStart = DispatchTime.now().uptimeNanoseconds
-            guard let renderer, renderer.updateFullFrame(pixelBuffer: pixel) else { exit(6) }
+            guard let renderer, renderer.updateFullFrame(pixelBuffer: pixel, visibleHeight: h) else { exit(6) }
             if playback {
                 stats.decoded(pixel, started: start, ready: ready, uploadStart: uploadStart,
                               uploaded: DispatchTime.now().uptimeNanoseconds)
@@ -64,6 +75,6 @@ while let length = readBytes(2) {
         }
     }
 }
-guard playback, stats.finish(), let image = renderer?.snapshot(), image.width == 1280,
-      image.height == 720 else { exit(1) }
-report("playback final Metal readback 1280x720")
+guard playback, stats.finish(), let image = renderer?.snapshot(), image.width == width,
+      image.height == height else { exit(1) }
+report("playback final Metal readback \(width)x\(height)")
