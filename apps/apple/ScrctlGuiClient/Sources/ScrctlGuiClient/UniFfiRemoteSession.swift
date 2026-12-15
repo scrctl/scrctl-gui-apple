@@ -125,7 +125,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     private var sendingSpiceFile = false
     private var audioTask: Task<Void, Never>?
     private var playback: SpicePlayback?
-    private var spiceMultipleDisplays = false
+    private var spiceLayoutAllowsResize = true
     private var spiceRegion: SpiceDisplayRegion?
     private var spiceCursorPosition: (x: UInt16, y: UInt16)?
     private var spiceCursorShape: RemoteCursorShape?
@@ -674,7 +674,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     }
 
     private func canResizeSpiceDesktop(_ session: ScrctlGuiCore.RemoteSession) -> Bool {
-        spiceResize && !spiceMultipleDisplays && session.supportsDesktopResize()
+        spiceResize && spiceLayoutAllowsResize && session.supportsDesktopResize()
     }
 
     private func publishDesktopSupport(_ session: ScrctlGuiCore.RemoteSession) {
@@ -1587,8 +1587,8 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))
 
         case .desktopLayout(let width, let height, let screens):
-            // Count the actual layout before filtering screens the canvas cannot render.
-            if isSpice { spiceMultipleDisplays = screens.count > 1 }
+            // Before a layout the agent decides. Check the raw heads before canvas filtering.
+            if isSpice { spiceLayoutAllowsResize = screens.count == 1 && screens.first?.id == 0 }
             publishDesktopSupport(session)
             #if DEBUG
             if CanvasPresentation.isEnabled, !receivedDesktopLayout {

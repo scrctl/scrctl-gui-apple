@@ -13,6 +13,7 @@ enum ResolutionBlock: String {
     case offline = "Not connected"
     case observing = "View-only mode"
     case spice = "Requires SPICE guest agent resize support"
+    case spiceLayout = "Requires SPICE display 0 as the only active display"
     case apple = "Unavailable with Mac Screen Sharing"
     case multiple = "Requires a single display"
     case unknown = "Server support unconfirmed"
@@ -24,7 +25,10 @@ extension SessionViewModel {
         guard state.isConnected else { return .offline }
         if isObserving { return .observing }
         guard supportsDesktopResize else {
-            if profile.usesSpice { return displays.count > 1 ? .multiple : .spice }
+            if profile.usesSpice {
+                if displays.count > 1 { return .multiple }
+                return spiceLayoutAllowsResize ? .spice : .spiceLayout
+            }
             if isAppleRemote { return .apple }
             return displays.count > 1 ? .multiple : .unknown
         }
@@ -36,7 +40,8 @@ struct DesktopResolutionMenu: View {
     let model: SessionViewModel
 
     var body: some View {
-        if let block = model.resolutionBlock {
+        if let block = model.resolutionBlock,
+           !(block == .busy && model.profile.usesSpice && model.followsWindowSize) {
             let reason = NSLocalizedString(block.rawValue, comment: "Remote resolution unavailable")
             #if os(macOS)
             // A native menu item has a single title. Keep the explanation visible without hovering.
@@ -66,6 +71,7 @@ struct DesktopResolutionMenu: View {
             if let size = model.serverSize {
                 Text(verbatim: "\(Int(size.width)) × \(Int(size.height))")
             }
+            if model.resizingDesktop { Text("Resizing…") }
             Button("Keep Current Resolution") { model.keepDesktopSize() }
             Toggle("Fit Remote Desktop to Window", isOn: Binding(
                 get: { model.followsWindowSize },
@@ -78,11 +84,13 @@ struct DesktopResolutionMenu: View {
                     model.resizeDesktop(width: width, height: height)
                 }
             }
+            .disabled(model.resizingDesktop)
             Button("Custom Resolution…") {
                 model.resolutionWidth = String(Int(model.serverSize?.width ?? 1280))
                 model.resolutionHeight = String(Int(model.serverSize?.height ?? 720))
                 model.showResolutionInput = true
             }
+            .disabled(model.resizingDesktop)
         } label: {
             Label("Remote Resolution", systemImage: "rectangle.inset.filled")
         }

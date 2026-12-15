@@ -574,6 +574,7 @@
 "Send or fetch clipboard text" = "发送或获取剪贴板文本";
 "Unavailable with Mac Screen Sharing" = "Mac 屏幕共享暂不支持";
 "Requires a single display" = "仅支持单屏桌面";
+"Requires SPICE display 0 as the only active display" = "仅在单独启用 SPICE 显示器 0 时可用";
 "Server support unconfirmed" = "尚未确认服务器支持";
 "Resizing…" = "正在调整…";
 "Keep Current Resolution" = "保持当前分辨率";

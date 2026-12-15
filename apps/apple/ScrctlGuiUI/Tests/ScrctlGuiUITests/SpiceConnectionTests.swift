@@ -322,13 +322,22 @@ final class SpiceConnectionTests: XCTestCase {
         model.resizeDesktop(width: 1280, height: 720)
         try await waitFor { await transport.sizes == [[1280, 720]] }
         try await waitFor { !model.resizingDesktop }
-        let first = RemoteDisplay(id: 1, name: "A", width: 800, height: 600)
+        let first = RemoteDisplay(id: 0, name: "A", width: 800, height: 600)
         let second = RemoteDisplay(id: 2, name: "B", width: 800, height: 600)
         model.followWindowSize()
         XCTAssertTrue(model.followsWindowSize)
         transport.output.yield(.displays([first, second]))
         try await waitFor { model.resolutionBlock == .multiple }
         XCTAssertFalse(model.followsWindowSize)
+        model.resizeDesktop(width: 1024, height: 768)
+        transport.output.yield(.displays([second]))
+        try await waitFor { model.resolutionBlock == .spiceLayout }
+        model.followWindowSize()
+        XCTAssertFalse(model.followsWindowSize)
+        model.resizeDesktop(width: 1024, height: 768)
+        transport.output.yield(.displays([]))
+        try await waitFor { model.displays.isEmpty }
+        XCTAssertEqual(model.resolutionBlock, .spiceLayout)
         model.resizeDesktop(width: 1024, height: 768)
         transport.output.yield(.displays([first]))
         try await waitFor { model.resolutionBlock == nil }
@@ -342,6 +351,80 @@ final class SpiceConnectionTests: XCTestCase {
         XCTAssertEqual(model.resolutionBlock, .observing)
         let sizes = await transport.sizes
         XCTAssertEqual(sizes, [[1280, 720]])
+    }
+
+    func testProxmoxFollowCoalescesWindowChangesBeforeAndDuringARequest() async throws {
+        let transport = AgentFixture()
+        let model = SessionViewModel(profile: proxmoxProfile(), service: transport)
+        model.start()
+        defer { model.stop() }
+        try await waitFor { model.state.isConnected }
+        transport.output.yield(.spiceAgent(clipboard: false, resize: true, upload: false))
+        try await waitFor { model.supportsDesktopResize }
+
+        func window(_ width: CGFloat, _ height: CGFloat) {
+            model.scheduleViewportUpdate(in: CGSize(width: width, height: height), screenPixelWidth: width * 2)
+        }
+        await transport.holdNextResize()
+        window(800, 600)
+        model.followWindowSize()
+        window(900, 650)
+        window(1000, 700)
+        try await waitFor { await transport.sizes == [[1000, 700]] }
+        window(1200, 750)
+        window(1280, 800)
+        transport.output.yield(.framebufferSize(width: 1000, height: 700))
+        try await waitFor { model.serverSize == CGSize(width: 1000, height: 700) }
+        await transport.replyToResize(true)
+        try await waitFor { await transport.sizes == [[1000, 700], [1280, 800]] }
+        try await waitFor { !model.resizingDesktop }
+
+        window(1366, 768)
+        model.handleScenePhase(.background)
+        window(1440, 900)
+        try await Task.sleep(for: .milliseconds(550))
+        let hidden = await transport.sizes
+        XCTAssertEqual(hidden, [[1000, 700], [1280, 800]])
+        model.handleScenePhase(.active)
+        try await waitFor { await transport.sizes == [[1000, 700], [1280, 800], [1440, 900]] }
+    }
+
+    func testSpiceStopFollowingDiscardsPendingWindowAndLateReply() async throws {
+        let transport = AgentFixture()
+        let profile = ConnectionProfile(host: "desktop.test", protocolKind: .spice)
+        let model = SessionViewModel(profile: profile, service: transport)
+        model.start()
+        defer { model.stop() }
+        try await waitFor { model.state.isConnected }
+        transport.output.yield(.spiceAgent(clipboard: false, resize: true, upload: false))
+        try await waitFor { model.supportsDesktopResize }
+        await transport.holdNextResize()
+        model.scheduleViewportUpdate(in: CGSize(width: 1000, height: 700), screenPixelWidth: 2000)
+        model.followWindowSize()
+        try await waitFor { await transport.sizes == [[1000, 700]] }
+        model.scheduleViewportUpdate(in: CGSize(width: 1200, height: 800), screenPixelWidth: 2400)
+        model.keepDesktopSize()
+        XCTAssertFalse(model.resizingDesktop)
+        XCTAssertFalse(model.followsWindowSize)
+        await transport.replyToResize(true)
+        transport.output.yield(.framebufferSize(width: 1000, height: 700))
+        model.handleScenePhase(.inactive)
+        model.handleScenePhase(.active)
+        try await Task.sleep(for: .milliseconds(550))
+        let stopped = await transport.sizes
+        XCTAssertEqual(stopped, [[1000, 700]])
+
+        // A late refusal from the previous request must not stop a new follow operation.
+        await transport.holdNextResize()
+        model.followWindowSize()
+        try await waitFor { await transport.sizes == [[1000, 700], [1200, 800]] }
+        model.keepDesktopSize()
+        model.scheduleViewportUpdate(in: CGSize(width: 1280, height: 800), screenPixelWidth: 2560)
+        model.followWindowSize()
+        await transport.replyToResize(false)
+        try await waitFor { await transport.sizes == [[1000, 700], [1200, 800], [1280, 800]] }
+        XCTAssertTrue(model.followsWindowSize)
+        XCTAssertNil(model.clipboardMessage)
     }
 
     func testSpiceRejectsUnmappableInputBeforeSendingAnyPart() async throws {
@@ -450,6 +533,8 @@ private actor AgentFixture: RemoteSessionProtocol, RemoteSessionService {
     private(set) var toggles: [Bool] = []
     private(set) var requests = 0
     private(set) var sizes: [[UInt16]] = []
+    private var holdResize = false
+    private var resizeReply: CheckedContinuation<Bool, Never>?
     private(set) var keys: [RemoteKey] = []
     private(set) var uploads = 0
     private(set) var audio: [Bool] = []
@@ -475,7 +560,10 @@ private actor AgentFixture: RemoteSessionProtocol, RemoteSessionService {
         if let failure { throw RemoteSessionFailure(kind: failure, reason: "fixture") }
         output.yield(.state(.connected))
     }
-    func disconnect() { output.finish() }
+    func disconnect() {
+        replyToResize(false)
+        output.finish()
+    }
     func sendPointer(_ event: PointerEvent) {}
     func sendKey(_ event: RemoteKeyEvent) { keys.append(event.key) }
     func sendClipboard(_ text: String, automatic: Bool) {
@@ -485,9 +573,16 @@ private actor AgentFixture: RemoteSessionProtocol, RemoteSessionService {
     func requestClipboard() -> Bool { requests += 1; return true }
     func setObserveMode(_ observing: Bool) {}
     func selectDisplay(_ id: Int?) {}
+    func holdNextResize() { holdResize = true }
+    func replyToResize(_ accepted: Bool) {
+        resizeReply?.resume(returning: accepted)
+        resizeReply = nil
+    }
     func setDesktopSize(width: UInt16, height: UInt16) async throws -> Bool {
         sizes.append([width, height])
-        return true
+        guard holdResize else { return true }
+        holdResize = false
+        return await withCheckedContinuation { resizeReply = $0 }
     }
 }
 

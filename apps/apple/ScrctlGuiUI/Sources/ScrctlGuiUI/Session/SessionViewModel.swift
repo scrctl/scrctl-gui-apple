@@ -123,6 +123,7 @@ public final class SessionViewModel {
     public private(set) var sharedClipboard: Bool
     private var spiceClipboard = false
     private var spiceResize = false
+    private(set) var spiceLayoutAllowsResize = true
     var clipboardAvailable: Bool {
         !profile.usesSpice || (spiceClipboard && state.isConnected && !isObserving)
     }
@@ -415,7 +416,16 @@ public final class SessionViewModel {
     /// Scene phase hook. A suspended app can return with a socket that never
     /// reports an error, which would leave the last frame on screen forever.
     public func handleScenePhase(_ phase: ScenePhase) {
+        let wasActive = sceneIsActive
         sceneIsActive = phase == .active
+        if profile.usesSpice, wasActive != sceneIsActive, followsWindowSize {
+            // The scene can change while debouncing or awaiting the guest's reply.
+            if sceneIsActive {
+                scheduleDesktopResize(canvasSize)
+            } else {
+                invalidateResizeRequest()
+            }
+        }
         if !sceneIsActive {
             cancelClipboardFetch()
             cancelKeyboardTyping()
@@ -781,7 +791,11 @@ public final class SessionViewModel {
                 scheduleCurrentViewport()
             }
             displays = list
-            if profile.usesSpice { updateSpiceResizeSupport() }
+            if profile.usesSpice {
+                // An explicitly empty layout differs from not having received a layout yet.
+                spiceLayoutAllowsResize = list.count == 1 && list.first?.id == 0
+                updateSpiceResizeSupport()
+            }
             // Some transports report a single display before the first frame.
             if serverSize == nil, list.count == 1, let display = list.first {
                 serverSize = CGSize(width: display.width, height: display.height)
@@ -2095,7 +2109,6 @@ public final class SessionViewModel {
         if profile.usesSpice {
             resetClipboard()
             invalidateSpiceUpload()
-            if isObserving { cancelDesktopResize() }
         }
         if isObserving {
             stopRecentering()
@@ -2139,49 +2152,66 @@ public final class SessionViewModel {
     }
 
     private func updateSpiceResizeSupport() {
-        supportsDesktopResize = spiceResize && displays.count <= 1
+        supportsDesktopResize = spiceResize && spiceLayoutAllowsResize
         if !supportsDesktopResize { cancelDesktopResize() }
     }
 
-    private func cancelDesktopResize() {
+    private func invalidateResizeRequest() {
+        resizeTask?.cancel()
+        resizeTask = nil
         resizingDesktop = false
-        keepDesktopSize()
+        pendingWindowSize = nil
+    }
+
+    private func cancelDesktopResize() {
+        showResolutionInput = false
+        followsWindowSize = false
+        invalidateResizeRequest()
     }
 
     func keepDesktopSize() {
-        showResolutionInput = false
-        followsWindowSize = false
-        pendingWindowSize = nil
-        if !resizingDesktop {
-            resizeTask?.cancel()
-            resizeTask = nil
+        // VNC must drain an outstanding SetDesktopSize reply. SPICE can cancel
+        // its waiter, independently of any already sent guest configuration.
+        if !profile.usesSpice && resizingDesktop {
+            showResolutionInput = false
+            followsWindowSize = false
+            pendingWindowSize = nil
+            return
         }
+        cancelDesktopResize()
     }
 
     func followWindowSize() {
-        guard !isObserving, supportsDesktopResize else { return }
+        guard state.isConnected, !isObserving, supportsDesktopResize, !resizingDesktop else { return }
         followsWindowSize = true
         scheduleDesktopResize(canvasSize)
     }
 
     private func scheduleDesktopResize(_ size: CGSize) {
-        guard size.width > 0, size.height > 0 else { return }
-        pendingWindowSize = size
+        if !resizingDesktop {
+            resizeTask?.cancel()
+            resizeTask = nil
+        }
+        guard (!profile.usesSpice || sceneIsActive), size.width.isFinite, size.height.isFinite,
+              size.width > 0, size.height > 0 else {
+            pendingWindowSize = nil
+            return
+        }
+        // Use logical points, independent of local pinch zoom and screen pixel density.
+        pendingWindowSize = CGSize(width: min(4096, max(320, size.width.rounded())),
+                                   height: min(4096, max(200, size.height.rounded())))
         guard !resizingDesktop else { return }
-        resizeTask?.cancel()
         resizeTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
-            guard let self, self.followsWindowSize, let target = self.pendingWindowSize else { return }
+            guard let self, !Task.isCancelled, self.followsWindowSize, let target = self.pendingWindowSize else { return }
             pendingWindowSize = nil
-            // Fit using logical window points, independent of local pinch zoom.
-            let w = min(4096, max(320, Int(target.width.rounded())))
-            let h = min(4096, max(200, Int(target.height.rounded())))
-            resizeDesktop(width: w, height: h, automatic: true)
+            resizeDesktop(width: Int(target.width), height: Int(target.height), automatic: true)
         }
     }
 
     func resizeDesktop(width: Int, height: Int, automatic: Bool = false) {
         guard state.isConnected, !isObserving, supportsDesktopResize, !resizingDesktop,
+              !profile.usesSpice || sceneIsActive,
               let session, DesktopResolution.valid(width, height) else { return }
         if !automatic { keepDesktopSize() }
         guard serverSize != CGSize(width: width, height: height) else { return }
@@ -2191,10 +2221,13 @@ public final class SessionViewModel {
             let accepted = try? await session.setDesktopSize(width: UInt16(width), height: UInt16(height))
             guard !Task.isCancelled, let self else { return }
             self.resizingDesktop = false
+            resizeTask = nil
+            let target = pendingWindowSize
+            pendingWindowSize = nil
             if accepted != true {
                 keepDesktopSize()
                 showMessage(NSLocalizedString("The server did not confirm the requested resolution.", comment: "VNC"))
-            } else if followsWindowSize, let target = pendingWindowSize {
+            } else if followsWindowSize, let target, target != CGSize(width: width, height: height) {
                 scheduleDesktopResize(target)
             }
         }
@@ -2240,6 +2273,7 @@ public final class SessionViewModel {
         pendingDisplayRestore = nil
         selectedDisplayID = nil
         displays = []
+        spiceLayoutAllowsResize = true
     }
 
     private func reconcileDisplaySelection() {
