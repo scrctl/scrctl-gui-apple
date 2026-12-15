@@ -305,7 +305,7 @@ public final class SessionViewModel {
     // MARK: - Lifecycle
 
     public func start(store: ConnectionStore? = nil) {
-        guard !needsFreshSpiceFile, credentialChallenge == nil, eventTask == nil, connectTask == nil else { return }
+        guard !temporarySpiceFileUsed, credentialChallenge == nil, eventTask == nil, connectTask == nil else { return }
         if let store {
             self.store = store
             #if os(iOS)
@@ -331,7 +331,12 @@ public final class SessionViewModel {
         isKeyboardActive = false
         reconnectTask?.cancel()
         reconnectTask = nil
-        endTransport()
+        if temporarySpiceFileUsed, !state.isTerminal {
+            // A scene that reappears with this model must not display a stale live session.
+            endTemporarySpiceFile(.closed, reason: nil)
+        } else {
+            endTransport()
+        }
         PlatformScreen.setIdleTimerDisabled(false, for: idleTimerOwner)
     }
 
@@ -379,8 +384,12 @@ public final class SessionViewModel {
         isKeyboardActive = false
         reconnectTask?.cancel()
         reconnectTask = nil
-        state = .disconnected(reason: NSLocalizedString("Disconnected", comment: "Session state"))
-        endTransport()
+        if temporarySpiceFileUsed {
+            endTemporarySpiceFile(.closed, reason: nil)
+        } else {
+            state = .disconnected(reason: NSLocalizedString("Disconnected", comment: "Session state"))
+            endTransport()
+        }
     }
 
     @ObservationIgnored private var selectedMacSession: MacSessionChoice?
@@ -402,10 +411,12 @@ public final class SessionViewModel {
         beginSession(isReconnect: false)
     }
 
-    private var needsFreshSpiceFile = false
+    // Core takes the viewer endpoint before network I/O. The same request cannot
+    // be reused after any connection attempt, including a failed handshake.
+    private var temporarySpiceFileUsed = false
 
     public var canReconnect: Bool {
-        !needsFreshSpiceFile && credentialChallenge == nil && !needsMacSessionChoice && state.isTerminal
+        !temporarySpiceFileUsed && credentialChallenge == nil && !needsMacSessionChoice && state.isTerminal
     }
 
     public func reconnect() {
@@ -582,7 +593,8 @@ public final class SessionViewModel {
     }
 
     private func beginSession(isReconnect: Bool) {
-        guard !isStopping, session == nil else { return }
+        guard !isStopping, !temporarySpiceFileUsed, session == nil else { return }
+        temporarySpiceFileUsed = service.usesTemporarySpiceFile
         let session = service.makeSession()
         self.session = session
         resetDisplaySelection()
@@ -1000,25 +1012,30 @@ public final class SessionViewModel {
         }
     }
 
-    private func requireFreshSpiceFile(_ kind: RemoteFailureKind, opening: Bool) -> Bool {
-        // A closed handshake may indicate a one-use ticket. A dropped active
-        // connection can still be retried under the normal reconnect policy.
-        guard service.usesTemporarySpiceFile,
-              kind == .authenticationFailed || kind == .missingPassword || (opening && kind == .closed)
-        else { return false }
-        needsFreshSpiceFile = true
-        let message = NSLocalizedString(
-            "The SPICE ticket may have expired. Download a fresh .vv file and open it again.",
-            comment: "Temporary SPICE authentication failed"
-        )
+    private func endTemporarySpiceFile(_ kind: RemoteFailureKind, reason: String?) {
+        let message: String
+        switch kind {
+        case .authenticationFailed, .missingPassword, .missingUsername:
+            message = NSLocalizedString(
+                "The SPICE ticket may have expired. Download a fresh .vv file and open it again.",
+                comment: "Temporary SPICE authentication failed"
+            )
+        default:
+            let detail = SessionFailureText.localized(kind, reason: reason ?? "")
+            let reopen = NSLocalizedString("To reconnect, open a fresh .vv file.", comment: "Temporary SPICE session ended")
+            message = detail.isEmpty ? reopen : detail + "\n" + reopen
+        }
         failureMessage = message
         state = .disconnected(reason: message, kind: kind)
         endTransport()
-        return true
     }
 
     private func handleRemoteClose(reason: String?, kind: RemoteFailureKind) {
-        guard !isStopping, !requireFreshSpiceFile(kind, opening: false) else { return }
+        guard !isStopping else { return }
+        if temporarySpiceFileUsed {
+            endTemporarySpiceFile(kind, reason: reason)
+            return
+        }
         if challengeIfNeeded(kind) { return }
         endTransport()
         if let reason, !reason.isEmpty {
@@ -1028,7 +1045,7 @@ public final class SessionViewModel {
     }
 
     private func scheduleReconnect() {
-        guard !isStopping, session == nil, selectedMacSession != .guest,
+        guard !isStopping, !temporarySpiceFileUsed, session == nil, selectedMacSession != .guest,
               profile.controls.autoReconnect, reconnectAttempts < 3 else { return }
         let attempt = reconnectAttempts + 1
         state = .reconnecting(attempt: attempt)
@@ -1049,9 +1066,11 @@ public final class SessionViewModel {
 
     private func handleTransportFailure(_ error: Error, isReconnect: Bool) {
         let failure = error as? RemoteSessionFailure
-        if let failure, requireFreshSpiceFile(failure.kind, opening: true) || challengeIfNeeded(failure.kind) {
+        if temporarySpiceFileUsed {
+            endTemporarySpiceFile(failure?.kind ?? .unknown, reason: failure?.reason ?? error.localizedDescription)
             return
         }
+        if let failure, challengeIfNeeded(failure.kind) { return }
         let localized = failure.map {
             SessionFailureText.localized($0.kind, reason: $0.reason)
         } ?? error.localizedDescription

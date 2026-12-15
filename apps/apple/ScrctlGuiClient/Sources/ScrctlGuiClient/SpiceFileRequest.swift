@@ -17,7 +17,7 @@ public struct SpiceFileRequest: Identifiable, Sendable {
             name: parsed.proxied() ? "Proxmox SPICE" : "SPICE",
             host: parsed.address(), protocolKind: .spice,
             spiceTLSPort: Int(parsed.port()), platform: .generic,
-            controls: ControlPreferences(sharedClipboard: false)
+            controls: ControlPreferences(sharedClipboard: false, autoReconnect: false)
         )
     }
 

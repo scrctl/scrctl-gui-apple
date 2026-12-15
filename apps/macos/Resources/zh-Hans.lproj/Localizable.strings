@@ -619,6 +619,7 @@
 "Only open trusted files. This connection will not be saved." = "请确认文件来源可信。本次连接不会保存到连接库。";
 "Cannot open SPICE file" = "无法打开 SPICE 文件";
 "Choose a valid TLS SPICE .vv file up to 256 KB." = "请选择不超过 256 KB 且支持 TLS 的 SPICE .vv 文件。";
+"To reconnect, open a fresh .vv file." = "如需重新连接，请打开新的 .vv 文件。";
 "The SPICE ticket may have expired. Download a fresh .vv file and open it again." = "SPICE 票据可能已过期。请重新下载 .vv 文件并打开。";
 "The SPICE ticket was rejected or may have expired. Enter a new ticket." = "SPICE 票据被拒绝或可能已过期。请输入新票据。";
 "SPICE cannot type this text. Use Send Local Clipboard instead." = "SPICE 无法通过键盘输入这段文本。请使用“发送本地剪贴板”。";

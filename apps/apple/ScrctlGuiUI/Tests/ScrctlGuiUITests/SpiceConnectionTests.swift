@@ -469,22 +469,89 @@ final class SpiceConnectionTests: XCTestCase {
         }
     }
 
-    func testSpiceTicketFailureDoesNotReplayTemporaryCredentials() async throws {
-        for kind in [RemoteFailureKind.authenticationFailed, .closed, .network] {
+    func testTemporarySpiceFileNeverReplaysAfterAnOpeningFailure() async throws {
+        for kind in [RemoteFailureKind.authenticationFailed, .closed, .network, .connectionRefused, .unknown] {
             let transport = AgentFixture(temporary: true, failure: kind)
             let profile = ConnectionProfile(host: "desktop.test", protocolKind: .spice)
             let model = SessionViewModel(profile: profile, service: transport)
             model.start()
             defer { model.stop() }
             try await waitFor { model.state.isTerminal }
-            XCTAssertEqual(model.canReconnect, kind == .network)
+            XCTAssertFalse(model.canReconnect)
             XCTAssertNil(model.credentialChallenge)
-            if kind != .network {
-                XCTAssertTrue(model.failureMessage?.contains(".vv") == true)
-                model.reconnect()
-                model.start() // A scene can reappear with the same expired file.
-                XCTAssertTrue(model.state.isTerminal)
+            let message = try XCTUnwrap(model.failureMessage)
+            XCTAssertTrue(message.contains(".vv"))
+            if kind != .authenticationFailed {
+                XCTAssertTrue(message.contains(SessionFailureText.localized(kind, reason: "fixture")))
             }
+            model.reconnect()
+            model.start()
+            XCTAssertTrue(model.state.isTerminal)
+            let attempts = await transport.connectAttempts
+            XCTAssertEqual(attempts, 1)
+        }
+    }
+
+    func testTemporarySpiceFileCannotReconnectAfterRemoteCloseOrSceneRestart() async throws {
+        for kind in [RemoteFailureKind.closed, .network, .authenticationFailed] {
+            let transport = AgentFixture(temporary: true)
+            // Even if the profile requests reconnect, the viewer has already been consumed.
+            let profile = ConnectionProfile(host: "desktop.test", protocolKind: .spice,
+                                            controls: ControlPreferences(autoReconnect: true))
+            let model = SessionViewModel(profile: profile, service: transport)
+            model.start()
+            defer { model.stop() }
+            try await waitFor { model.state.isConnected }
+            model.handleScenePhase(.background)
+            transport.output.yield(.state(.disconnected(reason: nil, kind: kind)))
+            try await waitFor { !model.state.isConnected }
+            XCTAssertTrue(model.state.isTerminal)
+            XCTAssertFalse(model.canReconnect)
+            XCTAssertNil(model.credentialChallenge)
+            let message = try XCTUnwrap(model.failureMessage)
+            XCTAssertTrue(message.contains(".vv"))
+            if kind != .authenticationFailed {
+                XCTAssertTrue(message.contains(SessionFailureText.localized(kind, reason: "")))
+            }
+            model.handleScenePhase(.active)
+            model.reconnect()
+            model.stop()
+            model.start()
+            XCTAssertTrue(model.state.isTerminal)
+            XCTAssertEqual(model.failureMessage, message)
+            let attempts = await transport.connectAttempts
+            XCTAssertEqual(attempts, 1)
+        }
+    }
+
+    func testTemporarySpiceFileStaysClosedAfterLocalStop() async throws {
+        for disconnect in [false, true] {
+            let transport = AgentFixture(temporary: true)
+            let profile = ConnectionProfile(host: "desktop.test", protocolKind: .spice)
+            let model = SessionViewModel(profile: profile, service: transport)
+            model.start()
+            try await waitFor { model.state.isConnected }
+            if disconnect { model.disconnect() }
+            model.stop()
+            model.start()
+            XCTAssertTrue(model.state.isTerminal)
+            XCTAssertFalse(model.canReconnect)
+            XCTAssertTrue(model.failureMessage?.contains(".vv") == true)
+            let attempts = await transport.connectAttempts
+            XCTAssertEqual(attempts, 1)
+        }
+    }
+
+    func testSavedSpiceAndProxmoxRetainTheirReconnectAndCredentialFlows() async throws {
+        for profile in [proxmoxProfile(), ConnectionProfile(host: "desktop.test", protocolKind: .spice)] {
+            let transport = AgentFixture()
+            let model = SessionViewModel(profile: profile, service: transport)
+            model.start()
+            defer { model.stop() }
+            try await waitFor { model.state.isConnected }
+            transport.output.yield(.state(.disconnected(reason: nil, kind: .network)))
+            try await waitFor { !model.state.isConnected }
+            XCTAssertEqual(model.state, .reconnecting(attempt: 1))
         }
         let saved = SessionViewModel(profile: ConnectionProfile(host: "desktop.test", protocolKind: .spice),
                                      service: AgentFixture(failure: .authenticationFailed))
@@ -528,6 +595,7 @@ private actor AgentFixture: RemoteSessionProtocol, RemoteSessionService {
     let (events, output) = AsyncStream<RemoteSessionEvent>.makeStream()
     nonisolated let usesTemporarySpiceFile: Bool
     private let failure: RemoteFailureKind?
+    private(set) var connectAttempts = 0
     private(set) var manual: [String] = []
     private(set) var automatic: [String] = []
     private(set) var toggles: [Bool] = []
@@ -556,6 +624,7 @@ private actor AgentFixture: RemoteSessionProtocol, RemoteSessionService {
 
     nonisolated func makeSession() -> any RemoteSessionProtocol { self }
     func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?) throws {
+        connectAttempts += 1
         if usesTemporarySpiceFile { XCTAssertFalse(profile.controls.sharedClipboard) }
         if let failure { throw RemoteSessionFailure(kind: failure, reason: "fixture") }
         output.yield(.state(.connected))

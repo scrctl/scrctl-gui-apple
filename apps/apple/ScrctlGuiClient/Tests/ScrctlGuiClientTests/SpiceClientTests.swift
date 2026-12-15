@@ -119,6 +119,7 @@ final class SpiceClientTests: XCTestCase {
         try data.write(to: file)
         let request = try SpiceFileRequest.read(file)
         XCTAssertEqual(request.profile.host, "vm.invalid")
+        XCTAssertFalse(request.profile.controls.autoReconnect)
         XCTAssertNotEqual(request.id, try SpiceFileRequest.read(file).id)
         XCTAssertThrowsError(try SpiceFileRequest.read(URL(string: "https://vm.invalid/test.vv")!))
         let link = directory.appendingPathComponent("link.vv")
