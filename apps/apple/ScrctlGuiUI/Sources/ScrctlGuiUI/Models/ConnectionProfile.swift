@@ -162,7 +162,7 @@ public enum ConnectionQuality: String, Codable, CaseIterable, Identifiable, Send
 }
 
 public enum DesktopProtocol: String, Codable, Sendable {
-    case vnc, spice
+    case vnc, spice, proxmox
 }
 
 /// A saved remote computer.
@@ -175,6 +175,10 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     public var protocolKind: DesktopProtocol?
     public var spiceTLSPort: Int?
     public var spiceCAPEM: String?
+    /// Only persistent PVE metadata. The API login and console ticket never enter the library.
+    public var proxmoxPort: Int?
+    public var proxmoxVMID: UInt32?
+    public var proxmoxFingerprint: String?
     public var disconnectAction: DisconnectAction?
     public var platform: RemoteOS
     public var section: LibrarySection
@@ -268,8 +272,12 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
 
     // MARK: - Derived values
 
-    public var usesSpice: Bool { protocolKind == .spice }
-    public var connectionPort: Int { usesSpice ? (spiceTLSPort ?? 5901) : port }
+    public var usesProxmox: Bool { protocolKind == .proxmox }
+    public var usesSpice: Bool { protocolKind == .spice || usesProxmox }
+    public var connectionPort: Int {
+        if usesProxmox { return proxmoxPort ?? 8006 }
+        return usesSpice ? (spiceTLSPort ?? 5901) : port
+    }
     public var normalizedSpiceCA: String? {
         guard let pem = spiceCAPEM?.trimmingCharacters(in: .whitespacesAndNewlines), !pem.isEmpty else { return nil }
         return pem
@@ -307,6 +315,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
             && !trimmedHost.isEmpty
             && (1...65535).contains(connectionPort)
             && (usesSpice ? !hasTunnel && spiceCAIsValid : sshIsValid)
+            && (!usesProxmox || (ProxmoxAccount(self) != nil && (proxmoxVMID ?? 0) > 0))
     }
 
     public var sshIsValid: Bool {
@@ -337,6 +346,10 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     }
 
     public var endpoint: String {
+        if usesProxmox {
+            let vm = proxmoxVMID.map { " · VM \($0)" } ?? ""
+            return "Proxmox VE · \(host):\(connectionPort)\(vm)"
+        }
         if usesSpice { return "SPICE TLS · \(host):\(connectionPort)" }
         return port == 5900 ? host : "\(host):\(port)"
     }
@@ -356,7 +369,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     }
 
     public var searchIndex: String {
-        "\(name) \(host) \(username) \(section.title)".lowercased()
+        "\(name) \(host) \(username) \(section.title) \(usesProxmox ? endpoint : "")".lowercased()
     }
 
     /// Returns a trimmed copy with a valid port, ready to persist.
@@ -366,7 +379,14 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         copy.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
         copy.username = username.trimmingCharacters(in: .whitespacesAndNewlines)
         copy.port = min(max(port, 1), 65535)
-        copy.spiceCAPEM = usesSpice ? normalizedSpiceCA : nil
+        copy.spiceCAPEM = protocolKind == .spice ? normalizedSpiceCA : nil
+        if usesProxmox {
+            copy.proxmoxPort = connectionPort
+            copy.spiceTLSPort = nil
+            copy.authentication = .none
+        } else {
+            copy.clearProxmoxTarget()
+        }
         if !usesSpice { copy.controls.spiceSharedClipboard = nil }
         if var ssh = copy.ssh {
             ssh.host = ssh.host.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -385,6 +405,12 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
             copy.openVpnConfig = trimmed.isEmpty ? nil : trimmed
         }
         return copy
+    }
+
+    mutating func clearProxmoxTarget() {
+        proxmoxPort = nil
+        proxmoxVMID = nil
+        proxmoxFingerprint = nil
     }
 
     public static func draft(

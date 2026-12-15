@@ -202,7 +202,7 @@ public struct SessionScreen: View {
             if let challenge = presentedChallenge {
                 CredentialPrompt(
                     endpoint: model.profile.endpoint, challenge: challenge, isSpice: model.profile.usesSpice,
-                    isConnecting: model.credentialChallenge == nil,
+                    isProxmox: model.profile.usesProxmox, isConnecting: model.credentialChallenge == nil,
                     isAwaitingMacPermission: model.isAwaitingMacPermission,
                     username: model.loginUsername, remember: model.rememberLogin,
                     onConnect: model.submitCredentials,

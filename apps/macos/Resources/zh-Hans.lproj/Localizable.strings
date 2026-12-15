@@ -633,3 +633,34 @@
 "Press %@ to release the mouse" = "按 %@ 释放鼠标";
 "In relative mode, click the remote display to capture the mouse. Press and release the selected key by itself to release it." = "相对模式下，点击远程画面捕获鼠标。单独按下并松开所选按键即可释放。";
 "Click to capture the mouse" = "点击画面捕获鼠标";
+
+/* Proxmox VE */
+"Proxmox VE" = "Proxmox VE";
+"HTTPS Port" = "HTTPS 端口";
+"Check the Proxmox VE address, user name and virtual machine." = "请检查 Proxmox VE 地址、用户名和虚拟机。";
+"Could not check the Proxmox VE certificate. Check the host and HTTPS port." = "无法检查 Proxmox VE 证书。请检查主机和 HTTPS 端口。";
+"The Proxmox VE certificate has changed. Edit the connection and verify the fingerprint." = "Proxmox VE 证书已更改。请编辑连接并重新核对指纹。";
+"Proxmox VE rejected the login or the session expired. Sign in again." = "Proxmox VE 登录失败或会话已过期，请重新登录。";
+"Could not load virtual machines. Check your Proxmox VE permissions." = "无法获取虚拟机列表。请检查 Proxmox VE 账户权限。";
+"Could not open the console. Check that the VM is running, SPICE is enabled and you have console access." = "无法打开控制台。请确认虚拟机正在运行、已启用 SPICE，且账户有权使用控制台。";
+"Could not reach Proxmox VE. Check the address and network connection." = "无法连接 Proxmox VE。请检查地址和网络连接。";
+"Verify Server Certificate" = "核对服务器证书";
+"Server Certificate Changed" = "服务器证书已更改";
+"Compare this SHA-256 fingerprint with the server certificate before signing in." = "登录前，请将此 SHA-256 指纹与服务器证书的指纹进行核对。";
+"Trust and Sign In" = "信任并登录";
+"Loading virtual machines…" = "正在获取虚拟机列表…";
+"Refresh Virtual Machines" = "刷新虚拟机列表";
+"Sign In and Choose a VM" = "登录并选择虚拟机";
+"Include the realm in your user name, for example user@pam. Your password is not saved." = "用户名需包含认证域，例如 user@pam。不会保存密码。";
+"No QEMU virtual machines are visible to this account." = "当前账户下没有可见的 QEMU 虚拟机。";
+"Virtual Machine" = "虚拟机";
+"Choose a VM" = "选择虚拟机";
+"Running" = "运行中";
+"Stopped" = "已停止";
+"Trusted SHA-256 Fingerprint" = "已信任的 SHA-256 指纹";
+"Forget Certificate" = "忘记证书";
+"Sign Out of Proxmox VE" = "退出 Proxmox VE 登录";
+"Your password is not saved. The login lasts until it expires or you quit Scrctl." = "不会保存密码。登录状态保留到会话过期或退出 Scrctl。";
+"Enter the Proxmox VE server address. Scrctl requests a new SPICE console on each connection." = "请输入 Proxmox VE 服务器地址。每次连接时，Scrctl 都会重新申请 SPICE 控制台。";
+"The SPICE console ticket was rejected. Reconnect to request a new ticket." = "SPICE 控制台票据被拒绝，请重新连接以申请新票据。";
+"Two-factor authentication is not supported yet." = "暂不支持双重认证。";

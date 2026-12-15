@@ -1,8 +1,104 @@
 import XCTest
+import protocol ScrctlGuiCore.ProxmoxClientProtocol
+import struct ScrctlGuiCore.ProxmoxMachine
+import enum ScrctlGuiCore.SessionFailure
+import class ScrctlGuiCore.SpiceViewerFile
 @testable import ScrctlGuiUI
 
 @MainActor
 final class SpiceConnectionTests: XCTestCase {
+    private func proxmoxProfile() -> ConnectionProfile {
+        var profile = ConnectionProfile(name: "Desktop VM", host: "cluster.invalid", protocolKind: .proxmox,
+                                        platform: .generic, username: "alice@pam")
+        profile.proxmoxVMID = 110
+        profile.createdAt = Date(timeIntervalSince1970: 1_700_000_000)
+        return profile
+    }
+
+    func testProxmoxLibraryRequiresRealmAndSelectionAndStoresOnlyMetadata() throws {
+        var profile = proxmoxProfile()
+        XCTAssertTrue(profile.usesSpice)
+        XCTAssertTrue(profile.isValid)
+        XCTAssertEqual(profile.connectionPort, 8006)
+        XCTAssertTrue(profile.endpoint.contains("VM 110"))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("library.json")
+        let store = ConnectionStore(fileURL: file, seedDemoData: false)
+        store.add(profile.normalized())
+        XCTAssertFalse(store.rememberLogin(for: profile, username: profile.username, password: "not-persistent"))
+        let json = String(decoding: try Data(contentsOf: file), as: UTF8.self)
+        XCTAssertFalse(json.contains("not-persistent"))
+        XCTAssertFalse(json.lowercased().contains("ticket"))
+        XCTAssertEqual(ConnectionStore(fileURL: file, seedDemoData: false).connection(id: profile.id), profile.normalized())
+        XCTAssertNotEqual(store.resolveLink(URL(string: "vnc://cluster.invalid:8006")!)?.id, profile.id)
+        profile.username = "alice"
+        XCTAssertFalse(profile.isValid)
+        profile.username = "alice@pam"
+        profile.proxmoxVMID = nil
+        XCTAssertFalse(profile.isValid)
+        profile.proxmoxVMID = 110
+        profile.proxmoxPort = 65536
+        XCTAssertFalse(profile.isValid)
+        profile.protocolKind = .vnc
+        XCTAssertNil(profile.normalized().proxmoxVMID)
+        XCTAssertNil(profile.normalized().proxmoxPort)
+    }
+
+    func testProxmoxChecksPinBeforeLoginAndSeparatesAccounts() async throws {
+        let client = ProxmoxFixture()
+        var logins = 0
+        let pin = Array(repeating: "AB", count: 32).joined(separator: ":")
+        let sessions = ProxmoxSessions(certificate: { _ in pin }, login: { account, password in
+            logins += 1
+            XCTAssertEqual(account.fingerprint, pin)
+            XCTAssertEqual(password, "one-use")
+            return client
+        })
+        var profile = proxmoxProfile()
+        for old in [nil, "changed"] {
+            profile.proxmoxFingerprint = old
+            do {
+                _ = try await sessions.openConsole(profile: profile, password: "one-use")
+                XCTFail("Unconfirmed certificate accepted")
+            } catch ProxmoxError.verify(let observed) {
+                XCTAssertEqual(observed, pin)
+            }
+        }
+        XCTAssertEqual(logins, 0)
+        profile.proxmoxFingerprint = pin
+        let account = try XCTUnwrap(ProxmoxAccount(profile))
+        let machines = try await sessions.machines(account, password: "one-use")
+        XCTAssertEqual(machines.map(\.vmId), [203, 110])
+        _ = try await sessions.openConsole(profile: profile, password: nil)
+        profile.proxmoxVMID = 203
+        _ = try await sessions.openConsole(profile: profile, password: nil)
+        _ = try await sessions.openConsole(profile: profile, password: nil)
+        XCTAssertEqual(logins, 1)
+        let ids = await client.opened
+        XCTAssertEqual(ids, [110, 203, 203])
+        for change in 0...3 {
+            var other = profile
+            switch change {
+            case 0: other.host = "other.invalid"
+            case 1: other.proxmoxPort = 8443
+            case 2: other.username = "alice@pve"
+            default: other.proxmoxFingerprint = nil
+            }
+            XCTAssertFalse(sessions.signedIn(try XCTUnwrap(ProxmoxAccount(other))))
+        }
+        await client.expire()
+        for expected in [RemoteFailureKind.authenticationFailed, .missingPassword] {
+            do {
+                _ = try await sessions.openConsole(profile: profile, password: nil)
+                XCTFail("Expected a new login")
+            } catch let error as RemoteSessionFailure {
+                XCTAssertEqual(error.kind, expected)
+            }
+        }
+        XCTAssertFalse(sessions.signedIn(account))
+    }
+
     func testLegacyLibraryDefaultsToVNCAndProtocolPortsRemainIndependent() throws {
         let legacy = ConnectionProfile(name: "desktop", host: "desktop.test", port: 5918)
         let data = try JSONEncoder().encode(legacy)
@@ -413,4 +509,22 @@ private actor SpiceSessionFixture: RemoteSessionProtocol, RemoteSessionService {
     func requestClipboard() -> Bool { XCTFail("Unexpected clipboard request"); return false }
     func setObserveMode(_ observing: Bool) { XCTFail("Unexpected change to view-only session") }
     func selectDisplay(_ id: Int?) {}
+}
+
+private actor ProxmoxFixture: ProxmoxClientProtocol {
+    private(set) var opened: [UInt32] = []
+    private var expired = false
+
+    func expire() { expired = true }
+
+    func machines() async throws -> [ProxmoxMachine] {
+        [ProxmoxMachine(vmId: 203, name: "Second", running: true, node: "B"),
+         ProxmoxMachine(vmId: 110, name: "First", running: true, node: "A")]
+    }
+
+    func openConsole(vmId: UInt32) async throws -> SpiceViewerFile {
+        if expired { throw SessionFailure.Session(kind: .authenticationFailed, reason: "expired") }
+        opened.append(vmId)
+        return SpiceViewerFile(noHandle: .init())
+    }
 }

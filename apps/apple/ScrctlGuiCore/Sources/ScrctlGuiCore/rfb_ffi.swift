@@ -869,6 +869,148 @@ public func FfiConverterTypeConnectionAttempt_lower(_ value: ConnectionAttempt) 
 
 
 
+public protocol ProxmoxClientProtocol: AnyObject, Sendable {
+
+    func machines() async throws  -> [ProxmoxMachine]
+
+    func openConsole(vmId: UInt32) async throws  -> SpiceViewerFile
+
+}
+open class ProxmoxClient: ProxmoxClientProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_rfb_ffi_fn_clone_proxmoxclient(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_rfb_ffi_fn_free_proxmoxclient(handle, $0) }
+    }
+
+
+
+
+open func machines()async throws  -> [ProxmoxMachine]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_proxmoxclient_machines(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_rfb_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeProxmoxMachine.lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
+open func openConsole(vmId: UInt32)async throws  -> SpiceViewerFile  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_proxmoxclient_open_console(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(vmId)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_u64,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_u64,
+            freeFunc: ffi_rfb_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeSpiceViewerFile_lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProxmoxClient: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = ProxmoxClient
+
+    public static func lift(_ handle: UInt64) throws -> ProxmoxClient {
+        return ProxmoxClient(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: ProxmoxClient) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProxmoxClient {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ProxmoxClient, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProxmoxClient_lift(_ handle: UInt64) throws -> ProxmoxClient {
+    return try FfiConverterTypeProxmoxClient.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProxmoxClient_lower(_ value: ProxmoxClient) -> UInt64 {
+    return FfiConverterTypeProxmoxClient.lower(value)
+}
+
+
+
+
+
+
 public protocol RemoteSessionProtocol: AnyObject, Sendable {
     
     /**
@@ -2349,6 +2491,68 @@ public func FfiConverterTypeOpenVpnProfileSummary_lift(_ buf: RustBuffer) throws
 #endif
 public func FfiConverterTypeOpenVpnProfileSummary_lower(_ value: OpenVpnProfileSummary) -> RustBuffer {
     return FfiConverterTypeOpenVpnProfileSummary.lower(value)
+}
+
+
+public struct ProxmoxMachine: Equatable, Hashable {
+    public var vmId: UInt32
+    public var name: String
+    public var running: Bool
+    public var node: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(vmId: UInt32, name: String, running: Bool, node: String) {
+        self.vmId = vmId
+        self.name = name
+        self.running = running
+        self.node = node
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ProxmoxMachine: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProxmoxMachine: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProxmoxMachine {
+        return
+            try ProxmoxMachine(
+                vmId: FfiConverterUInt32.read(from: &buf),
+                name: FfiConverterString.read(from: &buf),
+                running: FfiConverterBool.read(from: &buf),
+                node: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProxmoxMachine, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.vmId, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterBool.write(value.running, into: &buf)
+        FfiConverterString.write(value.node, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProxmoxMachine_lift(_ buf: RustBuffer) throws -> ProxmoxMachine {
+    return try FfiConverterTypeProxmoxMachine.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProxmoxMachine_lower(_ value: ProxmoxMachine) -> RustBuffer {
+    return FfiConverterTypeProxmoxMachine.lower(value)
 }
 
 
@@ -4073,6 +4277,31 @@ fileprivate struct FfiConverterSequenceTypeDisplayScreen: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeProxmoxMachine: FfiConverterRustBuffer {
+    typealias SwiftType = [ProxmoxMachine]
+
+    public static func write(_ value: [ProxmoxMachine], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeProxmoxMachine.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ProxmoxMachine] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ProxmoxMachine]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeProxmoxMachine.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeRect: FfiConverterRustBuffer {
     typealias SwiftType = [Rect]
 
@@ -4248,6 +4477,34 @@ public func validateOpenvpnProfile(text: String)throws  -> OpenVpnProfileSummary
     )
 })
 }
+public func proxmoxCertificate(host: String, port: UInt16)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_func_proxmox_certificate(FfiConverterString.lower(host),FfiConverterUInt16.lower(port)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_rfb_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+public func proxmoxLogin(host: String, port: UInt16, username: String, password: String, fingerprint: String?)async throws  -> ProxmoxClient  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_func_proxmox_login(FfiConverterString.lower(host),FfiConverterUInt16.lower(port),FfiConverterString.lower(username),FfiConverterString.lower(password),FfiConverterOptionString.lower(fingerprint)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_u64,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_u64,
+            freeFunc: ffi_rfb_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeProxmoxClient_lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
 
 private enum InitializationResult {
     case ok
@@ -4286,6 +4543,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_func_validate_openvpn_profile() != 34946) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_func_proxmox_certificate() != 38938) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_func_proxmox_login() != 51994) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_connectionattempt_cancel() != 54453) {
@@ -4457,6 +4720,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_spiceviewerfile_proxied() != 53131) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_proxmoxclient_machines() != 47810) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_proxmoxclient_open_console() != 23415) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_constructor_connectionattempt_new() != 58578) {

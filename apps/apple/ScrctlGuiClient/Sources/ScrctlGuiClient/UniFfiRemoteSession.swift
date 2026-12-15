@@ -383,6 +383,20 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         defer { connecting = nil }
         do {
             let native = try await withTaskCancellationHandler {
+                if profile.usesProxmox {
+                    let file = try await ProxmoxSessions.shared.openConsole(profile: profile, password: ticket)
+                    try Task.checkCancellation()
+                    guard !finished else { throw CancellationError() }
+                    do {
+                        return try await attempt.connectSpiceFile(file: file, viewOnly: spiceViewOnly)
+                    } catch ScrctlGuiCore.SessionFailure.Session(.authenticationFailed, _) {
+                        // A failed one-use console ticket does not invalidate the API login.
+                        throw SessionSetupError(NSLocalizedString(
+                            "The SPICE console ticket was rejected. Reconnect to request a new ticket.",
+                            comment: "PVE console authentication"
+                        ))
+                    }
+                }
                 if let viewer {
                     guard viewer.id == profile.id else { throw CancellationError() }
                     return try await attempt.connectSpiceFile(file: viewer.file, viewOnly: spiceViewOnly)

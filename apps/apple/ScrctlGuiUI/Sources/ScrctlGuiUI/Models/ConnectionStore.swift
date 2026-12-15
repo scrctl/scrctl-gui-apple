@@ -174,10 +174,11 @@ public final class ConnectionStore {
     }
 
     func rememberLogin(for profile: ConnectionProfile, username: String, password: String) -> Bool {
+        guard !profile.usesProxmox else { return false }
         let key = Self.endpointKey(host: profile.host, port: profile.connectionPort)
         var current: ConnectionProfile
         if let existing = connection(id: profile.id) {
-            guard existing.usesSpice == profile.usesSpice,
+            guard !existing.usesProxmox, existing.usesSpice == profile.usesSpice,
                   Self.endpointKey(host: existing.host, port: existing.connectionPort) == key else { return false }
             if profile.usesSpice {
                 guard profile.normalizedSpiceCA == existing.normalizedSpiceCA else { return false }

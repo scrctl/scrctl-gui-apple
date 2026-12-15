@@ -278,7 +278,7 @@ public final class SessionViewModel {
         readClipboard: @escaping @MainActor () -> String? = { PlatformClipboard.string },
         writeClipboard: @escaping @MainActor (String) -> Void = { PlatformClipboard.setString($0) }
     ) {
-        self.loginUsername = profile.usesSpice ? "" : profile.username
+        self.loginUsername = profile.protocolKind == .spice ? "" : profile.username
         self.selectedMacSession = profile.usesSpice ? nil : initialMacSessionChoice
         self.profile = profile
         self.service = service
@@ -614,6 +614,8 @@ public final class SessionViewModel {
         canToggleObserveMode = !(profile.usesSpice && isObserving)
         profile.username = loginUsername
         let password = sessionPassword
+        // Every PVE reconnect uses the in-memory API client and a fresh console ticket.
+        if profile.usesProxmox { sessionPassword = nil }
         let macSessionChoice = selectedMacSession
         profile.controls.sharedClipboard = sharedClipboard
         if profile.usesSpice { profile.controls.spiceSharedClipboard = sharedClipboard }
@@ -1064,9 +1066,9 @@ public final class SessionViewModel {
               !credentialChallenge.requiresMacAccount || !username.isEmpty else { return }
         if selectedMacSession == .guest { selectedMacSession = nil }
         self.credentialChallenge = nil
-        loginUsername = username
+        loginUsername = profile.usesProxmox ? profile.username : username
         sessionPassword = password
-        rememberLogin = remember
+        rememberLogin = !profile.usesProxmox && remember
         restartTransport()
     }
 
