@@ -1,7 +1,22 @@
+import CoreGraphics
 import XCTest
 @testable import ScrctlGuiUI
 
 final class TCPReceiveSampleTests: XCTestCase {
+    func testPanelPrefersLetterboxSpaceAndFallsBackToLeastOverlap() {
+        let viewport = CGSize(width: 360, height: 600)
+        let panel = CGSize(width: 160, height: 100)
+        func origin(_ image: CGRect?) -> CGPoint {
+            DiagnosticsPanelLayout.origin(panel: panel, in: viewport, image: image)
+        }
+        XCTAssertEqual(origin(nil), .zero)
+        XCTAssertEqual(origin(CGRect(origin: .zero, size: viewport)), .zero)
+        XCTAssertEqual(origin(CGRect(x: 0, y: 120, width: 360, height: 360)), .zero)
+        XCTAssertEqual(origin(CGRect(x: 0, y: 0, width: 360, height: 450)), CGPoint(x: 0, y: 500))
+        XCTAssertEqual(origin(CGRect(x: 0, y: 0, width: 190, height: 600)), CGPoint(x: 200, y: 0))
+        XCTAssertEqual(origin(CGRect(x: 0, y: 0, width: 340, height: 550)), CGPoint(x: 200, y: 500))
+    }
+
     func testLivePauseSnapshotTakesPriorityOverLastModeEvent() {
         XCTAssertEqual(DiagnosticsUpdateState(mode: .live, livePaused: true), .draining)
         XCTAssertEqual(DiagnosticsUpdateState(mode: .onDemand, livePaused: false), .live)

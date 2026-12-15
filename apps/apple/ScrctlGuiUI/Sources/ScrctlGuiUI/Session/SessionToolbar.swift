@@ -21,6 +21,7 @@ struct SessionToolbar: View {
     var onToggleFullscreen: () -> Void = {}
     var showsDiagnostics = false
     var onToggleDiagnostics: () -> Void = {}
+    @Binding var detailedDiagnostics: Bool
 
     #if os(iOS)
     private let buttonSize: CGFloat = 44
@@ -135,6 +136,16 @@ struct SessionToolbar: View {
                     onToggleFullscreen()
                 }
                 displayRow("Debug information", selected: showsDiagnostics, action: onToggleDiagnostics)
+                if showsDiagnostics {
+                    Picker("Debug panel detail", selection: $detailedDiagnostics) {
+                        Text("Summary").tag(false)
+                        Text("Detailed").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .accessibilityLabel("Debug panel detail")
+                    .padding(.vertical, 4)
+                }
                 displayHeading("Scaling")
                 displayRow("Scale to Fit", icon: "arrow.down.right.and.arrow.up.left") { model.zoomToFit() }
                 displayRow("Scale to Fill", icon: "arrow.up.left.and.arrow.down.right") { model.zoomToFill() }

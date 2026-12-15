@@ -41,6 +41,43 @@ enum DiagnosticsUpdateState: Equatable {
     }
 }
 
+/// Use the same toolbar-free coordinate space as the mobile canvas. Measure the
+/// panel in place so changing detail or zoom never restarts its sampling task.
+struct DiagnosticsPanelLayout: Layout {
+    let image: CGRect?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let panel = subviews.first else { return }
+        let available = ProposedViewSize(bounds.size)
+        let offset = Self.origin(panel: panel.sizeThatFits(available), in: bounds.size, image: image)
+        panel.place(at: CGPoint(x: bounds.minX + offset.x, y: bounds.minY + offset.y),
+                    anchor: .topLeading, proposal: available)
+    }
+
+    nonisolated static func origin(panel: CGSize, in area: CGSize, image: CGRect?) -> CGPoint {
+        guard let image else { return .zero }
+        let right = max(0, area.width - panel.width)
+        let bottom = max(0, area.height - panel.height)
+        var best = CGPoint.zero
+        var smallest = CGFloat.infinity
+        for point in [CGPoint.zero, CGPoint(x: right, y: 0),
+                      CGPoint(x: 0, y: bottom), CGPoint(x: right, y: bottom)] {
+            let overlap = CGRect(origin: point, size: panel).intersection(image)
+            if overlap.isEmpty { return point }
+            let area = overlap.width * overlap.height
+            if area < smallest {
+                best = point
+                smallest = area
+            }
+        }
+        return best
+    }
+}
+
 struct SessionDiagnosticsPanel: View {
     let session: any RemoteSessionProtocol
     let renderer: RemoteCanvasRenderer

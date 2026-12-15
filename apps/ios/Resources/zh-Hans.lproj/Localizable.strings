@@ -519,6 +519,9 @@
 "Live Streaming (Unavailable)" = "实时推流（不可用）";
 
 "Debug information" = "调试信息";
+"Debug panel detail" = "调试面板显示内容";
+"Summary" = "精简";
+"Detailed" = "详细";
 "Received RFB updates/s" = "收到的 RFB 更新/秒";
 "Core updates published/s" = "Core 发布更新/秒";
 "Screen changes/s (not source FPS)" = "画面变化/秒（非源视频帧率）";
