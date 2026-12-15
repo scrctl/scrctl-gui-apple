@@ -43,9 +43,9 @@ final class HEVCRTPDecoderTests: XCTestCase {
         XCTAssertNil(try decoder.decode(authenticatedRTP: next))
         guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("Metal unavailable") }
         let renderer = RemoteCanvasRenderer()
-        renderer.updateFullFrame(pixelBuffer: first)
+        XCTAssertTrue(renderer.updateFullFrame(pixelBuffer: first))
         XCTAssertEqual(renderer.snapshot()?.width, 128)
-        renderer.updateFullFrame(pixelBuffer: second)
+        XCTAssertTrue(renderer.updateFullFrame(pixelBuffer: second))
         let snapshot = try XCTUnwrap(renderer.snapshot())
         XCTAssertEqual(snapshot.width, 192)
         XCTAssertEqual(snapshot.height, 108)

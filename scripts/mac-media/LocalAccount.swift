@@ -37,7 +37,13 @@ struct LocalAccount {
         return SecItemAdd(entry as CFDictionary, nil)
     }
 
-    private static func savedLogin(media: Bool) -> Bool {
+    private enum Test: String {
+        case check = "--account-check"
+        case media = "--account-media"
+        case playback = "--account-playback"
+    }
+
+    private static func savedLogin(_ test: Test) -> Bool {
         var query = item
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -49,17 +55,17 @@ struct LocalAccount {
         }
         value = nil
         defer { password.resetBytes(in: 0..<password.count) }
-        return run(password, media: media)
+        return run(password, test: test)
     }
 
-    private static func run(_ secret: Data, media: Bool) -> Bool {
+    private static func run(_ secret: Data, test: Test) -> Bool {
         let user = Data(name.utf8)
         guard (1...63).contains(user.count), (1...63).contains(secret.count),
               !secret.contains(0), let path = Bundle.main.executableURL else { return false }
         let pipe = Pipe()
         let child = Process()
         child.executableURL = path.deletingLastPathComponent().appendingPathComponent("media-probe")
-        child.arguments = ["127.0.0.1", media ? "--account-media" : "--account-check"]
+        child.arguments = ["127.0.0.1", test.rawValue]
         child.environment = ["PATH": "/usr/bin:/bin"]
         child.standardInput = pipe
         child.standardOutput = FileHandle.nullDevice
@@ -111,7 +117,7 @@ struct LocalAccount {
         var password = Data(field.stringValue.utf8)
         field.stringValue = ""
         defer { password.resetBytes(in: 0..<password.count) }
-        guard run(password, media: false) else {
+        guard run(password, test: .check) else {
             message("未能验证账户，未保存。请检查本机屏幕共享与账户权限。")
             return
         }
@@ -136,8 +142,9 @@ struct LocalAccount {
         guard verifyBundle() else { print("Rebuild the matching test bundle"); exit(2) }
         switch args {
         case []: setup()
-        case ["--check"]: exit(savedLogin(media: false) ? 0 : 1)
-        case ["--media"]: exit(savedLogin(media: true) ? 0 : 1)
+        case ["--check"]: exit(savedLogin(.check) ? 0 : 1)
+        case ["--media"]: exit(savedLogin(.media) ? 0 : 1)
+        case ["--playback"]: exit(savedLogin(.playback) ? 0 : 1)
         case ["--verify-bundle"]: print("Verified bundled probe and two media helpers")
         default: exit(2)
         }
