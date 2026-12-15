@@ -28,7 +28,11 @@ struct KeyboardTypingPlan {
                     result.append(RemoteKeyEvent(key: .returnKey))
                 }
             default:
-                guard scalar.properties.generalCategory != .control else { throw .controlCharacter }
+                // Keep the preview in logical order. Reject invisible bidi
+                // controls and separators, as on Android.
+                guard scalar.properties.generalCategory != .control,
+                      !(0x2028...0x202e).contains(scalar.value),
+                      !(0x2066...0x2069).contains(scalar.value) else { throw .controlCharacter }
                 // Retain the intended RFB keysym for text-aware servers. Also
                 // drive the physical Shift key for US-layout console guests.
                 let shifted = (65...90).contains(scalar.value) || Self.shiftedSymbols.contains(scalar)

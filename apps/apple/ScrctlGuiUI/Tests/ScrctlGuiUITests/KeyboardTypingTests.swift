@@ -59,7 +59,8 @@ final class KeyboardTypingTests: XCTestCase {
         XCTAssertThrowsError(try KeyboardTypingPlan(content + "a"))
         XCTAssertThrowsError(try KeyboardTypingPlan(String(repeating: "a", count: 4095) + "\r\n"))
         XCTAssertThrowsError(try KeyboardTypingPlan(""))
-        for code in Array(0...31) + Array(127...159) where ![9, 10, 13].contains(code) {
+        let controls = Array(0...31) + Array(127...159) + Array(0x2028...0x202e) + Array(0x2066...0x2069)
+        for code in controls where ![9, 10, 13].contains(code) {
             let control = try XCTUnwrap(Unicode.Scalar(code))
             XCTAssertThrowsError(try KeyboardTypingPlan("valid" + String(control)))
         }
