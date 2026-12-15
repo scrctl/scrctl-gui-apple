@@ -1704,7 +1704,7 @@ public final class SessionViewModel {
             do {
                 try await session.sendClipboard(text, automatic: false)
             } catch let error as RemoteSessionFailure where error.kind == .invalidInput {
-                showMessage(NSLocalizedString("This server’s clipboard supports only Latin-1 text.", comment: "Legacy RFB clipboard"))
+                showMessage(NSLocalizedString("Check the text size and encoding. Classic VNC clipboards only support Latin-1.", comment: "Clipboard text rejected"))
             } catch {
                 showMessage(NSLocalizedString("Could not send clipboard text.", comment: "Clipboard toast"))
             }
