@@ -74,6 +74,61 @@ final class FramePresentationMeterTests: XCTestCase {
         XCTAssertEqual(meter.replaced, 1)
     }
 
+    @MainActor
+    func testIntervalsUseDistinctPresentationsAcrossWindowsAndIgnoreIdlePauses() throws {
+        let meter = FramePresentationMeter()
+        XCTAssertNil(meter.takeIntervals())
+        try present(meter, value: 1, at: 1)
+        try present(meter, value: 2, at: 1.1)
+        try present(meter, value: 2, at: 1.19)
+        let first = try XCTUnwrap(meter.takeIntervals())
+        XCTAssertEqual(first.longCount, 0)
+        XCTAssertEqual(first.maximumMilliseconds, 100)
+
+        // The identical redraw at 1.19 did not restart the interval.
+        try present(meter, value: 3, at: 1.25)
+        let second = try XCTUnwrap(meter.takeIntervals())
+        XCTAssertEqual(second.longCount, 1)
+        XCTAssertEqual(second.maximumMilliseconds, 150)
+
+        try present(meter, value: 4, at: 1.75)
+        try present(meter, value: 5, at: 1.9)
+        try present(meter, value: 6, at: 2.401)
+        let third = try XCTUnwrap(meter.takeIntervals())
+        XCTAssertEqual(third.longCount, 2)
+        XCTAssertEqual(third.maximumMilliseconds, 500)
+        let idle = try XCTUnwrap(meter.takeIntervals())
+        XCTAssertEqual(idle.longCount, 0)
+        XCTAssertNil(idle.maximumMilliseconds)
+        meter.resetFrame()
+        try present(meter, value: 7, at: 2.6)
+        XCTAssertNil(meter.takeIntervals()?.maximumMilliseconds)
+    }
+
+    @MainActor
+    func testIntervalsRequirePresentationAndAnUnbrokenFingerprintHistory() throws {
+        let meter = FramePresentationMeter()
+        try present(meter, value: 1, at: 1)
+        let dropped = try XCTUnwrap(meter.beginSample(revision: 2, bounds: bounds))
+        meter.finishHash(dropped.token, fingerprint: fingerprint(2))
+        meter.expire(dropped.token)
+        try present(meter, value: 3, at: 1.2)
+        XCTAssertEqual(meter.takeIntervals()?.maximumMilliseconds, 200)
+
+        let unknown = try XCTUnwrap(meter.beginSample(revision: 4, bounds: bounds))
+        meter.finishPresentation(unknown.token, at: 1.25)
+        meter.finishHash(unknown.token, fingerprint: nil)
+        try present(meter, value: 5, at: 1.4)
+        XCTAssertNil(meter.takeIntervals())
+    }
+
+    @MainActor
+    private func present(_ meter: FramePresentationMeter, value: UInt8, at time: TimeInterval) throws {
+        let sample = try XCTUnwrap(meter.beginSample(revision: UInt64(value), bounds: bounds))
+        if sample.needsHash { meter.finishHash(sample.token, fingerprint: fingerprint(value)) }
+        meter.finishPresentation(sample.token, at: time)
+    }
+
     private func fingerprint(_ value: UInt8) -> FramePresentationMeter.Fingerprint {
         .init(width: 4, height: 4, digest: SHA256.hash(data: Data([value])))
     }

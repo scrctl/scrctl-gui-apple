@@ -51,6 +51,10 @@ public final class RemoteCanvasRenderer {
     public var distinctPresentedUpdates: UInt64? { frameDiagnostics?.count }
     public var replacedFrameUpdates: UInt64? { frameDiagnostics?.replaced }
 
+    public func takePresentationIntervals() -> PresentationIntervals? {
+        frameDiagnostics?.takeIntervals()
+    }
+
     public func recordFrameUpdate(_ sequence: UInt64?) {
         frameDiagnostics?.sequence = sequence
     }
@@ -773,6 +777,21 @@ private struct FrameFingerprintReadback: @unchecked Sendable {
     }
 }
 
+/// Intervals between distinct visible frames ending in this sample window.
+/// A longer pause may reflect an idle desktop, so exclude it from both metrics.
+public struct PresentationIntervals: Sendable {
+    public private(set) var longCount = 0
+    public private(set) var maximumMilliseconds: Double?
+
+    fileprivate mutating func record(_ seconds: CFTimeInterval) {
+        // Round away floating-point noise at the 100 and 500 ms boundaries.
+        let microseconds = (seconds * 1_000_000).rounded()
+        guard microseconds > 0, microseconds <= 500_000 else { return }
+        if microseconds > 100_000 { longCount += 1 }
+        maximumMilliseconds = max(maximumMilliseconds ?? 0, microseconds / 1_000)
+    }
+}
+
 @MainActor
 final class FramePresentationMeter {
     struct Fingerprint: Equatable, Sendable {
@@ -812,6 +831,8 @@ final class FramePresentationMeter {
     private var lastSequence: UInt64?
     var sequence: UInt64?
     private var lastPresented: Fingerprint?
+    private var lastDistinctTime: CFTimeInterval?
+    private var intervals = PresentationIntervals()
     private var lastTime: CFTimeInterval = 0
     private var seen: UInt64 = 0
     private var skipped: UInt64 = 0
@@ -819,11 +840,19 @@ final class FramePresentationMeter {
     var count: UInt64? { lastPresented != nil && CACurrentMediaTime() >= distinctUnknownUntil ? seen : nil }
     var replaced: UInt64? { lastSequence != nil && CACurrentMediaTime() >= replacementsUnknownUntil ? skipped : nil }
 
+    func takeIntervals() -> PresentationIntervals? {
+        // Keep the previous distinct timestamp across window boundaries.
+        defer { intervals = PresentationIntervals() }
+        return count == nil ? nil : intervals
+    }
+
     func resetFrame() {
         generation &+= 1
         sequence = nil
         lastSequence = nil
         lastPresented = nil
+        lastDistinctTime = nil
+        intervals = PresentationIntervals()
         lastTime = 0
         pending.removeAll(keepingCapacity: true)
         cached = nil
@@ -905,8 +934,14 @@ final class FramePresentationMeter {
                 distinctUnknownUntil = CACurrentMediaTime() + 1.1
                 continue
             }
-            if !distinctGap, lastPresented != fingerprint {
+            if distinctGap {
+                // A missed fingerprint breaks the interval, even if the next
+                // observed frame matches the last one before the gap.
+                lastDistinctTime = time
+            } else if lastPresented != fingerprint {
                 seen += 1
+                if let lastDistinctTime { intervals.record(time - lastDistinctTime) }
+                lastDistinctTime = time
             }
             lastPresented = fingerprint
             distinctGap = false

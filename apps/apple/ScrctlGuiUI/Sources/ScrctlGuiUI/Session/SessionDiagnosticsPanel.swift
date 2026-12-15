@@ -23,6 +23,7 @@ struct SessionDiagnosticsPanel: View {
     @State private var received: Double?
     @State private var published: Double?
     @State private var presented: Double?
+    @State private var intervals: PresentationIntervals?
     @State private var replaced: Double?
     @State private var tcp: TCPReceiveSample?
     @State private var coalesced: Double?
@@ -39,6 +40,10 @@ struct SessionDiagnosticsPanel: View {
             row("Received RFB updates/s", value: rate(received))
             row("Core updates published/s", value: rate(published))
             row("Distinct frames presented/s", value: rate(presented))
+            row("Frame gaps (100, 500] ms", value: intervals?.longCount.formatted())
+            row("Max frame gap (≤500 ms)", value: intervals?.maximumMilliseconds.map {
+                "\($0.formatted(.number.precision(.fractionLength(0...1)))) ms"
+            })
             row("Receive speed", value: tcp?.bytesPerSecond.map { "\(byteSize($0))/s" })
             row("Receive queue (TCP)", value: tcp?.pendingBytes.map { byteSize(Double($0)) })
             row("Estimated TCP drain (ms)", value: tcp?.estimatedDrainMilliseconds?.formatted())
@@ -103,6 +108,7 @@ struct SessionDiagnosticsPanel: View {
             received = perSecond(current?.received, previous?.received)
             published = perSecond(current?.published, previous?.published)
             presented = perSecond(currentPresented, previousPresented)
+            intervals = renderer.takePresentationIntervals()
             replaced = perSecond(currentReplaced, previousReplaced)
             coalesced = perSecond(current?.coalescedUpdates, previous?.coalescedUpdates)
             livePaused = current?.livePaused == true
