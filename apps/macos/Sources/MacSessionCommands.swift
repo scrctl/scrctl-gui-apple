@@ -39,7 +39,7 @@ struct SessionMenuCommands: Commands {
                 session?.reconnect()
             }
             .keyboardShortcut("r", modifiers: .command)
-            .disabled(session == nil)
+            .disabled(session?.model.canReconnect != true)
 
             Button("Disconnect") {
                 session?.disconnect()

@@ -65,6 +65,183 @@ final class SpiceConnectionTests: XCTestCase {
         XCTAssertFalse(linked.usesSpice)
     }
 
+    private func waitFor(_ condition: () async -> Bool, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !(await condition()) {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("SPICE session did not reach the expected state", line: line)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func testTemporarySpiceClipboardRequiresExplicitActionAndFreshAgent() async throws {
+        let transport = AgentFixture(temporary: true)
+        var profile = ConnectionProfile(host: "desktop.test", protocolKind: .spice)
+        profile.controls.spiceSharedClipboard = true // Even a stray profile flag must not opt a .vv in.
+        var local = "本地 👋"
+        var reads = 0
+        let model = SessionViewModel(profile: profile, service: transport,
+                                     readClipboardChangeCount: { XCTFail("Unexpected poll"); return 0 },
+                                     readClipboard: { reads += 1; return local }, writeClipboard: { local = $0 })
+        model.start()
+        defer { model.stop() }
+        try await waitFor { model.state.isConnected }
+        model.sendLocalClipboard()
+        model.fetchRemoteClipboard()
+        XCTAssertFalse(model.clipboardAvailable)
+        transport.output.yield(.spiceAgent(clipboard: true, resize: false))
+        transport.output.yield(.clipboardRequest)
+        transport.output.yield(.clipboard("unsolicited"))
+        transport.output.yield(.spiceAgent(clipboard: true, resize: true))
+        try await waitFor { model.supportsDesktopResize }
+        XCTAssertTrue(model.clipboardAvailable)
+        XCTAssertFalse(model.canShareClipboard)
+        model.setClipboardSharing(true)
+        XCTAssertFalse(model.sharedClipboard)
+        XCTAssertFalse(model.shouldWatchClipboard)
+        XCTAssertEqual(reads, 0)
+        XCTAssertEqual(local, "本地 👋")
+        model.sendLocalClipboard()
+        try await waitFor { await transport.manual == ["本地 👋"] }
+        model.fetchRemoteClipboard()
+        try await waitFor { await transport.requests == 1 }
+        transport.output.yield(.clipboard("远程 🐢"))
+        try await waitFor { local == "远程 🐢" }
+        model.fetchRemoteClipboard()
+        try await waitFor { await transport.requests == 2 }
+        transport.output.yield(.spiceAgent(clipboard: false, resize: false))
+        transport.output.yield(.spiceAgent(clipboard: true, resize: false))
+        transport.output.yield(.clipboard("late reply"))
+        transport.output.yield(.spiceAgent(clipboard: false, resize: false))
+        try await waitFor { !model.clipboardAvailable }
+        XCTAssertEqual(local, "远程 🐢")
+        XCTAssertEqual(reads, 1)
+    }
+
+    func testSpiceSharingRequiresExplicitOptInAndIgnoresGuestRequests() async throws {
+        var profile = ConnectionProfile(host: "desktop.test", protocolKind: .spice)
+        XCTAssertTrue(profile.controls.sharedClipboard)
+        XCTAssertNil(profile.controls.spiceSharedClipboard)
+        let transport = AgentFixture()
+        var changeCount = 0
+        var local = "before"
+        var reads = 0
+        let model = SessionViewModel(profile: profile, service: transport,
+                                     readClipboardChangeCount: { changeCount },
+                                     readClipboard: { reads += 1; return local },
+                                     writeClipboard: { local = $0; changeCount += 1 })
+        model.start()
+        defer { model.stop() }
+        try await waitFor { model.state.isConnected }
+        transport.output.yield(.spiceAgent(clipboard: true, resize: false))
+        try await waitFor { model.clipboardAvailable }
+        XCTAssertFalse(model.sharedClipboard)
+        model.setClipboardSharing(true)
+        try await waitFor { await transport.toggles == [true] }
+        transport.output.yield(.clipboardRequest)
+        transport.output.yield(.clipboard("from guest"))
+        try await waitFor { local == "from guest" }
+        XCTAssertEqual(reads, 0)
+        local = "changed"
+        changeCount += 1
+        let watch = Task { await model.watchLocalClipboard() }
+        defer { watch.cancel() }
+        try await waitFor { await transport.automatic == ["changed"] }
+        model.setClipboardSharing(false)
+        try await waitFor { await transport.toggles == [true, false] }
+        XCTAssertFalse(model.shouldWatchClipboard)
+        profile.controls.spiceSharedClipboard = true
+        let data = try JSONEncoder().encode(profile.normalized())
+        let saved = try JSONDecoder().decode(ConnectionProfile.self, from: data)
+        XCTAssertEqual(saved.controls.spiceSharedClipboard, true)
+        profile.protocolKind = .vnc
+        XCTAssertNil(profile.normalized().controls.spiceSharedClipboard)
+    }
+
+    func testSpiceResizeRequiresSingleScreenAndStopsOnLossOfAgentOrControl() async throws {
+        let transport = AgentFixture()
+        let profile = ConnectionProfile(host: "desktop.test", protocolKind: .spice)
+        let model = SessionViewModel(profile: profile, service: transport)
+        model.start()
+        defer { model.stop() }
+        try await waitFor { model.state.isConnected }
+        XCTAssertEqual(model.resolutionBlock, .spice)
+        transport.output.yield(.spiceAgent(clipboard: true, resize: true))
+        try await waitFor { model.resolutionBlock == nil }
+        model.resizeDesktop(width: 1280, height: 720)
+        try await waitFor { await transport.sizes == [[1280, 720]] }
+        try await waitFor { !model.resizingDesktop }
+        let first = RemoteDisplay(id: 1, name: "A", width: 800, height: 600)
+        let second = RemoteDisplay(id: 2, name: "B", width: 800, height: 600)
+        model.followWindowSize()
+        XCTAssertTrue(model.followsWindowSize)
+        transport.output.yield(.displays([first, second]))
+        try await waitFor { model.resolutionBlock == .multiple }
+        XCTAssertFalse(model.followsWindowSize)
+        model.resizeDesktop(width: 1024, height: 768)
+        transport.output.yield(.displays([first]))
+        try await waitFor { model.resolutionBlock == nil }
+        model.showResolutionInput = true
+        transport.output.yield(.spiceAgent(clipboard: true, resize: false))
+        try await waitFor { model.resolutionBlock == .spice }
+        XCTAssertFalse(model.showResolutionInput)
+        XCTAssertTrue(model.clipboardAvailable)
+        model.toggleObserveMode()
+        XCTAssertFalse(model.clipboardAvailable)
+        XCTAssertEqual(model.resolutionBlock, .observing)
+        let sizes = await transport.sizes
+        XCTAssertEqual(sizes, [[1280, 720]])
+    }
+
+    func testSpiceRejectsUnmappableInputBeforeSendingAnyPart() async throws {
+        let transport = AgentFixture()
+        let profile = ConnectionProfile(host: "desktop.test", protocolKind: .spice)
+        let model = SessionViewModel(profile: profile, service: transport,
+                                     readClipboard: { XCTFail("Keyboard read clipboard"); return nil })
+        model.start()
+        defer { model.stop() }
+        try await waitFor { model.state.isConnected }
+        transport.output.yield(.spiceAgent(clipboard: true, resize: false))
+        try await waitFor { model.clipboardAvailable }
+        model.toggleStickyModifier(.control)
+        model.type("a中")
+        XCTAssertTrue(model.keyboardModifiers.isEmpty)
+        XCTAssertNotNil(model.clipboardMessage)
+        model.sendKey(.text("é"))
+        model.type("z")
+        try await waitFor { await transport.keys == [.text("z")] }
+        let manual = await transport.manual
+        let automatic = await transport.automatic
+        XCTAssertTrue(manual.isEmpty)
+        XCTAssertTrue(automatic.isEmpty)
+    }
+
+    func testSpiceTicketFailureDoesNotReplayTemporaryCredentials() async throws {
+        for kind in [RemoteFailureKind.authenticationFailed, .closed, .network] {
+            let transport = AgentFixture(temporary: true, failure: kind)
+            let profile = ConnectionProfile(host: "desktop.test", protocolKind: .spice)
+            let model = SessionViewModel(profile: profile, service: transport)
+            model.start()
+            defer { model.stop() }
+            try await waitFor { model.state.isTerminal }
+            XCTAssertEqual(model.canReconnect, kind == .network)
+            XCTAssertNil(model.credentialChallenge)
+            if kind != .network {
+                XCTAssertTrue(model.failureMessage?.contains(".vv") == true)
+                model.reconnect()
+                model.start() // A scene can reappear with the same expired file.
+                XCTAssertTrue(model.state.isTerminal)
+            }
+        }
+        let saved = SessionViewModel(profile: ConnectionProfile(host: "desktop.test", protocolKind: .spice),
+                                     service: AgentFixture(failure: .authenticationFailed))
+        saved.start()
+        defer { saved.stop() }
+        try await waitFor { saved.credentialChallenge == .authenticationFailed }
+    }
+
     func testSpiceKeepsLayoutAndInputGuardsWithoutVNCFeatures() async throws {
         let transport = SpiceSessionFixture()
         let profile = ConnectionProfile(name: "spice", host: "desktop.test", protocolKind: .spice,
@@ -93,6 +270,44 @@ final class SpiceConnectionTests: XCTestCase {
         XCTAssertFalse(model.supportsDesktopResize)
         model.setQuality(.low)
         XCTAssertFalse(model.changingQuality)
+    }
+}
+
+private actor AgentFixture: RemoteSessionProtocol, RemoteSessionService {
+    let (events, output) = AsyncStream<RemoteSessionEvent>.makeStream()
+    nonisolated let usesTemporarySpiceFile: Bool
+    private let failure: RemoteFailureKind?
+    private(set) var manual: [String] = []
+    private(set) var automatic: [String] = []
+    private(set) var toggles: [Bool] = []
+    private(set) var requests = 0
+    private(set) var sizes: [[UInt16]] = []
+    private(set) var keys: [RemoteKey] = []
+
+    init(temporary: Bool = false, failure: RemoteFailureKind? = nil) {
+        usesTemporarySpiceFile = temporary
+        self.failure = failure
+    }
+
+    nonisolated func makeSession() -> any RemoteSessionProtocol { self }
+    func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?) throws {
+        if usesTemporarySpiceFile { XCTAssertFalse(profile.controls.sharedClipboard) }
+        if let failure { throw RemoteSessionFailure(kind: failure, reason: "fixture") }
+        output.yield(.state(.connected))
+    }
+    func disconnect() { output.finish() }
+    func sendPointer(_ event: PointerEvent) {}
+    func sendKey(_ event: RemoteKeyEvent) { keys.append(event.key) }
+    func sendClipboard(_ text: String, automatic: Bool) {
+        if automatic { self.automatic.append(text) } else { manual.append(text) }
+    }
+    func setClipboardSharing(_ enabled: Bool) { toggles.append(enabled) }
+    func requestClipboard() -> Bool { requests += 1; return true }
+    func setObserveMode(_ observing: Bool) {}
+    func selectDisplay(_ id: Int?) {}
+    func setDesktopSize(width: UInt16, height: UInt16) async throws -> Bool {
+        sizes.append([width, height])
+        return true
     }
 }
 

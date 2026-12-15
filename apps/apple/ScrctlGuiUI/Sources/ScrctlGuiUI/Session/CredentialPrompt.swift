@@ -111,6 +111,9 @@ struct CredentialPrompt: View {
             } else if challenge == .macGuestRequestFailed {
                 Text("The Mac did not grant screen sharing permission.")
                     .foregroundStyle(.red)
+            } else if isSpice && challenge == .authenticationFailed {
+                Text("The SPICE ticket was rejected or may have expired. Enter a new ticket.")
+                    .foregroundStyle(.red)
             } else if challenge == .authenticationFailed {
                 Text("Authentication failed. Try again.")
                     .foregroundStyle(.red)

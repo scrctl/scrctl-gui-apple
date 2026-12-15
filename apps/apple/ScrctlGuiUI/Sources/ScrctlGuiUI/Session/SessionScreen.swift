@@ -166,7 +166,7 @@ public struct SessionScreen: View {
             isDropTargeted = targeted
         }
         #endif
-        .task(id: scenePhase == .active && model.sharedClipboard && model.state.isConnected && !model.isObserving) {
+        .task(id: scenePhase == .active && model.shouldWatchClipboard) {
             if scenePhase == .active { await model.watchLocalClipboard() }
         }
         .onAppear {
@@ -742,7 +742,7 @@ public struct SessionScreen: View {
                         .buttonStyle(.bordered)
                 }
                 HStack(spacing: 10) {
-                    if !model.needsMacSessionChoice {
+                    if model.canReconnect {
                         Button("Reconnect") { model.reconnect() }
                             .buttonStyle(.borderedProminent)
                     }

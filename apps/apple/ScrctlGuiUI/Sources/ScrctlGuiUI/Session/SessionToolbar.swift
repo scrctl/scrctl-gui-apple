@@ -34,7 +34,7 @@ struct SessionToolbar: View {
         SessionToolbarItem.allCases.filter { item in
             switch item {
             case .clipboard:
-                !model.profile.usesSpice
+                model.clipboardAvailable
             case .observe:
                 model.canToggleObserveMode
             case .displays:
@@ -477,23 +477,27 @@ private struct SessionToolbarControl: View {
             }
             .disabled(model.isObserving)
 
-            Button {
-                model.previewKeyboardTyping()
-            } label: {
-                Label("Simulate Keyboard Input", systemImage: "keyboard")
+            if !model.profile.usesSpice {
+                Button {
+                    model.previewKeyboardTyping()
+                } label: {
+                    Label("Simulate Keyboard Input", systemImage: "keyboard")
+                }
+                .disabled(model.isObserving || model.typingPreview != nil)
             }
-            .disabled(model.isObserving || model.typingPreview != nil)
 
             Button {
                 model.fetchRemoteClipboard()
             } label: {
                 Label("Copy Remote Clipboard", systemImage: "arrow.down.doc")
             }
-            Divider()
-            Toggle("Use Shared Clipboard", isOn: Binding(
-                get: { model.sharedClipboard },
-                set: { model.setClipboardSharing($0) }
-            ))
+            if model.canShareClipboard {
+                Divider()
+                Toggle("Use Shared Clipboard", isOn: Binding(
+                    get: { model.sharedClipboard },
+                    set: { model.setClipboardSharing($0) }
+                ))
+            }
         } label: {
             menuIcon("doc.on.clipboard", title: "Clipboard")
         }
@@ -502,7 +506,9 @@ private struct SessionToolbarControl: View {
         .buttonStyle(.plain)
         .disabled(!model.state.isConnected)
         .accessibilityLabel("Clipboard")
-        .accessibilityHint(Text("Send, type or fetch clipboard text"))
+        .accessibilityHint(model.profile.usesSpice
+            ? Text("Send or fetch clipboard text")
+            : Text("Send, type or fetch clipboard text"))
     }
 
     /// Parks the remote pointer on a screen edge, so the host's hot corners

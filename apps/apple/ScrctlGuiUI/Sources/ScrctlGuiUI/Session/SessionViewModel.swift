@@ -114,6 +114,14 @@ public final class SessionViewModel {
 
     public var cursorMode: CursorMode
     public private(set) var sharedClipboard: Bool
+    private var spiceClipboard = false
+    private var spiceResize = false
+    var clipboardAvailable: Bool {
+        !profile.usesSpice || (spiceClipboard && state.isConnected && !isObserving)
+    }
+    var canShareClipboard: Bool { clipboardAvailable && !service.usesTemporarySpiceFile }
+    var shouldWatchClipboard: Bool { canShareClipboard && sharedClipboard && state.isConnected && !isObserving }
+    @ObservationIgnored private var clipboardGeneration = 0
     public private(set) var canToggleObserveMode = true
     public var isObserving: Bool {
         didSet {
@@ -271,7 +279,9 @@ public final class SessionViewModel {
         self.readClipboardChangeCount = readClipboardChangeCount
         self.readClipboard = readClipboard
         self.writeClipboard = writeClipboard
-        self.sharedClipboard = !profile.usesSpice && profile.controls.sharedClipboard
+        self.sharedClipboard = profile.usesSpice
+            ? !service.usesTemporarySpiceFile && profile.controls.spiceSharedClipboard == true
+            : profile.controls.sharedClipboard
         #if os(macOS)
         self.cursorMode = .trackpadAndMouse
         #else
@@ -287,7 +297,7 @@ public final class SessionViewModel {
     // MARK: - Lifecycle
 
     public func start(store: ConnectionStore? = nil) {
-        guard credentialChallenge == nil, eventTask == nil, connectTask == nil else { return }
+        guard !needsFreshSpiceFile, credentialChallenge == nil, eventTask == nil, connectTask == nil else { return }
         if let store {
             self.store = store
             #if os(iOS)
@@ -380,8 +390,14 @@ public final class SessionViewModel {
         beginSession(isReconnect: false)
     }
 
+    private var needsFreshSpiceFile = false
+
+    public var canReconnect: Bool {
+        !needsFreshSpiceFile && credentialChallenge == nil && !needsMacSessionChoice && state.isTerminal
+    }
+
     public func reconnect() {
-        guard credentialChallenge == nil, !needsMacSessionChoice, state.isTerminal else { return }
+        guard canReconnect else { return }
         restartTransport()
     }
 
@@ -589,6 +605,7 @@ public final class SessionViewModel {
         let password = sessionPassword
         let macSessionChoice = selectedMacSession
         profile.controls.sharedClipboard = sharedClipboard
+        if profile.usesSpice { profile.controls.spiceSharedClipboard = sharedClipboard }
         connectionDeadlineTask = Task { [weak self] in
             do {
                 try await Task.sleep(for: .seconds(45))
@@ -623,11 +640,10 @@ public final class SessionViewModel {
         cancelDisconnectConfirmation()
         supportsCurtainMode = false
         isAppleRemote = false
-        keepDesktopSize()
+        spiceClipboard = false
+        spiceResize = false
         supportsDesktopResize = false
-        resizingDesktop = false
-        resizeTask?.cancel()
-        resizeTask = nil
+        cancelDesktopResize()
         frameUpdateMode = nil
         liveUpdatesAvailable = false
         supportsFileUpload = false
@@ -698,6 +714,15 @@ public final class SessionViewModel {
             supportsFileUpload = fileUpload
             supportsFileDownload = fileDownload
 
+        case .spiceAgent(let clipboard, let resize):
+            guard profile.usesSpice else { return }
+            if spiceClipboard != clipboard {
+                resetClipboard()
+                spiceClipboard = clipboard
+            }
+            spiceResize = resize
+            updateSpiceResizeSupport()
+
         case .desktopResizeSupport(let supported):
             guard !profile.usesSpice else { return }
             supportsDesktopResize = supported
@@ -728,6 +753,7 @@ public final class SessionViewModel {
                 scheduleCurrentViewport()
             }
             displays = list
+            if profile.usesSpice { updateSpiceResizeSupport() }
             // Some transports report a single display before the first frame.
             if serverSize == nil, list.count == 1, let display = list.first {
                 serverSize = CGSize(width: display.width, height: display.height)
@@ -819,15 +845,16 @@ public final class SessionViewModel {
             )
 
         case .clipboard(let text):
-            guard !profile.usesSpice else { return }
-            guard state.isConnected else { return }
-            latestRemoteText = text
+            guard clipboardAvailable, state.isConnected else { return }
+            // VNC may only provide push updates. SPICE requires a fresh reply.
+            if !profile.usesSpice { latestRemoteText = text }
             guard sceneIsActive, sharedClipboard || fetchTask != nil else { return }
             cancelClipboardFetch()
             writeClipboard(text)
             if sharedClipboard { clipboardChangeCount = readClipboardChangeCount() }
 
         case .clipboardRequest:
+            guard !profile.usesSpice else { return }
             shareLocalClipboardIfNeeded()
 
         case .bell:
@@ -929,8 +956,25 @@ public final class SessionViewModel {
         }
     }
 
+    private func requireFreshSpiceFile(_ kind: RemoteFailureKind, opening: Bool) -> Bool {
+        // A closed handshake may indicate a one-use ticket. A dropped active
+        // connection can still be retried under the normal reconnect policy.
+        guard service.usesTemporarySpiceFile,
+              kind == .authenticationFailed || kind == .missingPassword || (opening && kind == .closed)
+        else { return false }
+        needsFreshSpiceFile = true
+        let message = NSLocalizedString(
+            "The SPICE ticket may have expired. Download a fresh .vv file and open it again.",
+            comment: "Temporary SPICE authentication failed"
+        )
+        failureMessage = message
+        state = .disconnected(reason: message, kind: kind)
+        endTransport()
+        return true
+    }
+
     private func handleRemoteClose(reason: String?, kind: RemoteFailureKind) {
-        guard !isStopping else { return }
+        guard !isStopping, !requireFreshSpiceFile(kind, opening: false) else { return }
         if challengeIfNeeded(kind) { return }
         endTransport()
         if let reason, !reason.isEmpty {
@@ -961,7 +1005,9 @@ public final class SessionViewModel {
 
     private func handleTransportFailure(_ error: Error, isReconnect: Bool) {
         let failure = error as? RemoteSessionFailure
-        if let failure, challengeIfNeeded(failure.kind) { return }
+        if let failure, requireFreshSpiceFile(failure.kind, opening: true) || challengeIfNeeded(failure.kind) {
+            return
+        }
         let localized = failure.map {
             SessionFailureText.localized($0.kind, reason: $0.reason)
         } ?? error.localizedDescription
@@ -1627,8 +1673,20 @@ public final class SessionViewModel {
 
     // MARK: - Keyboard input
 
+    private func acceptsKeyboardText(_ text: String) -> Bool {
+        // Reject the entire IME commit before queuing any modifiers or ASCII
+        // fragments. Sending to the clipboard requires a separate user action.
+        guard profile.usesSpice, !text.unicodeScalars.allSatisfy(\.isASCII) else { return true }
+        clearStickyModifiers()
+        let message = clipboardAvailable
+            ? NSLocalizedString("SPICE cannot type this text. Use Send Local Clipboard instead.", comment: "SPICE keyboard")
+            : NSLocalizedString("SPICE cannot type this text. Clipboard transfer requires a SPICE guest agent.", comment: "SPICE keyboard")
+        showMessage(message)
+        return false
+    }
+
     public func type(_ text: String) {
-        guard typingPreview == nil, !text.isEmpty, state.isConnected, !isObserving else { return }
+        guard typingPreview == nil, !text.isEmpty, state.isConnected, !isObserving, acceptsKeyboardText(text) else { return }
         verifyAfterInput()
         if !keyboardModifiers.isEmpty, let first = text.unicodeScalars.first {
             // The accessory modifiers apply to one remote key, even when an
@@ -1645,6 +1703,7 @@ public final class SessionViewModel {
 
     public func sendKey(_ key: RemoteKey, extraModifiers: RemoteModifiers = []) {
         guard typingPreview == nil, state.isConnected, !isObserving else { return }
+        if case .text(let text) = key, !acceptsKeyboardText(text) { return }
         verifyAfterInput()
         let modifiers = keyboardModifiers.union(extraModifiers)
         keyboardModifiers = []
@@ -1728,6 +1787,7 @@ public final class SessionViewModel {
     }
 
     private func resetClipboard() {
+        clipboardGeneration &+= 1
         cancelKeyboardTyping()
         cancelClipboardFetch()
         latestRemoteText = nil
@@ -1735,30 +1795,40 @@ public final class SessionViewModel {
     }
 
     public func setClipboardSharing(_ enabled: Bool) {
-        guard !profile.usesSpice else { return }
+        guard canShareClipboard else { return }
+        clipboardGeneration &+= 1
+        let generation = clipboardGeneration
         sharedClipboard = enabled
         clipboardChangeCount = enabled ? readClipboardChangeCount() : nil
         guard let session else { return }
         Task {
+            // Losing agent capabilities cancels queued text, but a pending
+            // preference change must still reach this transport on reattach.
+            guard sharedClipboard == enabled else { return }
             do {
                 try await session.setClipboardSharing(enabled)
             } catch {
+                guard generation == clipboardGeneration else { return }
+                if profile.usesSpice { sharedClipboard = false }
                 showMessage(NSLocalizedString("Could not update clipboard sharing.", comment: "Clipboard toast"))
             }
         }
     }
 
     private func shareLocalClipboardIfNeeded() {
-        guard sharedClipboard, sceneIsActive, state.isConnected, !isObserving, let session,
+        guard shouldWatchClipboard, sceneIsActive, let session,
               let text = readClipboard(), !text.isEmpty else { return }
-        Task { try? await session.sendClipboard(text, automatic: true) }
+        let generation = clipboardGeneration
+        Task {
+            guard generation == clipboardGeneration, shouldWatchClipboard, sceneIsActive else { return }
+            try? await session.sendClipboard(text, automatic: true)
+        }
     }
 
     /// Poll the change counter only while the session scene is active. Starting
     /// a new session skips existing text. Resuming detects changes since it was active.
     func watchLocalClipboard() async {
-        guard state.isConnected, sharedClipboard, !isObserving else { return }
-        while !Task.isCancelled {
+        while !Task.isCancelled, shouldWatchClipboard, sceneIsActive {
             let current = readClipboardChangeCount()
             if let previous = clipboardChangeCount, current != previous {
                 shareLocalClipboardIfNeeded()
@@ -1769,17 +1839,21 @@ public final class SessionViewModel {
     }
 
     public func sendLocalClipboard() {
-        guard !profile.usesSpice else { return }
-        guard state.isConnected, !isObserving, let session else { return }
+        guard clipboardAvailable, sceneIsActive, state.isConnected, !isObserving, let session else { return }
         guard let text = readClipboard(), !text.isEmpty else {
             showMessage(NSLocalizedString("The local clipboard has no readable text, or clipboard access is unavailable.", comment: "Clipboard toast"))
             return
         }
+        let generation = clipboardGeneration
         Task {
+            guard generation == clipboardGeneration, clipboardAvailable, sceneIsActive, !isObserving else { return }
             do {
                 try await session.sendClipboard(text, automatic: false)
             } catch let error as RemoteSessionFailure where error.kind == .invalidInput {
-                showMessage(NSLocalizedString("Check the text size and encoding. Classic VNC clipboards only support Latin-1.", comment: "Clipboard text rejected"))
+                let message = profile.usesSpice
+                    ? NSLocalizedString("The SPICE guest agent rejected the text. Check its size and encoding.", comment: "Clipboard text rejected")
+                    : NSLocalizedString("Check the text size and encoding. Classic VNC clipboards only support Latin-1.", comment: "Clipboard text rejected")
+                showMessage(message)
             } catch {
                 showMessage(NSLocalizedString("Could not send clipboard text.", comment: "Clipboard toast"))
             }
@@ -1787,8 +1861,7 @@ public final class SessionViewModel {
     }
 
     public func fetchRemoteClipboard() {
-        guard !profile.usesSpice else { return }
-        guard sceneIsActive, state.isConnected, let session else { return }
+        guard clipboardAvailable, sceneIsActive, state.isConnected, let session else { return }
         fetchTask?.cancel()
         fetchTask = Task {
             defer { if !Task.isCancelled { fetchTask = nil } }
@@ -1921,6 +1994,10 @@ public final class SessionViewModel {
             clearStickyModifiers()
         }
         isObserving.toggle()
+        if profile.usesSpice {
+            resetClipboard()
+            if isObserving { cancelDesktopResize() }
+        }
         if isObserving {
             stopRecentering()
         } else {
@@ -1962,6 +2039,16 @@ public final class SessionViewModel {
         }
     }
 
+    private func updateSpiceResizeSupport() {
+        supportsDesktopResize = spiceResize && displays.count <= 1
+        if !supportsDesktopResize { cancelDesktopResize() }
+    }
+
+    private func cancelDesktopResize() {
+        resizingDesktop = false
+        keepDesktopSize()
+    }
+
     func keepDesktopSize() {
         showResolutionInput = false
         followsWindowSize = false
@@ -2001,6 +2088,7 @@ public final class SessionViewModel {
         guard serverSize != CGSize(width: width, height: height) else { return }
         resizingDesktop = true
         resizeTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
             let accepted = try? await session.setDesktopSize(width: UInt16(width), height: UInt16(height))
             guard !Task.isCancelled, let self else { return }
             self.resizingDesktop = false

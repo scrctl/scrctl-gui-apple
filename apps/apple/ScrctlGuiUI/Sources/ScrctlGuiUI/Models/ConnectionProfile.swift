@@ -367,6 +367,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         copy.username = username.trimmingCharacters(in: .whitespacesAndNewlines)
         copy.port = min(max(port, 1), 65535)
         copy.spiceCAPEM = usesSpice ? normalizedSpiceCA : nil
+        if !usesSpice { copy.controls.spiceSharedClipboard = nil }
         if var ssh = copy.ssh {
             ssh.host = ssh.host.trimmingCharacters(in: .whitespacesAndNewlines)
             ssh.username = ssh.username.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -401,6 +402,8 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
 public struct ControlPreferences: Codable, Hashable, Sendable {
     public var startInObserveMode: Bool
     public var sharedClipboard: Bool
+    /// Legacy SPICE connections inherited a hidden VNC default. Require separate opt-in.
+    public var spiceSharedClipboard: Bool?
     public var cursorMode: CursorMode
     public var scaling: RemoteContentMode
     public var autoReconnect: Bool

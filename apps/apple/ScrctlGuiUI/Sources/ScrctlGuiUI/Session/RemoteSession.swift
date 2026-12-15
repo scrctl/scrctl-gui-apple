@@ -312,6 +312,7 @@ public enum RemoteSessionEvent: Sendable {
     case frameBatch(RemoteFrameBatch)
     case cursor(RemoteCursorShape)
     case spiceMouseMode(absolute: Bool, canAbsolute: Bool, canRelative: Bool)
+    case spiceAgent(clipboard: Bool, resize: Bool)
     /// Pointer position reported by the server, normalized to 0...1.
     case pointerPosition(x: Double, y: Double)
     case clipboard(String)
@@ -532,5 +533,10 @@ public extension RemoteSessionProtocol {
 }
 
 public protocol RemoteSessionService: Sendable {
+    var usesTemporarySpiceFile: Bool { get }
     @MainActor func makeSession() -> any RemoteSessionProtocol
+}
+
+public extension RemoteSessionService {
+    var usesTemporarySpiceFile: Bool { false }
 }

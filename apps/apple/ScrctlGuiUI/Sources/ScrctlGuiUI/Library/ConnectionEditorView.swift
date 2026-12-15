@@ -807,7 +807,12 @@ public struct ConnectionEditorView: View {
                 }
             }
             Toggle("Start in Observe Mode", isOn: $draft.controls.startInObserveMode)
-            if !draft.usesSpice {
+            if draft.usesSpice {
+                Toggle("Use Shared Clipboard", isOn: Binding(
+                    get: { draft.controls.spiceSharedClipboard == true },
+                    set: { draft.controls.spiceSharedClipboard = $0 }
+                ))
+            } else {
                 Toggle("Use Shared Clipboard", isOn: $draft.controls.sharedClipboard)
             }
             Toggle("Remember Selected Display", isOn: Binding(
@@ -819,6 +824,7 @@ public struct ConnectionEditorView: View {
         } footer: {
             if draft.usesSpice {
                 Text("A SPICE session started in observe mode stays read-only until you reconnect with control enabled.")
+                Text("Shared Clipboard automatically exchanges text with the SPICE guest agent while you have control.")
             } else {
                 Text("Observe mode disables remote input. Shared Clipboard automatically exchanges text. You can also send or get text manually.")
             }

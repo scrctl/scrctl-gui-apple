@@ -50,6 +50,8 @@ public struct UniFfiSessionService: ScrctlGuiUI.RemoteSessionService {
         self.videoDecoding = videoDecoding
     }
 
+    public var usesTemporarySpiceFile: Bool { viewer != nil }
+
     @MainActor
     public func makeSession() -> any ScrctlGuiUI.RemoteSessionProtocol {
         UniFfiRemoteSession(downloadDirectory: nil, videoDecoding: videoDecoding(), viewer: viewer)
@@ -116,6 +118,9 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     private var observing = false
     private var isSpice = false
     private var spiceViewOnly = false
+    private var spiceClipboard = false
+    private var spiceResize = false
+    private var spiceMultipleDisplays = false
     private var spiceRegion: SpiceDisplayRegion?
     private var spiceCursorPosition: (x: UInt16, y: UInt16)?
     private var spiceCursorShape: RemoteCursorShape?
@@ -367,7 +372,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         }
         isSpice = true
         spiceViewOnly = observing
-        sharedClipboard = false
+        sharedClipboard = viewer == nil && profile.controls.spiceSharedClipboard == true && !spiceViewOnly
         let attempt = ScrctlGuiCore.ConnectionAttempt()
         connecting = attempt
         defer { connecting = nil }
@@ -391,6 +396,14 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 await native.disconnect()
                 throw CancellationError()
             }
+            do {
+                try await native.setClipboardSharing(enabled: sharedClipboard)
+                try Task.checkCancellation()
+                guard !finished else { throw CancellationError() }
+            } catch {
+                await native.disconnect()
+                throw error
+            }
             session = native
             updateSize(native.size())
             if width > 0 && height > 0 {
@@ -402,10 +415,6 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         } catch {
             if Task.isCancelled || finished { throw CancellationError() }
             if case let ScrctlGuiCore.SessionFailure.Session(kind, reason) = error {
-                if viewer != nil && (kind == .authenticationFailed || kind == .closed) {
-                    throw RemoteSessionFailure(kind: .unknown, reason: NSLocalizedString(
-                        "Download a fresh .vv file and open it again.", comment: "Expired SPICE connection"))
-                }
                 throw RemoteSessionFailure(kind: kind.remoteKind, reason: reason)
             }
             throw error
@@ -543,13 +552,17 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     }
 
     public func setClipboardSharing(_ enabled: Bool) async throws {
-        guard !isSpice else { throw RemoteTransferError.unsupported }
+        guard !isSpice || (viewer == nil && !spiceViewOnly) else {
+            throw RemoteTransferError.unsupported
+        }
         sharedClipboard = enabled
         try await session?.setClipboardSharing(enabled: enabled && !observing)
     }
 
     public func sendClipboard(_ text: String, automatic: Bool) async throws {
-        guard !isSpice else { throw RemoteTransferError.unsupported }
+        guard !isSpice || (spiceClipboard && (!automatic || viewer == nil)) else {
+            throw RemoteTransferError.unsupported
+        }
         guard let session, !finished, !observing else { throw RemoteTransferError.notConnected }
         guard !automatic || sharedClipboard else { return }
         do {
@@ -560,15 +573,14 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     }
 
     public func requestClipboard() async throws -> Bool {
-        guard !isSpice else { throw RemoteTransferError.unsupported }
+        guard !isSpice || (spiceClipboard && !observing) else { throw RemoteTransferError.unsupported }
         guard let session, !finished else { throw RemoteTransferError.notConnected }
         return try await session.requestClipboard()
     }
 
     public func setObserveMode(_ observing: Bool) async {
         self.observing = observing || spiceViewOnly
-        guard !isSpice else { return }
-        try? await session?.setClipboardSharing(enabled: sharedClipboard && !observing)
+        try? await session?.setClipboardSharing(enabled: sharedClipboard && !self.observing)
     }
 
     public func setFrameUpdatePolicy(_ policy: FrameUpdatePolicy) async throws -> FrameUpdateMode {
@@ -619,9 +631,21 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     }
 
     public func setDesktopSize(width: UInt16, height: UInt16) async throws -> Bool {
-        guard !isSpice else { throw RemoteTransferError.unsupported }
         guard let session, !finished, !observing else { throw CancellationError() }
+        guard !isSpice || canResizeSpiceDesktop(session) else { throw RemoteTransferError.unsupported }
         return try await session.setDesktopSize(width: width, height: height)
+    }
+
+    private func canResizeSpiceDesktop(_ session: ScrctlGuiCore.RemoteSession) -> Bool {
+        spiceResize && !spiceMultipleDisplays && session.supportsDesktopResize()
+    }
+
+    private func publishDesktopSupport(_ session: ScrctlGuiCore.RemoteSession) {
+        if isSpice {
+            continuation.yield(.spiceAgent(clipboard: spiceClipboard, resize: canResizeSpiceDesktop(session)))
+        } else {
+            continuation.yield(.desktopResizeSupport(session.supportsDesktopResize()))
+        }
     }
 
     public func selectDisplay(_ id: Int?) async throws {
@@ -1437,7 +1461,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             }
 
         case .resized(let width, let height):
-            continuation.yield(.desktopResizeSupport(!isSpice && session.supportsDesktopResize()))
+            publishDesktopSupport(session)
             lastFrameSequence = nil
             self.width = width
             self.height = height
@@ -1464,7 +1488,9 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             continuation.yield(.framebufferSize(width: Int(width), height: Int(height)))
 
         case .desktopLayout(let width, let height, let screens):
-            continuation.yield(.desktopResizeSupport(!isSpice && session.supportsDesktopResize()))
+            // Count the actual layout before filtering screens the canvas cannot render.
+            if isSpice { spiceMultipleDisplays = screens.count > 1 }
+            publishDesktopSupport(session)
             #if DEBUG
             if CanvasPresentation.isEnabled, !receivedDesktopLayout {
                 logger.info("Received first desktop layout: \(width)x\(height), \(screens.count) displays")
@@ -1528,12 +1554,19 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 }
             }
 
+        case .spiceAgent(let clipboard, let resize):
+            guard isSpice else { return }
+            spiceClipboard = clipboard
+            spiceResize = resize
+            publishDesktopSupport(session)
+
         case .clipboard(let text):
-            guard !isSpice else { return }
+            guard !isSpice || (spiceClipboard && !observing) else { return }
             continuation.yield(.clipboard(text))
 
         case .clipboardRequest:
-            guard sharedClipboard, !observing else { return }
+            // SPICE responds from the text already offered by the user.
+            guard !isSpice, sharedClipboard, !observing else { return }
             continuation.yield(.clipboardRequest)
 
         case .continuousUpdates(let live):

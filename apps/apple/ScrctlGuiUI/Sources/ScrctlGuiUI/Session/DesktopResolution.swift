@@ -12,7 +12,7 @@ enum DesktopResolution {
 enum ResolutionBlock: String {
     case offline = "Not connected"
     case observing = "View-only mode"
-    case spice = "Unavailable in SPICE sessions"
+    case spice = "Requires SPICE guest agent resize support"
     case apple = "Unavailable with Mac Screen Sharing"
     case multiple = "Requires a single display"
     case unknown = "Server support unconfirmed"
@@ -23,8 +23,8 @@ extension SessionViewModel {
     var resolutionBlock: ResolutionBlock? {
         guard state.isConnected else { return .offline }
         if isObserving { return .observing }
-        if profile.usesSpice { return .spice }
         guard supportsDesktopResize else {
+            if profile.usesSpice { return displays.count > 1 ? .multiple : .spice }
             if isAppleRemote { return .apple }
             return displays.count > 1 ? .multiple : .unknown
         }

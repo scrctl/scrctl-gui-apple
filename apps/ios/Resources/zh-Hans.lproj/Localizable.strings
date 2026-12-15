@@ -562,7 +562,10 @@
 "Remote Resolution" = "远程分辨率";
 "Not connected" = "尚未连接";
 "View-only mode" = "仅观看模式";
-"Unavailable in SPICE sessions" = "SPICE 会话暂不支持";
+"Requires SPICE guest agent resize support" = "需要 SPICE 客户机代理支持调整分辨率";
+"Shared Clipboard automatically exchanges text with the SPICE guest agent while you have control." = "共享剪贴板会在你拥有控制权时与 SPICE 客户机代理自动交换文本。";
+"The SPICE guest agent rejected the text. Check its size and encoding." = "SPICE 客户机代理未接受文本。请检查文本大小和编码。";
+"Send or fetch clipboard text" = "发送或获取剪贴板文本";
 "Unavailable with Mac Screen Sharing" = "Mac 屏幕共享暂不支持";
 "Requires a single display" = "仅支持单屏桌面";
 "Server support unconfirmed" = "尚未确认服务器支持";
@@ -598,4 +601,7 @@
 "Only open trusted files. This connection will not be saved." = "请确认文件来源可信。本次连接不会保存到连接库。";
 "Cannot open SPICE file" = "无法打开 SPICE 文件";
 "Choose a valid TLS SPICE .vv file up to 256 KB." = "请选择不超过 256 KB 且支持 TLS 的 SPICE .vv 文件。";
-"Download a fresh .vv file and open it again." = "请重新下载 .vv 文件并打开。";
+"The SPICE ticket may have expired. Download a fresh .vv file and open it again." = "SPICE 票据可能已过期。请重新下载 .vv 文件并打开。";
+"The SPICE ticket was rejected or may have expired. Enter a new ticket." = "SPICE 票据被拒绝或可能已过期。请输入新票据。";
+"SPICE cannot type this text. Use Send Local Clipboard instead." = "SPICE 无法通过键盘输入这段文本。请使用“发送本地剪贴板”。";
+"SPICE cannot type this text. Clipboard transfer requires a SPICE guest agent." = "SPICE 无法通过键盘输入这段文本。使用剪贴板传输需要 SPICE 客户机代理。";
