@@ -525,6 +525,7 @@
 "Distinct frames presented/s" = "实际呈现的不同画面（帧/秒）";
 "Receive speed" = "接收速度";
 "Receive queue (TCP)" = "接收队列（TCP）";
+"Estimated TCP drain (ms)" = "预计读完 TCP 队列（毫秒）";
 "Core updates coalesced/s" = "Core 合并更新（次/秒）";
 "Updates replaced before presentation/s" = "呈现前被替换的更新（次/秒）";
 "Push pauses (count)" = "推流暂停（次）";

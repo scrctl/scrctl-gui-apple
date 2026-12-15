@@ -1,6 +1,21 @@
 import ScrctlGuiCanvas
 import SwiftUI
 
+struct TCPReceiveSample {
+    let pendingBytes: UInt64?
+    let bytesPerSecond: Double?
+
+    // Time to read this snapshot of the kernel queue at the measured rate,
+    // assuming no new traffic. This does not include decode or display time.
+    var estimatedDrainMilliseconds: Double? {
+        guard let pendingBytes else { return nil }
+        guard pendingBytes > 0 else { return 0 }
+        guard let bytesPerSecond, bytesPerSecond.isFinite, bytesPerSecond > 0 else { return nil }
+        let milliseconds = Double(pendingBytes) * 1_000 / bytesPerSecond
+        return milliseconds.isFinite ? milliseconds.rounded(.up) : nil
+    }
+}
+
 struct SessionDiagnosticsPanel: View {
     let session: any RemoteSessionProtocol
     let renderer: RemoteCanvasRenderer
@@ -9,8 +24,7 @@ struct SessionDiagnosticsPanel: View {
     @State private var published: Double?
     @State private var presented: Double?
     @State private var replaced: Double?
-    @State private var pendingBytes: UInt64?
-    @State private var bytesPerSecond: Double?
+    @State private var tcp: TCPReceiveSample?
     @State private var coalesced: Double?
     @State private var livePauseCount: UInt64?
     @State private var livePaused = false
@@ -25,8 +39,9 @@ struct SessionDiagnosticsPanel: View {
             row("Received RFB updates/s", value: rate(received))
             row("Core updates published/s", value: rate(published))
             row("Distinct frames presented/s", value: rate(presented))
-            row("Receive speed", value: bytesPerSecond.map { "\(byteSize($0))/s" })
-            row("Receive queue (TCP)", value: pendingBytes.map { byteSize(Double($0)) })
+            row("Receive speed", value: tcp?.bytesPerSecond.map { "\(byteSize($0))/s" })
+            row("Receive queue (TCP)", value: tcp?.pendingBytes.map { byteSize(Double($0)) })
+            row("Estimated TCP drain (ms)", value: tcp?.estimatedDrainMilliseconds?.formatted())
             row("Core updates coalesced/s", value: rate(coalesced))
             row("Updates replaced before presentation/s", value: rate(replaced))
             if let livePauseCount {
@@ -68,8 +83,8 @@ struct SessionDiagnosticsPanel: View {
         let diagnosticsID = renderer.startFrameDiagnostics()
         await session.setFrameDiagnosticsEnabled(true)
         let clock = ContinuousClock()
-        var previousTime = clock.now
         var previous = await session.frameDiagnostics()
+        var previousTime = clock.now
         var pauseBaseline = previous?.livePauseCount
         var previousPresented = renderer.distinctPresentedUpdates
         var previousReplaced = renderer.replacedFrameUpdates
@@ -101,8 +116,10 @@ struct SessionDiagnosticsPanel: View {
             } else {
                 livePauseCount = nil
             }
-            pendingBytes = current?.pendingTcpBytes
-            bytesPerSecond = perSecond(current?.receivedBytes, previous?.receivedBytes)
+            tcp = TCPReceiveSample(
+                pendingBytes: current?.pendingTcpBytes,
+                bytesPerSecond: perSecond(current?.receivedBytes, previous?.receivedBytes)
+            )
             previous = current
             previousPresented = currentPresented
             previousReplaced = currentReplaced
