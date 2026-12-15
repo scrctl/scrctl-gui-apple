@@ -664,6 +664,8 @@ public protocol ConnectionAttemptProtocol: AnyObject, Sendable {
      */
     func connectSpice(host: String, port: UInt16, ticket: String, caPem: String?, viewOnly: Bool) async throws  -> RemoteSession
 
+    func connectSpiceFile(file: SpiceViewerFile, viewOnly: Bool) async throws  -> RemoteSession
+
 }
 /**
  * Cancels the transport even before authentication yields a RemoteSession.
@@ -791,6 +793,22 @@ open func connectSpice(host: String, port: UInt16, ticket: String, caPem: String
             rustFutureFunc: {
                 uniffi_rfb_ffi_fn_method_connectionattempt_connect_spice(
                         self.uniffiCloneHandle(),FfiConverterString.lower(host),FfiConverterUInt16.lower(port),FfiConverterString.lower(ticket),FfiConverterOptionString.lower(caPem),FfiConverterBool.lower(viewOnly)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_u64,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_u64,
+            freeFunc: ffi_rfb_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeRemoteSession_lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
+open func connectSpiceFile(file: SpiceViewerFile, viewOnly: Bool)async throws  -> RemoteSession  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_connectionattempt_connect_spice_file(
+                        self.uniffiCloneHandle(),FfiConverterTypeSpiceViewerFile_lower(file),FfiConverterBool.lower(viewOnly)
                 )
             },
             pollFunc: ffi_rfb_ffi_rust_future_poll_u64,
@@ -1745,6 +1763,160 @@ public func FfiConverterTypeRemoteSession_lift(_ handle: UInt64) throws -> Remot
 #endif
 public func FfiConverterTypeRemoteSession_lower(_ value: RemoteSession) -> UInt64 {
     return FfiConverterTypeRemoteSession.lower(value)
+}
+
+
+
+
+
+
+/**
+ * Parsed once and never serialized to a profile. Only the display address crosses back.
+ */
+public protocol SpiceViewerFileProtocol: AnyObject, Sendable {
+
+    func address()  -> String
+
+    func port()  -> UInt16
+
+    func proxied()  -> Bool
+
+}
+/**
+ * Parsed once and never serialized to a profile. Only the display address crosses back.
+ */
+open class SpiceViewerFile: SpiceViewerFileProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_rfb_ffi_fn_clone_spiceviewerfile(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_rfb_ffi_fn_free_spiceviewerfile(handle, $0) }
+    }
+
+
+public static func parse(contents: Data)throws  -> SpiceViewerFile  {
+    return try  FfiConverterTypeSpiceViewerFile_lift(try rustCallWithError(FfiConverterTypeSessionFailure_lift) {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_constructor_spiceviewerfile_parse(
+        FfiConverterData.lower(contents),uniffiCallStatus
+    )
+})
+}
+
+
+
+open func address() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_spiceviewerfile_address(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func port() -> UInt16  {
+    return try!  FfiConverterUInt16.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_spiceviewerfile_port(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func proxied() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_spiceviewerfile_proxied(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSpiceViewerFile: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = SpiceViewerFile
+
+    public static func lift(_ handle: UInt64) throws -> SpiceViewerFile {
+        return SpiceViewerFile(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: SpiceViewerFile) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SpiceViewerFile {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SpiceViewerFile, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSpiceViewerFile_lift(_ handle: UInt64) throws -> SpiceViewerFile {
+    return try FfiConverterTypeSpiceViewerFile.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSpiceViewerFile_lower(_ value: SpiceViewerFile) -> UInt64 {
+    return FfiConverterTypeSpiceViewerFile.lower(value)
 }
 
 
@@ -3859,6 +4031,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_connectionattempt_connect_spice() != 38646) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_connectionattempt_connect_spice_file() != 60888) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_remotesession_announce_upload() != 54961) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3982,6 +4157,15 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_remotesession_upload_summary() != 45751) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_spiceviewerfile_address() != 30167) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_spiceviewerfile_port() != 40571) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_spiceviewerfile_proxied() != 53131) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_constructor_connectionattempt_new() != 58578) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4001,6 +4185,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_constructor_remotesession_connect_requesting_mac_sharing() != 55922) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_constructor_spiceviewerfile_parse() != 51213) {
         return InitializationResult.apiChecksumMismatch
     }
 

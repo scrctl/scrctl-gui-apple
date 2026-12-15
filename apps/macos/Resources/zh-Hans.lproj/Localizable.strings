@@ -599,3 +599,9 @@
 "TLS port must be between 1 and 65535." = "TLS 端口必须介于 1 到 65535 之间。";
 "Check the CA certificate in Security." = "请检查“安全”中的 CA 证书。";
 "Check the SPICE hostname and TLS port." = "请检查 SPICE 主机名和 TLS 端口。";
+"Open SPICE File…" = "打开 SPICE 文件…";
+"Open SPICE connection?" = "打开 SPICE 连接？";
+"Only open trusted files. This connection will not be saved." = "请确认文件来源可信。本次连接不会保存到连接库。";
+"Cannot open SPICE file" = "无法打开 SPICE 文件";
+"Choose a valid TLS SPICE .vv file up to 256 KB." = "请选择不超过 256 KB 且支持 TLS 的 SPICE .vv 文件。";
+"Download a fresh .vv file and open it again." = "请重新下载 .vv 文件并打开。";

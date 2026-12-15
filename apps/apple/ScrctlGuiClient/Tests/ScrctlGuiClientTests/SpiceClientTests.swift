@@ -4,6 +4,18 @@ import ScrctlGuiUI
 import XCTest
 
 final class SpiceClientTests: XCTestCase {
+    func testFileCreatesOnlyAnEphemeralProfile() throws {
+        let file = "[virt-viewer]\ntype=spice\nhost=desktop.invalid\ntls-port=6301\npassword=sample-secret\n"
+        let request = try SpiceFileRequest(contents: Data(file.utf8))
+        XCTAssertTrue(request.profile.usesSpice)
+        XCTAssertEqual(request.profile.host, "desktop.invalid")
+        XCTAssertEqual(request.profile.connectionPort, 6301)
+        XCTAssertFalse(request.profile.controls.sharedClipboard)
+        let saved = try JSONEncoder().encode(request.profile)
+        XCTAssertFalse(String(decoding: saved, as: UTF8.self).contains("sample-secret"))
+        XCTAssertThrowsError(try SpiceFileRequest(contents: Data(file.replacingOccurrences(of: "tls-port", with: "port").utf8)))
+    }
+
     func testLocalDisplayClipsDamageAndMapsBothCoordinateDirections() throws {
         let region = try XCTUnwrap(SpiceDisplayRegion(
             .init(id: 2, x: 1024, y: 80, width: 800, height: 600, flags: 0),

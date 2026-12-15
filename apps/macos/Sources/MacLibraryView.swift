@@ -1,3 +1,4 @@
+import ScrctlGuiClient
 import ScrctlGuiUI
 import SwiftUI
 
@@ -7,6 +8,7 @@ struct MacLibraryView: View {
     @Environment(\.openWindow) private var openWindow
 
     @State private var selection: LibraryDestination? = .section(.nearby)
+    @State private var selectingViewer = false
     @State private var searchText = ""
     @State private var activeSheet: LibrarySheet?
     #if SCRCTL_XDB
@@ -69,7 +71,7 @@ struct MacLibraryView: View {
         .navigationSplitViewStyle(.balanced)
         .focusedSceneValue(
             \.libraryCommands,
-            LibraryCommands(quickConnect: { activeSheet = .quickConnect })
+            LibraryCommands(quickConnect: { activeSheet = .quickConnect }, openViewer: { selectingViewer = true })
         )
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
@@ -103,10 +105,13 @@ struct MacLibraryView: View {
         }
         #endif
         .onAppear(perform: autoConnectForTesting)
-        .onOpenURL { url in
+        .modifier(SpiceFileImport(selecting: $selectingViewer, open: { request in
+            MacSessionWindow.prepare(request)
+            connect(request.profile)
+        }, openLink: { url in
             guard let profile = store.resolveLink(url, sharedClipboard: settings.settings.sharedClipboard) else { return }
             connect(profile)
-        }
+        }))
     }
 
     @ViewBuilder

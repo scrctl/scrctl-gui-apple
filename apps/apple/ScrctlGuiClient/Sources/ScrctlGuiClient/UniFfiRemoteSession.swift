@@ -43,13 +43,16 @@ private extension ScrctlGuiCore.SessionFailureKind {
 public struct UniFfiSessionService: ScrctlGuiUI.RemoteSessionService {
     private let videoDecoding: @MainActor @Sendable () -> VideoDecoding
 
-    public init(videoDecoding: @escaping @MainActor @Sendable () -> VideoDecoding = { .software }) {
+    private let viewer: SpiceFileRequest?
+
+    public init(viewer: SpiceFileRequest? = nil, videoDecoding: @escaping @MainActor @Sendable () -> VideoDecoding = { .software }) {
+        self.viewer = viewer
         self.videoDecoding = videoDecoding
     }
 
     @MainActor
     public func makeSession() -> any ScrctlGuiUI.RemoteSessionProtocol {
-        UniFfiRemoteSession(videoDecoding: videoDecoding())
+        UniFfiRemoteSession(downloadDirectory: nil, videoDecoding: videoDecoding(), viewer: viewer)
     }
 }
 
@@ -154,7 +157,10 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         self.init(downloadDirectory: nil, videoDecoding: videoDecoding)
     }
 
-    init(downloadDirectory: URL?, videoDecoding: VideoDecoding = .software) {
+    private let viewer: SpiceFileRequest?
+
+    init(downloadDirectory: URL?, videoDecoding: VideoDecoding = .software, viewer: SpiceFileRequest? = nil) {
+        self.viewer = viewer
         self.downloadDirectory = downloadDirectory
         self.videoDecoding = videoDecoding
         let (stream, continuation) = AsyncStream.makeStream(
@@ -357,9 +363,6 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         guard profile.spiceCAIsValid else {
             throw SessionSetupError(NSLocalizedString("Check the CA certificate in Security.", comment: "SPICE CA"))
         }
-        let ticket = ticket ?? OpenScreensCredentials.secret(
-            kind: OpenScreensCredentials.spiceTicketKind, for: profile.id
-        ) ?? ""
         isSpice = true
         spiceViewOnly = observing
         sharedClipboard = false
@@ -368,7 +371,14 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         defer { connecting = nil }
         do {
             let native = try await withTaskCancellationHandler {
-                try await attempt.connectSpice(
+                if let viewer {
+                    guard viewer.id == profile.id else { throw CancellationError() }
+                    return try await attempt.connectSpiceFile(file: viewer.file, viewOnly: spiceViewOnly)
+                }
+                let ticket = ticket ?? OpenScreensCredentials.secret(
+                    kind: OpenScreensCredentials.spiceTicketKind, for: profile.id
+                ) ?? ""
+                return try await attempt.connectSpice(
                     host: profile.trimmedHost, port: port, ticket: ticket,
                     caPem: profile.normalizedSpiceCA, viewOnly: spiceViewOnly
                 )
@@ -390,6 +400,10 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         } catch {
             if Task.isCancelled || finished { throw CancellationError() }
             if case let ScrctlGuiCore.SessionFailure.Session(kind, reason) = error {
+                if viewer != nil && (kind == .authenticationFailed || kind == .closed) {
+                    throw RemoteSessionFailure(kind: .protocolViolation, reason: NSLocalizedString(
+                        "Download a fresh .vv file and open it again.", comment: "Expired SPICE connection"))
+                }
                 throw RemoteSessionFailure(kind: kind.remoteKind, reason: reason)
             }
             throw error

@@ -3,6 +3,18 @@ import ScrctlGuiUI
 import SwiftUI
 
 struct MacSessionWindow: View {
+    // Only the random ID is passed to SwiftUI's Codable window route.
+    @MainActor private static var pending: [UUID: SpiceFileRequest] = [:]
+
+    @MainActor static func prepare(_ request: SpiceFileRequest) {
+        let id = request.id
+        pending[id] = request
+        Task {
+            try? await Task.sleep(for: .seconds(30))
+            pending.removeValue(forKey: id)
+        }
+    }
+
     let route: SessionRoute
 
     @Environment(ConnectionStore.self) private var store
@@ -21,7 +33,7 @@ struct MacSessionWindow: View {
                 .navigationTitle(model.profile.name)
                 .navigationSubtitle(model.profile.endpoint)
                 .focusedSceneValue(\.sessionCommands, commands(for: model))
-            } else if store.connection(id: route.profileID) != nil {
+            } else if Self.pending[route.profileID] != nil || store.connection(id: route.profileID) != nil {
                 ProgressView("Opening Session…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -38,10 +50,12 @@ struct MacSessionWindow: View {
     }
 
     private func createModelIfNeeded() {
-        guard model == nil, let profile = store.connection(id: route.profileID) else { return }
+        guard model == nil else { return }
+        let viewer = Self.pending.removeValue(forKey: route.profileID)
+        guard let profile = viewer?.profile ?? store.connection(id: route.profileID) else { return }
         model = SessionViewModel(
             profile: profile.forSession(observeOnly: route.observeRequestID != nil),
-            service: UniFfiSessionService { [settings] in settings.settings.videoDecoding },
+            service: UniFfiSessionService(viewer: viewer) { [settings] in settings.settings.videoDecoding },
             connectionStore: store,
             initialMacSessionChoice: route.guestRequestID != nil ? .guest : nil
         )

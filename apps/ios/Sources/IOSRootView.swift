@@ -8,6 +8,7 @@ struct IOSRootView: View {
     @Environment(ConnectionStore.self) private var store
     @Environment(\.openWindow) private var openWindow
 
+    @State private var viewer: SpiceFileRequest?
     @State private var linkProfile: ConnectionProfile?
 
     var body: some View {
@@ -21,7 +22,10 @@ struct IOSRootView: View {
         .fullScreenCover(item: $linkProfile) { profile in
             IOSSessionPresenter(profile: profile, store: store, settings: settings)
         }
-        .onOpenURL(perform: openLink)
+        .fullScreenCover(item: $viewer) { request in
+            IOSSessionPresenter(profile: request.profile, store: store, settings: settings, viewer: request)
+        }
+        .modifier(SpiceFileImport(open: { viewer = $0 }, openLink: openLink))
     }
 
     private func openLink(_ url: URL) {
@@ -46,11 +50,11 @@ struct IOSSessionPresenter: View {
     private let profile: ConnectionProfile
     @State private var model: SessionViewModel
 
-    init(profile: ConnectionProfile, store: ConnectionStore, settings: SettingsStore, asGuest: Bool = false) {
+    init(profile: ConnectionProfile, store: ConnectionStore, settings: SettingsStore, asGuest: Bool = false, viewer: SpiceFileRequest? = nil) {
         self.profile = profile
         _model = State(initialValue: SessionViewModel(
             profile: profile,
-            service: UniFfiSessionService { settings.settings.videoDecoding },
+            service: UniFfiSessionService(viewer: viewer) { settings.settings.videoDecoding },
             connectionStore: store,
             initialMacSessionChoice: asGuest ? .guest : nil
         ))
