@@ -22,7 +22,7 @@ struct MacLibraryView: View {
         #if SCRCTL_XDB
         guard settings.settings.discoverNearby else { return [] }
         return xdbDevices.map { device in
-            NearbyLibraryDevice(id: device.id, name: device.name, detail: String(localized: "Screen Mirroring"), symbol: "iphone") {
+            NearbyLibraryDevice(engine: .xdb, id: device.id, name: device.name, detail: String(localized: "Screen Mirroring"), symbol: "iphone") {
                 openWindow(id: MacSceneID.xdbSession, value: device)
             }
         }

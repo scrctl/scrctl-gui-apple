@@ -161,14 +161,33 @@ public enum ConnectionQuality: String, Codable, CaseIterable, Identifiable, Send
     }
 }
 
-public enum DesktopProtocol: String, Codable, Sendable {
-    case vnc, macHighPerformance, spice, proxmox
+/// An engine runs a session. A connection source supplies its target.
+public enum SessionEngine: String, CaseIterable, Sendable {
+    case vnc, macHighPerformance, spice, xdb
 
     func accepts(_ capabilities: Set<TunnelCapability>) -> Bool {
         switch self {
-        case .vnc, .spice, .proxmox: capabilities.contains(.tcpStream)
+        case .vnc, .spice: capabilities.contains(.tcpStream)
         case .macHighPerformance: capabilities.isSuperset(of: [.tcpStream, .udpDatagrams])
+        case .xdb: false // A paired device is opened through the local XDB runtime.
         }
+    }
+}
+
+/// Persist the source, including the distinction between PVE and direct SPICE.
+public enum DesktopProtocol: String, Codable, Sendable {
+    case vnc, macHighPerformance, spice, proxmox
+
+    public var engine: SessionEngine {
+        switch self {
+        case .vnc: .vnc
+        case .macHighPerformance: .macHighPerformance
+        case .spice, .proxmox: .spice
+        }
+    }
+
+    func accepts(_ capabilities: Set<TunnelCapability>) -> Bool {
+        engine.accepts(capabilities)
     }
 
     var availableTunnelKinds: [TunnelKind] {
@@ -300,8 +319,9 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
 
     // MARK: - Derived values
 
-    public var usesVNC: Bool { (protocolKind ?? .vnc) == .vnc }
-    public var usesMacHighPerformance: Bool { protocolKind == .macHighPerformance }
+    public var engine: SessionEngine { (protocolKind ?? .vnc).engine }
+    public var usesVNC: Bool { engine == .vnc }
+    public var usesMacHighPerformance: Bool { engine == .macHighPerformance }
 
     // Match the endpoint and account constraints of the LAN transport.
     public static func validMacHost(_ host: String) -> Bool {
@@ -318,7 +338,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     }
 
     public var usesProxmox: Bool { protocolKind == .proxmox }
-    public var usesSpice: Bool { protocolKind == .spice || usesProxmox }
+    public var usesSpice: Bool { engine == .spice }
     public var connectionPort: Int {
         if usesMacHighPerformance { return 5900 }
         if usesProxmox { return proxmoxPort ?? 8006 }

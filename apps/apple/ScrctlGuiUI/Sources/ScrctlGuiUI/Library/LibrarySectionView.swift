@@ -3,14 +3,16 @@ import SwiftUI
 
 /// A nearby device supplied by a platform-specific session backend.
 public struct NearbyLibraryDevice: Identifiable {
+    public let engine: SessionEngine
     public let id: String
     public let name: String
     let detail: String
     let symbol: String
     let connect: () -> Void
 
-    public init(id: String, name: String, detail: String, symbol: String, connect: @escaping () -> Void) {
-        self.id = id
+    public init(engine: SessionEngine, id: String, name: String, detail: String, symbol: String, connect: @escaping () -> Void) {
+        self.engine = engine
+        self.id = "\(engine.rawValue):\(id)"
         self.name = name
         self.detail = detail
         self.symbol = symbol

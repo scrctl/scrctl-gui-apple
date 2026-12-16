@@ -4,6 +4,14 @@ import Synchronization
 
 @MainActor
 final class TunnelTests: XCTestCase {
+    func testConnectionSourcesResolveToEngines() {
+        XCTAssertEqual(ConnectionProfile(name: "Legacy", host: "desktop.invalid").engine, .vnc)
+        XCTAssertEqual(DesktopProtocol.macHighPerformance.engine, .macHighPerformance)
+        XCTAssertEqual(DesktopProtocol.spice.engine, DesktopProtocol.proxmox.engine)
+        XCTAssertEqual(DesktopProtocol.proxmox.engine, .spice)
+        XCTAssertFalse(SessionEngine.xdb.accepts([.tcpStream, .udpDatagrams]))
+    }
+
     func testProtocolChoosesUsingCapabilities() throws {
         for desktop in [DesktopProtocol.vnc, .spice, .proxmox] {
             XCTAssertFalse(desktop.accepts([]))
