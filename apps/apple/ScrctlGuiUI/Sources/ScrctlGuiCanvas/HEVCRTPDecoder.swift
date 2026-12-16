@@ -28,6 +28,12 @@ public final class HEVCRTPDecoder {
     private let ssrc: UInt32
 
     private var strips = StripSequence()
+    // Development diagnostics are opt-in. Keep only the first failure in
+    // each outage. A gap at this boundary is after transport validation
+    // and reordering, and cannot alone prove loss on the network.
+    private var trace: RecoveryTrace? =
+        ProcessInfo.processInfo.environment["SCRCTL_HP_RECOVERY_TRACE"] == "1" ? RecoveryTrace() : nil
+
     private var stripImages = [Int: CVPixelBuffer]()
     private var dirty = false
 
@@ -94,6 +100,18 @@ public final class HEVCRTPDecoder {
 
     /// Returns one decoded frame at most. Incomplete access units are discarded.
     public func decode(authenticatedRTP datagram: Data) throws -> CVPixelBuffer? {
+        guard trace != nil else { return try decodePacket(datagram) }
+        let wasReady = !awaitingDesktop
+        defer {
+            if let event = trace?.transition(wasReady: wasReady, ready: !awaitingDesktop,
+                                             now: DispatchTime.now().uptimeNanoseconds) {
+                FileHandle.standardError.write(Data(("HP recovery " + event + "\n").utf8))
+            }
+        }
+        return try decodePacket(datagram)
+    }
+
+    private func decodePacket(_ datagram: Data) throws -> CVPixelBuffer? {
         let bytes = [UInt8](datagram)
         guard bytes.count >= 12, bytes[0] >> 6 == 2, bytes[1] & 0x7f == payloadType,
               bytes.count <= 65_535 else { return nil }
@@ -107,7 +125,10 @@ public final class HEVCRTPDecoder {
             // Marker order is known only at the end of a strip. When
             // the missing picture precedes this intact one, the current
             // fragments may already contain the recovery IDR.
-            if step.reset { discardDesktop(keepingFragments: step.intactContinuation) }
+            if step.reset {
+                if let cause = strips.failure { trace?.record(cause) }
+                discardDesktop(keepingFragments: step.intactContinuation)
+            }
             guard step.accept else { return nil }
             let previous = step.newDesktop ? flushDesktop() : nil
             // The four SSRCs share a prediction chain. Keep unchanged strips
@@ -117,6 +138,7 @@ public final class HEVCRTPDecoder {
                 guard last else { return previous }
                 guard let image, CVPixelBufferGetWidth(image) == 3840,
                       CVPixelBufferGetHeight(image) == 544 else {
+                    trace?.record(image == nil ? .noPicture : .dimensions)
                     discardDesktop()
                     return previous
                 }
@@ -124,6 +146,7 @@ public final class HEVCRTPDecoder {
                 dirty = true
                 return lane == 3 ? (flushDesktop() ?? previous) : previous
             } catch {
+                trace?.record(.decodeError)
                 discardDesktop()
                 throw error
             }
@@ -137,6 +160,7 @@ public final class HEVCRTPDecoder {
             let delta = sequence &- nextSequence
             guard delta < 0x8000 else { return nil }
             gap = delta != 0
+            if gap { trace?.record(.rtp(lane: 0, delta: Int(delta))) }
         } else {
             gap = false
         }
@@ -164,6 +188,7 @@ public final class HEVCRTPDecoder {
         }
         guard !damaged, !completed else { return nil }
         guard !gap || (inBand && newPicture), let payload = Self.payload(bytes), appendPayload(payload) else {
+            trace?.record(.payload)
             damaged = true
             needsRandomAccess = true
             return nil
@@ -172,11 +197,13 @@ public final class HEVCRTPDecoder {
         guard bytes[1] & 0x80 != 0 else { return nil }
         completed = true
         guard fragment.isEmpty else {
+            trace?.record(.unfinishedNAL)
             needsRandomAccess = true
             return nil
         }
         if inBand {
             for (kind, data) in pending where parameters[kind] != data {
+                trace?.record(.formatChange)
                 parameters[kind] = data
                 needsRandomAccess = true
                 decoder = nil
@@ -195,8 +222,10 @@ public final class HEVCRTPDecoder {
         do {
             let image = try decoder.decode(makeSample(timestamp: packetTimestamp, format: format))
             if image != nil { needsRandomAccess = false }
+            else { trace?.record(.decoderDrop) }
             return image
         } catch {
+            trace?.record(.decodeError)
             needsRandomAccess = true
             throw error
         }
@@ -404,7 +433,39 @@ struct PictureLossFeedback {
     }
 }
 
-/// Ordered relay only. Sparse desktops have increasing (not necessarily
+enum PictureFailure: Equatable {
+    case rtp(lane: Int, delta: Int)
+    case interruptedStrip(previous: Int, next: Int)
+    case laneOrder(previous: Int, next: Int)
+    case markerOrder(lane: Int, delta: Int)
+    case missingOrder, payload, unfinishedNAL, formatChange
+    case noPicture, dimensions, decoderDrop, decodeError
+}
+
+struct RecoveryTrace {
+    private var first: PictureFailure?
+    private var since: UInt64?
+
+    mutating func record(_ cause: PictureFailure) {
+        if first == nil { first = cause }
+    }
+
+    mutating func transition(wasReady: Bool, ready: Bool, now: UInt64) -> String? {
+        defer { first = nil }
+        if wasReady && !ready {
+            since = now
+            let cause = first.map { String(describing: $0) } ?? "reference"
+            return "at_ms=\(now / 1_000_000) cause=\(cause)"
+        }
+        if ready, let start = since {
+            since = nil
+            return "at_ms=\(now / 1_000_000) complete_us=\((now &- start) / 1_000)"
+        }
+        return nil
+    }
+}
+
+/// Ordered decoder input. Sparse desktops have increasing (not necessarily
 /// consecutive) lanes. A missing whole picture still breaks marker order.
 struct StripSequence {
     private var next = [UInt16?](repeating: nil, count: 4)
@@ -413,11 +474,13 @@ struct StripSequence {
     private var lastLane = -1
     private var picture: UInt32 = 0
     private var nextOrder: UInt16?
+    private(set) var failure: PictureFailure?
 
     mutating func accept(lane: Int, timestamp ts: UInt32, sequence: UInt16,
                          last: Bool, markerOrder: UInt16?)
         -> (accept: Bool, reset: Bool, picture: UInt32, newDesktop: Bool, intactContinuation: Bool) {
-        let gap = next[lane].map { $0 != sequence } ?? false
+        let delta = next[lane].map { Int(Int16(bitPattern: sequence &- $0)) } ?? 0
+        let gap = delta != 0
         next[lane] = sequence &+ 1
         let changed = timestamp != ts
         let interrupted = activeLane.map { changed || $0 != lane } ?? false
@@ -427,12 +490,18 @@ struct StripSequence {
             lastLane = -1
         }
         let invalid = lane <= lastLane || (gap && inPicture) || (last && markerOrder == nil)
-        var reset = gap || interrupted || invalid
+        failure = nil
+        if gap { failure = .rtp(lane: lane, delta: delta) }
+        else if interrupted, let activeLane { failure = .interruptedStrip(previous: activeLane, next: lane) }
+        else if lane <= lastLane { failure = .laneOrder(previous: lastLane, next: lane) }
+        else if last && markerOrder == nil { failure = .missingOrder }
         activeLane = last ? nil : lane
         let current = picture
         if last {
             if let nextOrder, markerOrder != nextOrder {
-                reset = true
+                if failure == nil, let markerOrder {
+                    failure = .markerOrder(lane: lane, delta: Int(Int16(bitPattern: markerOrder &- nextOrder)))
+                }
                 // A missing whole picture will also appear as a lane
                 // gap when its SSRC resumes. Start a fresh baseline so
                 // that the same loss cannot invalidate recovery twice.
@@ -442,7 +511,7 @@ struct StripSequence {
             lastLane = lane
             picture &+= 1
         }
-        return (!invalid, reset, current, changed, inPicture && !invalid)
+        return (!invalid, failure != nil, current, changed, inPicture && !invalid)
     }
 }
 #endif

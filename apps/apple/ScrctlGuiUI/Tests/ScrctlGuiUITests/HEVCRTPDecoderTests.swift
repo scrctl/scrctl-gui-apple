@@ -235,6 +235,7 @@ final class HEVCRTPDecoderTests: XCTestCase {
         XCTAssertTrue(bottom.accept && !bottom.reset)
         let missing = order.accept(lane: 0, timestamp: 45, sequence: 1, last: true, markerOrder: 4)
         XCTAssertTrue(missing.reset)
+        XCTAssertEqual(order.failure, .markerOrder(lane: 0, delta: 1))
     }
 
     func testStripSequenceRejectsMixedFragmentsAndGaps() {
@@ -243,12 +244,30 @@ final class HEVCRTPDecoderTests: XCTestCase {
         let lost = order.accept(lane: 0, timestamp: 1, sequence: 3, last: true, markerOrder: 0)
         XCTAssertFalse(lost.accept)
         XCTAssertTrue(lost.reset)
+        XCTAssertEqual(order.failure, .rtp(lane: 0, delta: 1))
         XCTAssertTrue(order.accept(lane: 2, timestamp: 2, sequence: 1, last: false, markerOrder: nil).accept)
         XCTAssertTrue(order.accept(lane: 3, timestamp: 2, sequence: 1, last: true, markerOrder: 1).reset)
+        XCTAssertEqual(order.failure, .interruptedStrip(previous: 2, next: 3))
         XCTAssertFalse(order.accept(lane: 1, timestamp: 2, sequence: 1, last: true, markerOrder: 2).accept)
+        XCTAssertEqual(order.failure, .laneOrder(previous: 3, next: 1))
         XCTAssertTrue(order.accept(lane: 1, timestamp: 3, sequence: 2, last: false, markerOrder: nil).accept)
         XCTAssertTrue(order.accept(lane: 1, timestamp: 4, sequence: 3, last: true, markerOrder: 3).reset)
         XCTAssertFalse(order.accept(lane: 0, timestamp: 5, sequence: 4, last: true, markerOrder: nil).accept)
+    }
+
+    func testRecoveryTracePreservesFirstFailureOnly() {
+        var trace = RecoveryTrace()
+        trace.record(.formatChange)
+        XCTAssertNil(trace.transition(wasReady: false, ready: true, now: 0))
+        trace.record(.rtp(lane: 2, delta: 14))
+        trace.record(.payload)
+        let event = trace.transition(wasReady: true, ready: false, now: 1_000)
+        XCTAssertTrue(event?.contains("rtp(lane: 2, delta: 14)") == true)
+        trace.record(.noPicture)
+        XCTAssertNil(trace.transition(wasReady: false, ready: false, now: 2_000))
+        let recovered = trace.transition(wasReady: false, ready: true, now: 63_001_000)
+        XCTAssertTrue(recovered?.contains("complete_us=63000") == true)
+        XCTAssertNil(trace.transition(wasReady: true, ready: true, now: 64_000_000))
     }
 
     func testDamagedAggregateCannotConfigureDecoder() throws {
