@@ -435,6 +435,15 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         }
     }
 
+    #if DEBUG && os(macOS)
+    // Explicit live integration test. Age one real ticket without changing
+    // the session deadline or logging any part of the viewer file.
+    private static let expiryProbe = OSAllocatedUnfairLock(
+        initialState: ProcessInfo.processInfo.arguments.contains("--test-pve-ticket-expiry")
+    )
+    private var awaitingProbeFrame = false
+    #endif
+
     /// Only a rejected SPICE handshake can refresh a one-use PVE console ticket.
     /// API failures must reach the normal sign-in flow without replaying a password.
     func connectProxmox(
@@ -445,10 +454,25 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         for credential in [password, nil] {
             guard !finished, !Task.isCancelled else { throw CancellationError() }
             let file = try await openConsole(credential)
+            #if DEBUG && os(macOS)
+            if Self.expiryProbe.withLock({ armed in
+                defer { armed = false }
+                return armed
+            }) {
+                awaitingProbeFrame = true
+                logger.notice("PVE expiry probe: first console issued, waiting 40 seconds")
+                try await Task.sleep(for: .seconds(40))
+            } else if awaitingProbeFrame {
+                logger.notice("PVE expiry probe: replacement console issued")
+            }
+            #endif
             guard !finished, !Task.isCancelled else { throw CancellationError() }
             do {
                 return try await connect(file)
             } catch ScrctlGuiCore.SessionFailure.Session(.authenticationFailed, _) {
+                #if DEBUG && os(macOS)
+                if awaitingProbeFrame { logger.notice("PVE expiry probe: console authentication rejected") }
+                #endif
                 continue
             }
         }
@@ -1428,6 +1452,12 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             }
             #endif
             guard width > 0, height > 0, !rects.isEmpty else { return }
+            #if DEBUG && os(macOS)
+            if awaitingProbeFrame {
+                awaitingProbeFrame = false
+                logger.notice("PVE expiry probe: first nonempty frame received")
+            }
+            #endif
             let followsBaseline = lastFrameSequence.map { $0 &+ 1 == sequence } ?? false
             lastFrameSequence = sequence
             if let region = spiceRegion {
