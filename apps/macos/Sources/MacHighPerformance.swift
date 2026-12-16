@@ -471,7 +471,7 @@ struct MacPerformanceService: NativeCanvasSessionService {
     let store: ConnectionStore
     var canRemember: Bool { target.profileID != nil }
     var tunnelRevision: UUID? { target.tunnelRevision }
-    func makeSession() -> any RemoteSessionProtocol {
+    func makeSession() -> any ScrctlGuiUI.RemoteSessionProtocol {
         HighPerformancePlayer(target: target, store: store)
     }
 }
