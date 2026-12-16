@@ -427,8 +427,10 @@ sequence gap still require the decoder's picture-order checks and PLI.
 Set `SCRCTL_HP_RECOVERY_TRACE=1` for the development viewer to log the
 first decoder interruption per recovery and time to complete decode.
 The control trace measures time from interruption to main-thread
-confirmation of a presented replacement. Neither measures source-to-glass
-latency. Use the numbered animation and monitor window focus separately.
+confirmation of a presented replacement. A manual fallback logs its
+reason (repeated interruption, missing input surface, lost focus, held
+input, timeout or explicit stop) without any key or pointer values.
+Neither timing measures source-to-glass latency. Use the numbered animation and monitor window focus separately.
 
 * With the original control policy, 47 interruptions across diagnostic
   connections began with 31 per-lane RTP gaps, 15 incomplete strips and

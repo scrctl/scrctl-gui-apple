@@ -97,6 +97,24 @@ private enum InputCheck {
         surface.mouseUp(with: mouse(.leftMouseUp, 480, 300))
         surface.releaseAll()
         precondition(records.count == count)
+        surface.acceptsEvent = { $0.timestamp >= 1 }
+        surface.mouseDown(with: mouse(.leftMouseDown, 480, 300))
+        surface.keyDown(with: down)
+        precondition(surface.idle && records.count == count)
+        let repeated = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 2,
+                                       windowNumber: window.windowNumber, context: nil, characters: "a",
+                                       charactersIgnoringModifiers: "a", isARepeat: true, keyCode: 0)!
+        surface.keyDown(with: repeated)
+        precondition(surface.idle && records.count == count)
+        let fresh = NSEvent.mouseEvent(with: .leftMouseDown, location: CGPoint(x: 480, y: 300),
+            modifierFlags: [], timestamp: 2, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1)!
+        surface.mouseDown(with: fresh)
+        surface.mouseUp(with: mouse(.leftMouseUp, 480, 300))
+        precondition(!surface.idle && records.count == count + 1)
+        surface.releaseAll()
+        precondition(surface.idle && records.last == HPInputRecord.release)
+        print("PASS: stale down/up and orphan repeat cannot mutate input after recovery")
         precondition(HPInputRecord.pointer((100, 200), mask: 2, dx: -50, dy: 1) == Data([1,2,0,100,0,200,224,1]))
         print("PASS: 3 sizes, letterbox, drag, right click, key, focus loss, scroll bounds")
     }

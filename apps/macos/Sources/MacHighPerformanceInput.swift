@@ -108,6 +108,8 @@ struct HPInputSurface: NSViewRepresentable {
     final class Surface: NSView {
         var geometry = HPInputGeometry("720p")
         var send: ((Data) -> Void)?
+        // Filter before mutating the button mask, key set or scroll remainder.
+        var acceptsEvent: (NSEvent) -> Bool = { _ in true }
         // Screen Sharing account events use Mac button order (left,
         // right, other), unlike the standard RFB left/middle/right mask.
         private enum Button {
@@ -157,7 +159,7 @@ struct HPInputSurface: NSViewRepresentable {
         }
 
         private func position(_ event: NSEvent, clamp: Bool = false) -> (UInt16, UInt16)? {
-            guard window?.isKeyWindow == true else { return nil }
+            guard acceptsEvent(event), window?.isKeyWindow == true else { return nil }
             return geometry.position(convert(event.locationInWindow, from: nil), in: bounds, clamp: clamp)
         }
 
@@ -183,6 +185,7 @@ struct HPInputSurface: NSViewRepresentable {
 
         override func mouseUp(with event: NSEvent) {
             guard held[button(event)] != nil else { return }
+            guard acceptsEvent(event) else { return }
             guard let point = position(event, clamp: true) else { releaseAll(); return }
             held.removeValue(forKey: button(event))
             send?(HPInputRecord.pointer(point, mask: mask))
@@ -215,12 +218,13 @@ struct HPInputSurface: NSViewRepresentable {
         }
 
         override func keyDown(with event: NSEvent) {
-            guard window?.isKeyWindow == true else { return }
-            guard !event.isARepeat || keys.contains(event.keyCode) else { return }
+            guard acceptsEvent(event), window?.isKeyWindow == true else { return }
+            if event.type == .keyDown && event.isARepeat && !keys.contains(event.keyCode) { return }
             keys.insert(event.keyCode)
             send?(HPInputRecord.key(event.keyCode, down: true))
         }
         override func keyUp(with event: NSEvent) {
+            guard acceptsEvent(event) else { return }
             if keys.remove(event.keyCode) != nil { send?(HPInputRecord.key(event.keyCode, down: false)) }
         }
         override func flagsChanged(with event: NSEvent) {

@@ -246,7 +246,16 @@ private final class HighPerformancePlayer {
     var controlling = false
     private(set) var controlSuspended = false
 
-    @ObservationIgnored weak var surface: HPInputSurface.Surface?
+    @ObservationIgnored private weak var surface: HPInputSurface.Surface?
+
+    func attach(_ view: HPInputSurface.Surface) {
+        surface = view
+        view.acceptsEvent = { [weak self] event in
+            guard let self else { return false }
+            return self.controlling && !self.interrupted && event.timestamp >= self.recoveredAfter
+        }
+    }
+
     @ObservationIgnored private weak var pausedWindow: NSWindow?
     private var pause: HPControlPause?
     private var pauseTimer: Task<Void, Never>?
@@ -271,8 +280,15 @@ private final class HighPerformancePlayer {
         renderer.afterNextPresentation(nil)
     }
 
-    func cancelContinuity() {
-        guard pause != nil else { return }
+    enum PauseExit: String {
+        case repeated, noSurface, inactive, busy, timeout, stopped
+    }
+
+    func cancelContinuity(_ reason: PauseExit) {
+        guard controlling && interrupted else { return }
+        if trace {
+            FileHandle.standardError.write(Data("HP control manual=\(reason.rawValue)\n".utf8))
+        }
         controlling = false
         controlSuspended = true
         clearPause()
@@ -286,15 +302,19 @@ private final class HighPerformancePlayer {
         guard controlling else { return }
         let window = surface?.window
         let now = DispatchTime.now().uptimeNanoseconds
-        let eligible = HPControlPause(start: start, consecutive: consecutive && !alreadyPaused,
-                                      idle: surface?.idle == true && inputIdle,
-                                      focused: window?.isKeyWindow == true && NSApp.isActive, now: now)
+        let single = consecutive && !alreadyPaused
+        let idle = surface?.idle == true && inputIdle
+        let focused = window?.isKeyWindow == true && NSApp.isActive
+        let eligible = HPControlPause(start: start, consecutive: single, idle: idle, focused: focused, now: now)
         // Always release, even for a one-frame outage. Never queue input.
         write(HPInputRecord.release)
         guard running else { return }
         guard let eligible else {
-            controlling = false
-            controlSuspended = true
+            if !single { cancelContinuity(.repeated) }
+            else if window == nil { cancelContinuity(.noSurface) }
+            else if !focused { cancelContinuity(.inactive) }
+            else if !idle { cancelContinuity(.busy) }
+            else { cancelContinuity(.timeout) }
             return
         }
         pausedWindow = window
@@ -303,7 +323,7 @@ private final class HighPerformancePlayer {
             let left = eligible.remaining(at: DispatchTime.now().uptimeNanoseconds)
             do { try await Task.sleep(nanoseconds: left) } catch { return }
             guard !Task.isCancelled else { return }
-            self?.cancelContinuity()
+            self?.cancelContinuity(.timeout)
         }
     }
 
@@ -311,8 +331,12 @@ private final class HighPerformancePlayer {
         guard running, waitingForPresentation, interrupted else { return }
         let now = DispatchTime.now().uptimeNanoseconds
         if let pause {
-            if pause.remaining(at: now) == 0 || pausedWindow?.isKeyWindow != true || !NSApp.isActive || !inputIdle {
-                cancelContinuity()
+            if pause.remaining(at: now) == 0 {
+                cancelContinuity(.timeout)
+            } else if pausedWindow?.isKeyWindow != true || !NSApp.isActive {
+                cancelContinuity(.inactive)
+            } else if !inputIdle {
+                cancelContinuity(.busy)
             } else {
                 recoveredAfter = ProcessInfo.processInfo.systemUptime
                 if trace {
@@ -327,7 +351,7 @@ private final class HighPerformancePlayer {
     }
 
     func toggleControl() {
-        if controlling && interrupted { cancelContinuity(); return }
+        if controlling && interrupted { cancelContinuity(.stopped); return }
         guard canControl, visible, !interrupted else { return }
         if controlling { send(HPInputRecord.release) }
         controlling = canControl && !controlling
@@ -336,7 +360,6 @@ private final class HighPerformancePlayer {
 
     func send(_ record: Data) {
         guard controlling, !interrupted else { return }
-        if record != HPInputRecord.release, let event = NSApp.currentEvent, event.timestamp < recoveredAfter { return }
         write(record)
     }
 
@@ -507,7 +530,7 @@ struct MacHighPerformanceWindow: View {
                             }
                         } else if player.controlling && !player.interrupted {
                             HPInputSurface(geometry: HPInputGeometry(target.size), send: player.send,
-                                           onCreate: { player.surface = $0 })
+                                           onCreate: player.attach)
                         }
                     }
             } else if player.running {
@@ -562,7 +585,7 @@ struct MacHighPerformanceWindow: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-            player.cancelContinuity()
+            player.cancelContinuity(.inactive)
         }
         .onDisappear { player.stop(); password = "" }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
