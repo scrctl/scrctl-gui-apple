@@ -12,11 +12,7 @@ permissions:
 
 jobs:
   macos:
-    permissions:
-      contents: read
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/mac-high-performance-20261215')
-      ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
       || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.event == 'push'
@@ -110,16 +106,13 @@ jobs:
           echo "notarized=$NOTARIZED" >> "$GITHUB_OUTPUT"
           ditto -c -k --sequesterRsrc --keepParent \
             "$APP" "$GITHUB_WORKSPACE/ScrctlGui-snapshot-macos.zip"
-      - name: Require notarization for the private acceptance build
-        if: github.ref == 'refs/heads/feat/mac-high-performance-20261215'
-        run: test "${{ steps.package.outputs.notarized }}" = true
       - uses: actions/upload-artifact@v4
         with:
           name: ScrctlGui-snapshot-macos
           path: ScrctlGui-snapshot-macos.zip
           if-no-files-found: error
       - name: Generate Sparkle update feed
-        if: github.ref == 'refs/heads/main' && steps.package.outputs.notarized == 'true'
+        if: steps.package.outputs.notarized == 'true'
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.BUILD_SPARKLE_PRIVATE_KEY }}
         run: |
@@ -130,7 +123,7 @@ jobs:
             --enclosure-url "https://github.com/${{ github.repository }}/releases/download/snapshot/ScrctlGui-snapshot-macos.zip" \
             --output "$GITHUB_WORKSPACE/dist-feed"
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/main' && steps.package.outputs.notarized == 'true'
+        if: steps.package.outputs.notarized == 'true'
         with:
           name: ScrctlGui-appcast
           path: dist-feed/appcast.xml

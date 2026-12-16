@@ -245,6 +245,30 @@ final class SpiceConnectionTests: XCTestCase {
         XCTAssertFalse(hp.isValid)
     }
 
+    func testSavedHPLoginCancellationAndReopenKeepProfileIdentity() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("library.json")
+        let store = ConnectionStore(fileURL: file, seedDemoData: false)
+        var hp = ConnectionProfile(name: "Test Mac", host: "10.0.0.8", port: 5900,
+                                   protocolKind: .macHighPerformance, username: "alice")
+        hp.macDisplaySize = .ultraHD
+        store.add(hp.normalized())
+        // Merely opening the password prompt must not update recents.
+        let restored = ConnectionStore(fileURL: file, seedDemoData: false)
+        let pending = try XCTUnwrap(restored.connection(id: hp.id))
+        XCTAssertNil(pending.lastConnectedAt)
+        XCTAssertFalse(restored.rememberLogin(for: pending, username: "alice", password: "test-value"))
+        restored.markConnected(id: hp.id)
+        let reopened = ConnectionStore(fileURL: file, seedDemoData: false)
+        let profile = try XCTUnwrap(reopened.connection(id: hp.id))
+        XCTAssertNotNil(profile.lastConnectedAt)
+        XCTAssertTrue(profile.isValid && profile.usesMacHighPerformance)
+        XCTAssertEqual(profile.macDisplaySize, .ultraHD)
+        XCTAssertEqual(profile.username, "alice")
+        XCTAssertFalse(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("test-value"))
+    }
+
     func testMacLANAndAccountValidation() {
         for host in ["10.0.0.1", "192.168.0.1", "172.16.0.1", "172.31.255.254"] {
             XCTAssertTrue(ConnectionProfile.validMacHost(host))

@@ -144,6 +144,28 @@ jobs:
           "$RUNNER_TEMP/hp-launch-check"
       - name: Verify Mac high performance is part of the application
         run: ./scripts/ci/check-mac-hp.sh apps/macos/build/Debug/Scrctl.app
+      - name: Assemble unsigned Release candidate for Mac high performance acceptance
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-high-performance-')
+        working-directory: apps/macos
+        run: |
+          set -euo pipefail
+          tag="$(git describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null || printf 'v0.1.0')"
+          marketing="${tag#v}"
+          xcodebuild -project ScrctlGui.xcodeproj -scheme ScrctlGui \
+            -configuration Release -destination 'platform=macOS' \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" \
+            MARKETING_VERSION="${marketing%%-*}" \
+            OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" \
+            CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
+          ../../scripts/ci/check-mac-hp.sh build/Release/Scrctl.app
+          ditto -c -k --keepParent build/Release/Scrctl.app "$RUNNER_TEMP/hp-acceptance.zip"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-high-performance-')
+        with:
+          name: mac-hp-release-unsigned
+          path: ${{ runner.temp }}/hp-acceptance.zip
+          retention-days: 1
+          if-no-files-found: error
       - name: Build iOS app
         working-directory: apps/ios
         run: |
