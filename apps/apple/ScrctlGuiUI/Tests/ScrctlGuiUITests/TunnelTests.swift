@@ -21,22 +21,59 @@ final class TunnelTests: XCTestCase {
         XCTAssertFalse(hp.accepts([.tcpStream]))
         XCTAssertFalse(hp.accepts([.udpDatagrams]))
         XCTAssertTrue(hp.accepts([.tcpStream, .udpDatagrams]))
-        XCTAssertTrue(hp.availableTunnelKinds.isEmpty)
+        XCTAssertEqual(hp.availableTunnelKinds, [.wireGuard, .openVPN])
         var profile = ConnectionProfile(name: "Mac", host: "10.0.0.2", protocolKind: hp, username: "alice")
         XCTAssertTrue(profile.normalized().isValid)
         let secrets = TunnelSecrets(read: { _ in
             XCTFail("Unsupported routes must be rejected before reading secrets")
             return nil
         }, write: { _, _ in false }, remove: { _ in false })
-        for kind in TunnelKind.allCases {
+        for kind in [TunnelKind.ssh] {
             let tunnel = NamedTunnel(name: "Test", kind: kind)
             profile.tunnelID = tunnel.id
             let saved = profile.normalized()
             XCTAssertEqual(saved.tunnelID, tunnel.id)
-            XCTAssertFalse(saved.isValid)
+            XCTAssertTrue(saved.isValid) // named routes require resolution against the store
             XCTAssertThrowsError(try saved.resolveTunnel(in: [tunnel], using: secrets))
             XCTAssertThrowsError(try saved.validateTunnel(nil))
         }
+    }
+
+    func testHPKeychainScopeAndCleanup() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("library.json")
+        let store = ConnectionStore(fileURL: file, seedDemoData: false)
+        var vault = [HPAccount: String]()
+        store.hpSecrets = HPSecrets(read: { vault[$0] }, write: { vault[$0] = $1; return true },
+                                    remove: { vault[$0] = nil; return true })
+        var hp = ConnectionProfile(name: "Mac", host: "10.0.0.8", protocolKind: .macHighPerformance, username: "alice")
+        store.add(hp)
+        XCTAssertNil(store.hpPassword(for: hp))
+        XCTAssertTrue(store.rememberHPPassword(for: hp, revision: nil, password: "hp-fixture"))
+        XCTAssertEqual(store.hpPassword(for: hp), "hp-fixture")
+        let copy = try XCTUnwrap(store.duplicate(id: hp.id))
+        XCTAssertNil(store.hpPassword(for: copy))
+        XCTAssertFalse(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("hp-fixture"))
+        for change in 0..<4 {
+            let old = hp
+            switch change {
+            case 0: hp.username = "bob"
+            case 1: hp.host = "10.0.0.9"
+            case 2: hp.protocolKind = .vnc
+            default: hp.tunnelID = UUID()
+            }
+            store.update(hp)
+            XCTAssertTrue(vault.isEmpty)
+            XCTAssertFalse(store.rememberHPPassword(for: old, revision: nil, password: "stale"))
+            hp = old
+            store.update(hp)
+            XCTAssertTrue(store.rememberHPPassword(for: hp, revision: nil, password: "hp-fixture"))
+        }
+        store.delete(id: hp.id)
+        XCTAssertTrue(vault.isEmpty)
+        XCTAssertFalse(ConnectionProfile.validHPPassword(String(repeating: "é", count: 32)))
+        XCTAssertFalse(ConnectionProfile.validHPPassword("a\0b"))
     }
 
     func testMissingOrIncompatibleTunnelCannotFallBackToDirect() throws {

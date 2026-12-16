@@ -7,6 +7,11 @@ struct HighPerformanceTarget: Codable, Hashable, Identifiable {
     let size: String
     let id: UUID
     var profileID: UUID? = nil
+    var tunnelID: UUID?
+    var tunnelRevision: UUID?
+    var controlOnConnect = false
+    var shareClipboard = false
+    var keepAwake = true
 
     // WindowGroup uses the whole value to find an existing scene. Repeated
     // activation of one saved tile must bring its window forward. Quick
@@ -24,6 +29,7 @@ struct HighPerformanceTarget: Codable, Hashable, Identifiable {
 final class HPLaunchRequests {
     private struct Request {
         let password: String
+        let remember: Bool
         let deadline: ContinuousClock.Instant
     }
 
@@ -48,13 +54,13 @@ final class HPLaunchRequests {
         (1...63).contains(password.utf8.count) && !password.utf8.contains(0)
     }
 
-    func prepare(_ target: HighPerformanceTarget, password: String,
+    func prepare(_ target: HighPerformanceTarget, password: String, remember: Bool = false,
                  now: ContinuousClock.Instant = .now) -> Bool {
         guard !hasWindow(target),
               Self.validPassword(password)
         else { return false }
         let deadline = now.advanced(by: .seconds(15))
-        pending[target] = Request(password: password, deadline: deadline)
+        pending[target] = Request(password: password, remember: remember && target.profileID != nil, deadline: deadline)
         Task { [weak self] in
             try? await Task.sleep(until: deadline, clock: .continuous)
             if self?.pending[target]?.deadline == deadline {
@@ -66,10 +72,15 @@ final class HPLaunchRequests {
 
     func take(_ target: HighPerformanceTarget,
               now: ContinuousClock.Instant = .now) -> String? {
+        takeLogin(target, now: now)?.password
+    }
+
+    func takeLogin(_ target: HighPerformanceTarget,
+                   now: ContinuousClock.Instant = .now) -> (password: String, remember: Bool)? {
         guard let request = pending.removeValue(forKey: target), now < request.deadline else {
             return nil
         }
-        return request.password
+        return (request.password, request.remember)
     }
 }
 

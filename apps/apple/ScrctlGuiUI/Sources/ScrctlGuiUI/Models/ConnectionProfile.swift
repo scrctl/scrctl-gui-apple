@@ -361,7 +361,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         !trimmedName.isEmpty
             && !trimmedHost.isEmpty
             && (1...65535).contains(connectionPort)
-            && (!usesMacHighPerformance || (!hasTunnel && Self.validMacHost(trimmedHost)
+            && (!usesMacHighPerformance || (!hasInlineTunnel && Self.validMacHost(trimmedHost)
                 && Self.validMacAccount(username.trimmingCharacters(in: .whitespacesAndNewlines))))
             && (usesSpice ? !hasInlineTunnel && spiceCAIsValid : sshIsValid)
             && (!usesProxmox || (ProxmoxAccount(self) != nil && (proxmoxVMID ?? 0) > 0))
@@ -486,6 +486,9 @@ public struct ControlPreferences: Codable, Hashable, Sendable {
     public var sharedClipboard: Bool
     /// Legacy SPICE connections inherited a hidden VNC default. Require separate opt-in.
     public var spiceSharedClipboard: Bool?
+    // HP starts view-only, with sharing off, including pre-existing profiles.
+    public var hpControlOnConnect: Bool?
+    public var hpSharedClipboard: Bool?
     public var cursorMode: CursorMode
     public var scaling: RemoteContentMode
     public var autoReconnect: Bool

@@ -617,3 +617,35 @@ private struct WireGuardImportError: LocalizedError {
 
     var errorDescription: String? { message }
 }
+
+/// Quick Connect uses the same named routes and capability checks as the editor.
+public struct HPQuickTunnelPicker: View {
+    @Environment(ConnectionStore.self) private var store
+    @Binding private var id: UUID?
+    @State private var newTunnel: NamedTunnel?
+    private let kinds = DesktopProtocol.macHighPerformance.availableTunnelKinds
+
+    public init(id: Binding<UUID?>) { _id = id }
+
+    public var body: some View {
+        HStack {
+            Picker("Tunnel", selection: $id) {
+                Text("Direct connection").tag(UUID?.none)
+                ForEach(store.tunnels) { tunnel in
+                    Text(verbatim: "\(tunnel.name) · \(tunnel.kind.rawValue)")
+                        .tag(Optional(tunnel.id)).disabled(!kinds.contains(tunnel.kind))
+                }
+                if let id, !store.tunnels.contains(where: { $0.id == id }) {
+                    Text("Unavailable Tunnel").tag(Optional(id)).disabled(true)
+                }
+            }
+            Button {
+                if let kind = kinds.first { newTunnel = NamedTunnel(name: "", kind: kind) }
+            } label: { Label("New Tunnel…", systemImage: "plus").labelStyle(.iconOnly) }
+                .disabled(kinds.isEmpty)
+        }
+        .sheet(item: $newTunnel) { tunnel in
+            TunnelEditor(tunnel: tunnel, allowedKinds: kinds) { saved in id = saved.id }
+        }
+    }
+}

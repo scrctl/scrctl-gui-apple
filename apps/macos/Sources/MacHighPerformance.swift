@@ -6,9 +6,35 @@ import ScrctlGuiCore
 
 extension HighPerformanceTarget {
     @MainActor
-    func credentialPrompt(onConnect: @escaping (String) -> Void, onCancel: @escaping () -> Void) -> some View {
+    init?(profile: ConnectionProfile, store: ConnectionStore, observeOnly: Bool = false, saved: Bool = true) {
+        guard profile.isValid, profile.usesMacHighPerformance else { return nil }
+        let revision = store.hpTunnelRevision(profile.tunnelID)
+        guard profile.tunnelID == nil || revision != nil else { return nil }
+        self.init(user: profile.username, host: profile.host, size: (profile.macDisplaySize ?? .hd).rawValue,
+                  id: profile.id, profileID: saved ? profile.id : nil, tunnelID: profile.tunnelID,
+                  tunnelRevision: revision, controlOnConnect: !observeOnly && profile.controls.hpControlOnConnect == true,
+                  shareClipboard: profile.controls.hpSharedClipboard == true,
+                  keepAwake: profile.controls.keepScreenAwake)
+    }
+
+    @MainActor
+    func checkedProfile(_ store: ConnectionStore) -> ConnectionProfile? {
+        if let profileID {
+            guard let current = store.connection(id: profileID)?.normalized(), current.usesMacHighPerformance,
+                  current.isValid, current.host == host, current.username == user, current.tunnelID == tunnelID,
+                  store.hpTunnelRevision(tunnelID) == tunnelRevision else { return nil }
+            return current
+        }
+        var temporary = ConnectionProfile(id: id, name: host, host: host, protocolKind: .macHighPerformance,
+                                          username: user)
+        temporary.tunnelID = tunnelID
+        return temporary.normalized()
+    }
+
+    @MainActor
+    func credentialPrompt(onConnect: @escaping (String, Bool) -> Void, onCancel: @escaping () -> Void) -> some View {
         CredentialPrompt.highPerformance(endpoint: host, username: user,
-                                         validate: HPLaunchRequests.validPassword,
+                                         validate: HPLaunchRequests.validPassword, canRemember: profileID != nil,
                                          onConnect: onConnect, onCancel: onCancel)
             .interactiveDismissDisabled()
     }
@@ -25,7 +51,10 @@ extension HighPerformanceTarget {
 struct MacQuickConnect<Standard: View>: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
+    @Environment(ConnectionStore.self) private var store
     @State private var kind = DesktopProtocol.vnc
+    @State private var tunnelID: UUID?
+    @State private var remember = false
     @State private var launching = false
     @State private var address = ""
     @State private var account = NSUserName()
@@ -37,14 +66,28 @@ struct MacQuickConnect<Standard: View>: View {
     private var host: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var user: String { account.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canConnect: Bool {
-        kind == .macHighPerformance && !launching && ConnectionProfile.validMacHost(host)
+        (tunnelID == nil || store.hpTunnelRevision(tunnelID) != nil)
+            && kind == .macHighPerformance && !launching && ConnectionProfile.validMacHost(host)
             && ConnectionProfile.validMacAccount(user) && HPLaunchRequests.validPassword(password)
     }
 
     private func launch() {
         guard canConnect else { return }
-        let target = HighPerformanceTarget(user: user, host: host, size: size.rawValue, id: UUID())
-        guard requests.prepare(target, password: password) else { return }
+        var profile = ConnectionProfile(name: host, host: host, protocolKind: .macHighPerformance, username: user)
+        profile.tunnelID = tunnelID
+        profile.macDisplaySize = size
+        profile = profile.normalized()
+        if remember, let existing = store.connections.first(where: {
+            $0.usesMacHighPerformance && $0.host == host && $0.username == user &&
+                $0.tunnelID == tunnelID && ($0.macDisplaySize ?? .hd) == size
+        }) {
+            profile = existing
+        }
+        guard let target = HighPerformanceTarget(profile: profile, store: store, saved: remember) else { return }
+        if !requests.hasWindow(target) {
+            guard requests.prepare(target, password: password, remember: remember) else { return }
+            if remember && store.connection(id: profile.id) == nil { store.add(profile) }
+        }
         launching = true
         password = ""
         dismiss()
@@ -70,14 +113,16 @@ struct MacQuickConnect<Standard: View>: View {
                     if !user.isEmpty && !ConnectionProfile.validMacAccount(user) {
                         Text("Enter a Mac account of up to 63 UTF-8 bytes.").foregroundStyle(.red)
                     }
+                    HPQuickTunnelPicker(id: $tunnelID)
                     HPPasswordField(password: $password, submit: launch)
+                    Toggle("Save connection and remember password", isOn: $remember)
                     Picker("Remote resolution", selection: $size) {
                         ForEach(MacDisplaySize.allCases, id: \.self) { choice in
                             Text(verbatim: choice.title).tag(choice)
                         }
                     }
                     Group {
-                        Text("Direct LAN cannot verify the Mac’s identity. Only enter a password on a trusted network.")
+                        Text("Scrctl cannot verify this Mac’s identity. Only connect on a trusted network.")
                         Text("The remote display may go dark during the session.")
                     }
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -91,9 +136,11 @@ struct MacQuickConnect<Standard: View>: View {
                 }.padding(20)
             } else { standard() }
         }
-        .onChange(of: kind) { password = "" }
-        .onChange(of: host) { password = "" }
-        .onChange(of: user) { password = "" }
+        .onChange(of: kind) { password = ""; remember = false }
+        .onChange(of: tunnelID) { password = ""; remember = false }
+        .onChange(of: store.hpTunnelRevision(tunnelID)) { password = ""; remember = false }
+        .onChange(of: host) { password = ""; remember = false }
+        .onChange(of: user) { password = ""; remember = false }
         .onDisappear { password = "" }
     }
 }
@@ -394,11 +441,12 @@ private final class HighPerformancePlayer {
     private var consumer: Task<Void, Never>?
     private var timer: Task<Void, Never>?
 
-    func start(_ target: HighPerformanceTarget, password: String) {
+    func start(_ target: HighPerformanceTarget, password: String, route: NetworkRoute?) {
         guard !running, HighPerformanceTarget.supported, ConnectionProfile.validMacHost(target.host),
               ConnectionProfile.validMacAccount(target.user), HPLaunchRequests.validPassword(password),
-              let active = try? HpSession.open(host: target.host, size: target.size,
-                                               username: target.user, password: password)
+              (target.tunnelID == nil) == (route == nil),
+              let active = try? HpSession.openVia(host: target.host, size: target.size,
+                                               username: target.user, password: password, route: route)
         else { failure = true; return }
         session = active
         canControl = true
@@ -494,6 +542,45 @@ struct MacHighPerformanceWindow: View {
     @State private var didOpen = false
     @State private var player = HighPerformancePlayer()
     @State private var retryLogin = false
+    @State private var opening: Task<Void, Never>?
+    @State private var passwordToSave: String?
+    @State private var saveFailed = false
+    @State private var idleOwner = UUID()
+    @State private var shareOnControl = false
+
+    private func start(password: String, remember: Bool) {
+        opening?.cancel()
+        passwordToSave = nil
+        player.failure = false
+        opening = Task { @MainActor in
+            defer { if !Task.isCancelled { opening = nil } }
+            do {
+                guard let profile = target.checkedProfile(store) else { player.failure = true; return }
+                let config = try store.hpTunnel(for: profile, revision: target.tunnelRevision)
+                let route = try await config?.openRoute()
+                try Task.checkCancellation()
+                guard target.checkedProfile(store) != nil,
+                      store.hpTunnelRevision(target.tunnelID) == target.tunnelRevision else {
+                    player.failure = true
+                    return
+                }
+                passwordToSave = remember ? password : nil
+                player.start(target, password: password, route: route)
+            } catch {
+                if !Task.isCancelled { player.failure = true }
+            }
+        }
+    }
+
+    private func attach(_ surface: HPInputSurface.Surface) {
+        player.attach(surface)
+        guard shareOnControl else { return }
+        shareOnControl = false
+        Task { @MainActor in
+            await Task.yield()
+            if didOpen { player.setSharing(true) }
+        }
+    }
 
     private var status: Text {
         if player.interrupted && player.controlling { return Text("Video interrupted · Input paused") }
@@ -517,7 +604,7 @@ struct MacHighPerformanceWindow: View {
                             }
                         } else if player.controlling && !player.interrupted {
                             HPInputSurface(geometry: HPInputGeometry(target.size), send: player.send,
-                                           onCreate: player.attach)
+                                           onCreate: attach)
                         }
                     }
             } else if !player.failure {
@@ -529,7 +616,11 @@ struct MacHighPerformanceWindow: View {
                     if player.interrupted {
                         Text("Video did not recover. Reconnect to continue.")
                     } else {
-                        Text("Direct connection ended. Check screen sharing, LAN access and UDP availability.")
+                        if target.tunnelID != nil {
+                            Text("Connection failed. Check the tunnel, TCP and UDP routes, and Mac account. No direct connection was attempted.")
+                        } else {
+                            Text("Direct connection ended. Check screen sharing, LAN access and UDP availability.")
+                        }
                     }
                 } actions: {
                     Button("Reconnect") { retryLogin = true }
@@ -537,9 +628,9 @@ struct MacHighPerformanceWindow: View {
             }
         }
         .sheet(isPresented: $retryLogin) {
-            target.credentialPrompt(onConnect: { password in
+            target.credentialPrompt(onConnect: { password, remember in
                 retryLogin = false
-                player.start(target, password: password)
+                start(password: password, remember: remember)
             }, onCancel: {
                 retryLogin = false
                 dismissWindow()
@@ -571,7 +662,7 @@ struct MacHighPerformanceWindow: View {
                     Label("Clipboard", systemImage: player.sharing ? "clipboard.fill" : "clipboard")
                 }
             }
-            if player.running {
+            if player.running || opening != nil {
                 Button("Disconnect") {
                     player.stop()
                     dismissWindow()
@@ -582,8 +673,8 @@ struct MacHighPerformanceWindow: View {
             guard !didOpen else { return }
             didOpen = true
             requests.didOpen(target)
-            if let initial = requests.take(target) {
-                player.start(target, password: initial)
+            if let initial = requests.takeLogin(target) {
+                start(password: initial.password, remember: initial.remember)
             } else {
                 retryLogin = true
             }
@@ -592,11 +683,30 @@ struct MacHighPerformanceWindow: View {
             player.resign(note.object as? NSWindow)
         }
         .onChange(of: player.visible) { _, visible in
-            if visible, let id = target.profileID, store.connection(id: id)?.usesMacHighPerformance == true {
+            PlatformScreen.setIdleTimerDisabled(visible && target.keepAwake, for: idleOwner)
+            guard visible, let profile = target.checkedProfile(store) else { return }
+            defer { passwordToSave = nil }
+            if let id = target.profileID {
                 store.markConnected(id: id)
+                if let passwordToSave {
+                    saveFailed = !store.rememberHPPassword(for: profile, revision: target.tunnelRevision,
+                                                         password: passwordToSave)
+                }
             }
+            shareOnControl = target.shareClipboard
+            if target.controlOnConnect && !player.controlling { player.toggleControl() }
+        }
+        .onChange(of: player.failure) { _, failed in
+            if failed { passwordToSave = nil }
+        }
+        .alert("The password could not be saved to the Keychain.", isPresented: $saveFailed) {
+            Button("OK", role: .cancel) {}
         }
         .onDisappear {
+            opening?.cancel()
+            opening = nil
+            passwordToSave = nil
+            PlatformScreen.setIdleTimerDisabled(false, for: idleOwner)
             requests.didClose(target)
             player.stop()
             didOpen = false

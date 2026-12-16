@@ -24,6 +24,10 @@ public struct ConnectionEditorView: View {
 
     @State private var draft: ConnectionProfile
     @State private var password: String = ""
+    @State private var hpPassword = ""
+    @State private var hpRemember = false
+    @State private var hpPasswordChanged = false
+    @State private var hpLoaded = false
     @State private var spiceTicket = ""
     @State private var proxmox = ProxmoxLookup()
     @State private var newTunnel: NamedTunnel?
@@ -70,13 +74,24 @@ public struct ConnectionEditorView: View {
             applySettingsDefaults()
             if !isCreating && draft.usesProxmox {
                 proxmox.restore(draft)
-            } else if !isCreating && !draft.usesMacHighPerformance {
+            } else if draft.usesMacHighPerformance {
+                if !isCreating && !hpLoaded {
+                    hpLoaded = true
+                    hpPassword = store.hpPassword(for: draft) ?? ""
+                    hpRemember = !hpPassword.isEmpty
+                }
+            } else if !isCreating {
                 if draft.usesSpice {
                     spiceTicket = OpenScreensCredentials.secret(kind: OpenScreensCredentials.spiceTicketKind, for: draft.id) ?? ""
                 } else {
                     password = OpenScreensCredentials.password(for: draft.id) ?? ""
                 }
             }
+        }
+        .onChange(of: store.hpAccount(draft)) { _, _ in
+            hpPassword = ""
+            hpRemember = false
+            hpPasswordChanged = false
         }
         .sheet(item: $newTunnel) { tunnel in
             TunnelEditor(tunnel: tunnel, legacy: legacySource,
@@ -148,11 +163,9 @@ public struct ConnectionEditorView: View {
 
             Form {
                 connectionSection
-                if !draft.usesMacHighPerformance {
-                    securitySection
-                    controlsSection
-                    advancedSection
-                }
+                securitySection
+                controlsSection
+                advancedSection
             }
             .modifier(EditorFormStyle())
         }
@@ -184,7 +197,7 @@ public struct ConnectionEditorView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 4)
 
-            ForEach(EditorSection.allCases.filter { !draft.usesMacHighPerformance || $0 == .connection }) { section in
+            ForEach(EditorSection.allCases) { section in
                 Button {
                     selectedSection = section
                 } label: {
@@ -286,13 +299,6 @@ public struct ConnectionEditorView: View {
             } else if draft.usesMacHighPerformance {
                 TextField("Mac account", text: $draft.username)
                     .modifier(PlainInputStyle())
-                Picker("Remote resolution", selection: Binding(
-                    get: { draft.macDisplaySize ?? .hd }, set: { draft.macDisplaySize = $0 }
-                )) {
-                    ForEach(MacDisplaySize.allCases, id: \.self) { size in
-                        Text(verbatim: size.title).tag(size)
-                    }
-                }
             } else if draft.usesSpice {
                 TextField("TLS Port", value: Binding(
                     get: { draft.connectionPort }, set: { draft.spiceTLSPort = $0 }
@@ -376,7 +382,35 @@ public struct ConnectionEditorView: View {
 
     @ViewBuilder
     private var securitySection: some View {
-        if draft.usesProxmox {
+        if draft.usesMacHighPerformance {
+            Section {
+                TextField("Mac account", text: $draft.username).modifier(PlainInputStyle())
+                Toggle("Remember Credentials", isOn: Binding(
+                    get: { hpRemember },
+                    set: { value in
+                        hpRemember = value
+                        hpPasswordChanged = true
+                        if !value { hpPassword = "" }
+                    }
+                ))
+                if hpRemember {
+                    SecureField("Password", text: Binding(
+                        get: { hpPassword },
+                        set: { hpPassword = $0; hpPasswordChanged = true }
+                    )).textContentType(.password)
+                    if !ConnectionProfile.validHPPassword(hpPassword) {
+                        Text("Use up to 63 UTF-8 bytes without null characters.").foregroundStyle(.red)
+                    }
+                }
+            } header: {
+                Text("Authentication")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Passwords are stored in the system Keychain for this connection.")
+                    Text("Scrctl cannot verify this Mac’s identity. Only connect on a trusted network.")
+                }
+            }
+        } else if draft.usesProxmox {
             if horizontalSizeClass != .compact {
                 Section {
                     ProxmoxCredentialFields(draft: $draft, lookup: proxmox)
@@ -544,6 +578,24 @@ public struct ConnectionEditorView: View {
 
     @ViewBuilder
     private var controlsSection: some View {
+        if draft.usesMacHighPerformance {
+            Section {
+                Toggle("Enable control on connection", isOn: Binding(
+                    get: { draft.controls.hpControlOnConnect == true },
+                    set: { draft.controls.hpControlOnConnect = $0 }
+                ))
+                Toggle("Use Shared Clipboard", isOn: Binding(
+                    get: { draft.controls.hpSharedClipboard == true },
+                    set: { draft.controls.hpSharedClipboard = $0 }
+                ))
+            } header: { Text("Control") } footer: {
+                Text("Share new text only while controlling the active window. Switching windows turns sharing off.")
+            }
+        } else { standardControls }
+    }
+
+    @ViewBuilder
+    private var standardControls: some View {
         #if os(iOS)
         Section {
             Picker("Cursor Mode", selection: $draft.controls.cursorMode) {
@@ -596,6 +648,24 @@ public struct ConnectionEditorView: View {
 
     @ViewBuilder
     private var advancedSection: some View {
+        if draft.usesMacHighPerformance {
+            Section {
+                Picker("Remote resolution", selection: Binding(
+                    get: { draft.macDisplaySize ?? .hd }, set: { draft.macDisplaySize = $0 }
+                )) {
+                    ForEach(MacDisplaySize.allCases, id: \.self) { size in
+                        Text(verbatim: size.title).tag(size)
+                    }
+                }
+                Toggle("Keep Mac Awake", isOn: $draft.controls.keepScreenAwake)
+            } header: { Text("Display") } footer: {
+                Text("The remote display may go dark during the session.")
+            }
+        } else { standardAdvanced }
+    }
+
+    @ViewBuilder
+    private var standardAdvanced: some View {
         Section {
             if !draft.usesSpice {
                 Picker("JPEG Quality", selection: Binding(
@@ -671,6 +741,7 @@ public struct ConnectionEditorView: View {
 
     private var canSave: Bool {
         draft.isValid
+            && (!draft.usesMacHighPerformance || !hpRemember || ConnectionProfile.validHPPassword(hpPassword))
             && !proxmox.loading && proxmox.pendingFingerprint == nil
             && (draft.tunnelID == nil || store.tunnels.contains { $0.id == draft.tunnelID })
             && passwordRequiredError == nil
@@ -751,7 +822,16 @@ public struct ConnectionEditorView: View {
             }
             proxmox.clear()
         } else if profile.usesMacHighPerformance {
-            // HP asks for the Mac password only in the new session.
+            guard let account = store.hpAccount(profile) else { return }
+            if hpPasswordChanged {
+                let ok = hpRemember ? store.hpSecrets.write(account, hpPassword) : store.hpSecrets.remove(account)
+                guard ok else {
+                    saveError = hpRemember ? String(localized: "The password could not be saved to the Keychain.")
+                        : String(localized: "Could not remove the saved password.")
+                    return
+                }
+            }
+            hpPassword = ""
             proxmox.clear()
         } else if profile.usesSpice {
             let kind = OpenScreensCredentials.spiceTicketKind
@@ -821,7 +901,7 @@ public struct ConnectionEditorView: View {
 
     private var addressFooter: String {
         if draft.usesMacHighPerformance {
-            return String(localized: "Direct LAN only. Enter your Mac password when connecting. The remote display may go dark.")
+            return String(localized: "Use a trusted network. Choose a tunnel that carries TCP and UDP, or connect directly. Manage the password in Security.")
         }
         if draft.usesProxmox {
             return String(localized: "Enter the Proxmox VE server address. Scrctl requests a new SPICE console on each connection.")

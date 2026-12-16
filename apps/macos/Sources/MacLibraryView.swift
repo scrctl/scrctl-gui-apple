@@ -76,14 +76,14 @@ struct MacLibraryView: View {
             \.libraryCommands,
             LibraryCommands(quickConnect: { activeSheet = .quickConnect }, openViewer: { selectingViewer = true })
         )
-        .alert("Mac High Performance is unavailable. Check the app build, account and direct LAN address.", isPresented: $hpUnavailable) {
+        .alert("Check the Mac account, private IPv4 address and selected tunnel.", isPresented: $hpUnavailable) {
             Button("OK", role: .cancel) {}
         }
         .sheet(item: $hpLogin) { target in
-            target.credentialPrompt(onConnect: { password in
+            target.credentialPrompt(onConnect: { password, remember in
                 guard hpLogin == target else { return }
                 hpLogin = nil
-                guard hpRequests.hasWindow(target) || hpRequests.prepare(target, password: password) else {
+                guard hpRequests.hasWindow(target) || hpRequests.prepare(target, password: password, remember: remember) else {
                     hpUnavailable = true
                     return
                 }
@@ -198,14 +198,18 @@ struct MacLibraryView: View {
                 hpUnavailable = true
                 return
             }
-            let target = HighPerformanceTarget.saved(
-                profileID: saved.id, user: saved.username, host: saved.host,
-                size: (saved.macDisplaySize ?? .hd).rawValue
-            )
+            guard let target = HighPerformanceTarget(profile: saved, store: store, observeOnly: observeOnly) else {
+                hpUnavailable = true
+                return
+            }
             if hpRequests.hasWindow(target) {
                 openWindow(id: "mac-high-performance", value: target)
             } else if hpLogin == nil {
-                hpLogin = target
+                if let password = store.hpPassword(for: saved), hpRequests.prepare(target, password: password) {
+                    openWindow(id: "mac-high-performance", value: target)
+                } else {
+                    hpLogin = target
+                }
             }
             return
         }

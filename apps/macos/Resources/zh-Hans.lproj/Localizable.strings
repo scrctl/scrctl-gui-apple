@@ -733,3 +733,10 @@
 "Change the connections using this tunnel before deleting it." = "请先将使用此隧道的连接切换到其他隧道或直连。";
 "Choose a different tunnel name." = "请换一个隧道名称。";
 "This protocol does not support the selected tunnel." = "此协议不支持所选隧道。";
+"Check the Mac account, private IPv4 address and selected tunnel." = "请检查 Mac 账户、内网 IPv4 地址和所选隧道。";
+"Scrctl cannot verify this Mac’s identity. Only connect on a trusted network." = "Scrctl 无法核验远端 Mac 的身份。请仅在可信网络中连接。";
+"Use a trusted network. Choose a tunnel that carries TCP and UDP, or connect directly. Manage the password in Security." = "请使用可信网络。可直连或选择支持 TCP 和 UDP 的隧道，密码可在「安全」中管理。";
+"Enable control on connection" = "连接后启用控制";
+"Share new text only while controlling the active window. Switching windows turns sharing off." = "仅在控制当前窗口时同步新复制的文字。切换窗口后会关闭共享。";
+"Save connection and remember password" = "保存连接并记住密码";
+"Connection failed. Check the tunnel, TCP and UDP routes, and Mac account. No direct connection was attempted." = "连接失败。请检查隧道、TCP 和 UDP 路由及 Mac 账户。未尝试直连。";

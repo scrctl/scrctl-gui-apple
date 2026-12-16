@@ -11,6 +11,7 @@ public final class ConnectionStore {
     private static let logger = Logger(subsystem: "app.openscreens", category: "ConnectionStore")
 
     public private(set) var connections: [ConnectionProfile]
+    @ObservationIgnored var hpSecrets = HPSecrets.keychain
     @ObservationIgnored var tunnelSecrets = TunnelSecrets.keychain
     private(set) var tunnels: [NamedTunnel] = []
     public private(set) var groups: [LibraryGroup]
@@ -150,6 +151,9 @@ public final class ConnectionStore {
             stored.section = .custom
         }
         if let index = connections.firstIndex(where: { $0.id == profile.id }) {
+            if hpAccount(connections[index]) != hpAccount(stored) {
+                forgetHPPassword(connections[index])
+            }
             stored.preferredDisplayID = connections[index].preferredDisplayID
             connections[index] = stored
         } else if profile.isDiscovered {
@@ -163,6 +167,7 @@ public final class ConnectionStore {
 
     public func delete(id: UUID) {
         guard let profile = connections.first(where: { $0.id == id }) else { return }
+        forgetHPPassword(profile)
         connections.removeAll { $0.id == id }
         previews.remove(id)
         if let account = ProxmoxAccount(profile) {
@@ -501,6 +506,9 @@ public final class ConnectionStore {
             throw TunnelFailure.storage
         }
         if let old {
+            for profile in tunnelUsers(old.id) where profile.usesMacHighPerformance {
+                forgetHPPassword(profile, revision: old.revision)
+            }
             ProxmoxSessions.shared.invalidate(tunnelID: old.id)
             _ = tunnelSecrets.remove(old.revision)
         }

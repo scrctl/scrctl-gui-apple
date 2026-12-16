@@ -18,14 +18,16 @@ public struct CredentialPrompt: View {
     // Keep the protocol's byte limit in the caller, shared with Quick Connect.
     var highPerformanceValidator: ((String) -> Bool)? = nil
 
+    var hpCanRemember = false
+
     public static func highPerformance(
         endpoint: String, username: String, validate: @escaping (String) -> Bool,
-        onConnect: @escaping (String) -> Void, onCancel: @escaping () -> Void
+        canRemember: Bool, onConnect: @escaping (String, Bool) -> Void, onCancel: @escaping () -> Void
     ) -> Self {
         Self(endpoint: endpoint, challenge: .missingPassword, isSpice: false, isProxmox: false,
              isConnecting: false, isAwaitingMacPermission: false, username: username, remember: false,
-             onConnect: { _, password, _ in onConnect(password) }, onRequestPermission: {},
-             onCancel: onCancel, highPerformanceValidator: validate)
+             onConnect: { _, password, remember in onConnect(password, remember && canRemember) }, onRequestPermission: {},
+             onCancel: onCancel, highPerformanceValidator: validate, hpCanRemember: canRemember)
     }
 
     @State private var password = ""
@@ -130,7 +132,7 @@ public struct CredentialPrompt: View {
                         Text("Use up to 63 UTF-8 bytes without null characters.")
                             .foregroundStyle(.red)
                     }
-                    Text("Direct LAN cannot verify the Mac’s identity. Only enter a password on a trusted network.")
+                    Text("Scrctl cannot verify this Mac’s identity. Only connect on a trusted network.")
                     Text("The remote display may go dark during the session.")
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -190,7 +192,7 @@ public struct CredentialPrompt: View {
             .focused($focused, equals: .password)
             .submitLabel(.go)
             .onSubmit(submit)
-        if highPerformanceValidator == nil {
+        if highPerformanceValidator == nil || hpCanRemember {
             Toggle("Remember Credentials", isOn: $remember)
         }
     }

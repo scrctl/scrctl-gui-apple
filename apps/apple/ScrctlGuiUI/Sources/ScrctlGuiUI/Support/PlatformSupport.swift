@@ -109,7 +109,7 @@ public enum PlatformScreenshot {
 
 /// Keeps the local device awake while any participating session needs it.
 @MainActor
-enum PlatformScreen {
+public enum PlatformScreen {
     private static var awakeSessions: Set<UUID> = []
 
     #if os(macOS)
@@ -117,7 +117,7 @@ enum PlatformScreen {
     private static let logger = Logger(subsystem: "app.openscreens", category: "PlatformScreen")
     #endif
 
-    static func setIdleTimerDisabled(_ disabled: Bool, for sessionID: UUID) {
+    public static func setIdleTimerDisabled(_ disabled: Bool, for sessionID: UUID) {
         if disabled {
             awakeSessions.insert(sessionID)
         } else {

@@ -32,6 +32,18 @@ struct HPLaunchCheck {
         precondition(saved == repeated && saved != base && saved != other)
         let requests = HPLaunchRequests()
 
+        var routed = saved
+        routed.tunnelID = UUID()
+        routed.tunnelRevision = UUID()
+        precondition(routed != saved)
+        precondition(requests.prepare(routed, password: "private-fixture", remember: true, now: baseTime))
+        let routedJSON = try JSONEncoder().encode(routed)
+        precondition(!String(decoding: routedJSON, as: UTF8.self).contains("private-fixture"))
+        precondition(requests.takeLogin(routed, now: baseTime)?.remember == true)
+        precondition(requests.takeLogin(routed, now: baseTime) == nil)
+        precondition(requests.prepare(base, password: "temporary", remember: true, now: baseTime))
+        precondition(requests.takeLogin(base, now: baseTime)?.remember == false)
+
         // A duplicate activation cannot attach another password while opening or active.
         precondition(!requests.hasWindow(saved))
         precondition(requests.prepare(saved, password: "once", now: baseTime))
