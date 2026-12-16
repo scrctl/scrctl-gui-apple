@@ -382,22 +382,22 @@ Over 1.8 s of silence the reader issued three bounded requests. Supplying
 the remaining three strips produced a complete frame carrying the new
 epoch even when the interruption itself had been coalesced.
 
-### Direct LAN in the development viewer
+### Direct LAN in Scrctl for macOS
 
-On the HP branch, the mac-viewer-unsigned CI artifact includes the arm64
-scrctl-hp receiver with built-in Rust negotiation. Sign the development copy
-with package-viewer.sh (pass an empty directory for the tools argument).
-The legacy two-helper setup above is for comparison only. Quick Connect
-and saved profiles both offer Mac High Performance as a separate protocol.
-No system-view app or SSH relay is needed.
-Supply a private IPv4 address, Mac account
-and SDR size. Enter the Mac password in Quick Connect and choose Connect.
-Only the new window can consume the single-use request, within 15 seconds.
-The password is never part of the window route. Failed connections can
-be retried in place. Disconnect closes the HP window. Use
-only on a trusted LAN because this account protocol cannot verify the
-identity of the remote Mac. There is no
-automatic fallback. The remote panel may go dark until disconnect.
+Use the arm64 Release app from CI. Core negotiates and receives media
+in process. The earlier helper and relay tests are historical comparisons.
+Choose Mac High Performance (Experimental) on a trusted LAN. This protocol
+cannot verify the remote Mac's identity. Supply a private IPv4 address,
+Mac account and single SDR display size. The remote panel may go dark
+until disconnect. There is no automatic fallback.
+
+Quick Connect takes the password in its own form. For a saved profile,
+cancel the library's standard authentication sheet and verify that no
+viewer or socket opened. Reopen, enter the password once and connect.
+The new viewer consumes a single-use request within 15 seconds. The route
+never includes the password. Opening the same active tile must raise the
+viewer without prompting again. After a failure, Reconnect uses the same
+authentication sheet. Disconnect closes the viewer and clears its route.
 
 For a clipboard check, enable control and select Clipboard → Use Shared
 Clipboard in the focused viewer. The switch starts off. Only changes made

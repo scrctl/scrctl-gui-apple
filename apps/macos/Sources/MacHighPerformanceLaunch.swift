@@ -1,7 +1,7 @@
 import Foundation
 
 /// Only routing information can be serialized by SwiftUI's WindowGroup.
-struct HighPerformanceTarget: Codable, Hashable {
+struct HighPerformanceTarget: Codable, Hashable, Identifiable {
     let user: String
     let host: String
     let size: String
@@ -29,13 +29,28 @@ final class HPLaunchRequests {
 
     private var pending: [HighPerformanceTarget: Request] = [:]
 
-    static func validPassword(_ password: String) -> Bool {
+    private var windows = Set<HighPerformanceTarget>()
+
+    func hasWindow(_ target: HighPerformanceTarget) -> Bool {
+        windows.contains(target) || pending[target] != nil
+    }
+
+    func didOpen(_ target: HighPerformanceTarget) {
+        windows.insert(target)
+    }
+
+    func didClose(_ target: HighPerformanceTarget) {
+        windows.remove(target)
+        pending[target] = nil
+    }
+
+    nonisolated static func validPassword(_ password: String) -> Bool {
         (1...63).contains(password.utf8.count) && !password.utf8.contains(0)
     }
 
     func prepare(_ target: HighPerformanceTarget, password: String,
                  now: ContinuousClock.Instant = .now) -> Bool {
-        guard pending[target] == nil,
+        guard !hasWindow(target),
               Self.validPassword(password)
         else { return false }
         let deadline = now.advanced(by: .seconds(15))

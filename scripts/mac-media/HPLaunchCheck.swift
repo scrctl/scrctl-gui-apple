@@ -32,6 +32,20 @@ struct HPLaunchCheck {
         precondition(saved == repeated && saved != base && saved != other)
         let requests = HPLaunchRequests()
 
+        // A duplicate activation cannot attach another password while opening or active.
+        precondition(!requests.hasWindow(saved))
+        precondition(requests.prepare(saved, password: "once", now: baseTime))
+        precondition(requests.hasWindow(repeated) && !requests.hasWindow(other))
+        requests.didOpen(saved)
+        precondition(requests.take(saved, now: baseTime) == "once")
+        precondition(requests.hasWindow(repeated))
+        precondition(!requests.prepare(repeated, password: "duplicate", now: baseTime))
+        requests.didClose(saved)
+        precondition(!requests.hasWindow(repeated))
+        precondition(requests.prepare(repeated, password: "reopened", now: baseTime))
+        requests.didClose(repeated)
+        precondition(requests.take(saved, now: baseTime) == nil)
+
         // Direct connections accept 1...63 UTF-8 bytes, with no NUL.
         let emptyDirect = requests.prepare(base, password: "", now: baseTime)
         precondition(!emptyDirect)

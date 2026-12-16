@@ -9,6 +9,7 @@ struct MacLibraryView: View {
     @Environment(\.openWindow) private var openWindow
 
     @State private var selection: LibraryDestination? = .section(.nearby)
+    @State private var hpLogin: HighPerformanceTarget?
     @State private var hpUnavailable = false
     @State private var selectingViewer = false
     @State private var searchText = ""
@@ -77,6 +78,17 @@ struct MacLibraryView: View {
         )
         .alert("Mac High Performance is unavailable. Check the app build, account and direct LAN address.", isPresented: $hpUnavailable) {
             Button("OK", role: .cancel) {}
+        }
+        .sheet(item: $hpLogin) { target in
+            target.credentialPrompt(onConnect: { password in
+                guard hpLogin == target else { return }
+                hpLogin = nil
+                guard hpRequests.hasWindow(target) || hpRequests.prepare(target, password: password) else {
+                    hpUnavailable = true
+                    return
+                }
+                openWindow(id: "mac-high-performance", value: target)
+            }, onCancel: { hpLogin = nil })
         }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
@@ -190,7 +202,11 @@ struct MacLibraryView: View {
                 profileID: saved.id, user: saved.username, host: saved.host,
                 size: (saved.macDisplaySize ?? .hd).rawValue
             )
-            openWindow(id: "mac-high-performance", value: target)
+            if hpRequests.hasWindow(target) {
+                openWindow(id: "mac-high-performance", value: target)
+            } else if hpLogin == nil {
+                hpLogin = target
+            }
             return
         }
         openWindow(

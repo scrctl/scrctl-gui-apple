@@ -32,7 +32,7 @@ Planned:
 
 On an Apple silicon Mac, select **Mac High Performance (Experimental)** in Quick Connect or a saved connection. Enable Screen Sharing on a compatible remote Mac. Enter its private IPv4 address and Mac account on a trusted LAN. Select one SDR display at 720p, 1080p or 4K. The physical display may go dark during sharing. Check that it returns after disconnecting.
 
-- Direct connections require TCP control and UDP media. Configured tunnels are never silently bypassed. The connection cannot authenticate the remote host. Use a trusted network only. Saved profiles prompt for the password each time.
+- Direct connections require TCP control and UDP media. Configured tunnels are never silently bypassed. The connection cannot authenticate the remote host. Use a trusted network only. Saved profiles use the library’s Authentication Required sheet. A password is valid for one launch. Opening the same active profile brings its window forward.
 - Sessions open in view-only mode. Enable control to opt into clipboard sharing for subsequent text changes up to 4088 UTF-8 bytes. Changing windows disables sharing. Check the control state after recovering from a video interruption.
 - Core handles negotiation and transport in process. VideoToolbox and Metal decode and display the image locally. No separate CLI is required. Mobile playback, audio, HDR and multiple displays are not available yet.
 

@@ -821,7 +821,7 @@ public struct ConnectionEditorView: View {
 
     private var addressFooter: String {
         if draft.usesMacHighPerformance {
-            return String(localized: "Direct LAN only. Enter your Mac password in the session window. The remote display may go dark.")
+            return String(localized: "Direct LAN only. Enter your Mac password when connecting. The remote display may go dark.")
         }
         if draft.usesProxmox {
             return String(localized: "Enter the Proxmox VE server address. Scrctl requests a new SPICE console on each connection.")

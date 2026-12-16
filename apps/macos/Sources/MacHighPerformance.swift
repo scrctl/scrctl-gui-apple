@@ -5,6 +5,14 @@ import CoreVideo
 import ScrctlGuiCore
 
 extension HighPerformanceTarget {
+    @MainActor
+    func credentialPrompt(onConnect: @escaping (String) -> Void, onCancel: @escaping () -> Void) -> some View {
+        CredentialPrompt.highPerformance(endpoint: host, username: user,
+                                         validate: HPLaunchRequests.validPassword,
+                                         onConnect: onConnect, onCancel: onCancel)
+            .interactiveDismissDisabled()
+    }
+
     static var supported: Bool {
         #if arch(arm64)
         true
@@ -485,7 +493,7 @@ struct MacHighPerformanceWindow: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var didOpen = false
     @State private var player = HighPerformancePlayer()
-    @State private var password = ""
+    @State private var retryLogin = false
 
     private var status: Text {
         if player.interrupted && player.controlling { return Text("Video interrupted · Input paused") }
@@ -512,34 +520,30 @@ struct MacHighPerformanceWindow: View {
                                            onCreate: player.attach)
                         }
                     }
-            } else if !didOpen || player.running {
+            } else if !player.failure {
                 ProgressView("Waiting for screen sharing…")
             } else {
-                VStack(spacing: 14) {
-                    Image(systemName: "display").font(.largeTitle)
-                    Text(target.destination).font(.title2)
-                    Text("High Performance · View Only").foregroundStyle(.secondary)
-                    Text("Direct LAN cannot verify the Mac’s identity. Only enter a password on a trusted network.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Text("The remote display may go dark during the session.").font(.callout).foregroundStyle(.secondary)
-                    if player.failure {
-                        if player.interrupted {
-                            Text("Video did not recover. Reconnect to continue.").foregroundStyle(.red)
-                        } else {
-                            Text("Direct connection ended. Check screen sharing, LAN access and UDP availability.").foregroundStyle(.red)
-                        }
+                ContentUnavailableView {
+                    Label(target.destination, systemImage: "display.trianglebadge.exclamationmark")
+                } description: {
+                    if player.interrupted {
+                        Text("Video did not recover. Reconnect to continue.")
+                    } else {
+                        Text("Direct connection ended. Check screen sharing, LAN access and UDP availability.")
                     }
-                    HPPasswordField(password: $password, submit: connect)
-                    HStack {
-                        Button("Cancel", role: .cancel) {
-                            password = ""
-                            dismissWindow()
-                        }.keyboardShortcut(.cancelAction)
-                        Button("Connect", action: connect).keyboardShortcut(.defaultAction)
-                            .disabled(!HPLaunchRequests.validPassword(password))
-                    }
-                }.frame(width: 360).padding()
+                } actions: {
+                    Button("Reconnect") { retryLogin = true }
+                }
             }
+        }
+        .sheet(isPresented: $retryLogin) {
+            target.credentialPrompt(onConnect: { password in
+                retryLogin = false
+                player.start(target, password: password)
+            }, onCancel: {
+                retryLogin = false
+                dismissWindow()
+            })
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .frame(minWidth: 640, minHeight: 420)
@@ -577,8 +581,11 @@ struct MacHighPerformanceWindow: View {
         .onAppear {
             guard !didOpen else { return }
             didOpen = true
+            requests.didOpen(target)
             if let initial = requests.take(target) {
                 player.start(target, password: initial)
+            } else {
+                retryLogin = true
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
@@ -589,15 +596,13 @@ struct MacHighPerformanceWindow: View {
                 store.markConnected(id: id)
             }
         }
-        .onDisappear { player.stop(); password = "" }
+        .onDisappear {
+            requests.didClose(target)
+            player.stop()
+            didOpen = false
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             player.stop()
         }
-    }
-
-    private func connect() {
-        guard !player.running, HPLaunchRequests.validPassword(password) else { return }
-        player.start(target, password: password)
-        password = ""
     }
 }

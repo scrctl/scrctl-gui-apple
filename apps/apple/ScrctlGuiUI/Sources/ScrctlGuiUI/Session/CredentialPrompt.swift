@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A system sheet keeps credential input separate from the remote keyboard.
-struct CredentialPrompt: View {
+public struct CredentialPrompt: View {
     let endpoint: String
     let challenge: RemoteFailureKind
     let isSpice: Bool
@@ -14,6 +14,20 @@ struct CredentialPrompt: View {
     let onRequestPermission: () -> Void
     let onCancel: () -> Void
 
+    // A saved Mac High Performance account is fixed for this connection.
+    // Keep the protocol's byte limit in the caller, shared with Quick Connect.
+    var highPerformanceValidator: ((String) -> Bool)? = nil
+
+    public static func highPerformance(
+        endpoint: String, username: String, validate: @escaping (String) -> Bool,
+        onConnect: @escaping (String) -> Void, onCancel: @escaping () -> Void
+    ) -> Self {
+        Self(endpoint: endpoint, challenge: .missingPassword, isSpice: false, isProxmox: false,
+             isConnecting: false, isAwaitingMacPermission: false, username: username, remember: false,
+             onConnect: { _, password, _ in onConnect(password) }, onRequestPermission: {},
+             onCancel: onCancel, highPerformanceValidator: validate)
+    }
+
     @State private var password = ""
     @State private var showUsername = false
     @FocusState private var focused: Field?
@@ -21,10 +35,12 @@ struct CredentialPrompt: View {
 
     private var requiresUsername: Bool { challenge.requiresMacAccount }
     private var canConnect: Bool {
-        !isConnecting && !password.isEmpty && (!requiresUsername || !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        !isConnecting && !password.isEmpty
+            && (highPerformanceValidator?(password) ?? true)
+            && (!requiresUsername || !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
-    var body: some View {
+    public var body: some View {
         NavigationStack {
             Form {
                 if isAwaitingMacPermission {
@@ -80,7 +96,7 @@ struct CredentialPrompt: View {
     private var credentialFields: some View {
         Section {
             Group {
-                if isProxmox {
+                if isProxmox || highPerformanceValidator != nil {
                     LabeledContent("User Name") { Text(verbatim: username) }
                 } else if !isSpice && (showUsername || requiresUsername) {
                     TextField("User Name", text: $username)
@@ -108,7 +124,17 @@ struct CredentialPrompt: View {
         } header: {
             Text(verbatim: endpoint)
         } footer: {
-            if isConnecting {
+            if let validate = highPerformanceValidator {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !password.isEmpty && !validate(password) {
+                        Text("Use up to 63 UTF-8 bytes without null characters.")
+                            .foregroundStyle(.red)
+                    }
+                    Text("Direct LAN cannot verify the Mac’s identity. Only enter a password on a trusted network.")
+                    Text("The remote display may go dark during the session.")
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            } else if isConnecting {
                 if !isProxmox { connectionProgress }
             } else if challenge == .macGuestRequestFailed {
                 Text("The Mac did not grant screen sharing permission.")
@@ -164,7 +190,9 @@ struct CredentialPrompt: View {
             .focused($focused, equals: .password)
             .submitLabel(.go)
             .onSubmit(submit)
-        Toggle("Remember Credentials", isOn: $remember)
+        if highPerformanceValidator == nil {
+            Toggle("Remember Credentials", isOn: $remember)
+        }
     }
 
     private func focusInput() {
