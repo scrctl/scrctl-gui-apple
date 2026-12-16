@@ -14,6 +14,8 @@ struct MacLibraryView: View {
     @State private var searchText = ""
     @State private var activeSheet: LibrarySheet?
     #if SCRCTL_XDB
+    @State private var setupXdb = false
+    @State private var xdbDiscoveryError: String?
     @State private var xdbDevices: [XdbDevice] = []
     @Environment(\.scenePhase) private var scenePhase
     #endif
@@ -21,7 +23,7 @@ struct MacLibraryView: View {
     private var nearbyDevices: [NearbyLibraryDevice] {
         #if SCRCTL_XDB
         guard settings.settings.discoverNearby else { return [] }
-        return xdbDevices.map { device in
+        return xdbDevices.filter { $0.isReady }.map { device in
             NearbyLibraryDevice(engine: .xdb, id: device.id, name: device.name, detail: String(localized: "Screen Mirroring"), symbol: "iphone") {
                 openWindow(id: MacSceneID.xdbSession, value: device)
             }
@@ -44,6 +46,16 @@ struct MacLibraryView: View {
                 .navigationTitle(navigationTitle)
                 .searchable(text: $searchText, placement: .toolbar, prompt: "Search connections")
                 .toolbar {
+                    #if SCRCTL_XDB
+                    if selection == .section(.nearby) && settings.settings.discoverNearby {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button { setupXdb = true } label: {
+                                Label("Set Up iPhone or iPad", systemImage: xdbDiscoveryError == nil ? "iphone" : "exclamationmark.triangle")
+                            }
+                            .help(xdbDiscoveryError ?? String(localized: "Set Up iPhone or iPad"))
+                        }
+                    }
+                    #endif
                     ToolbarItem(placement: .primaryAction) {
                         Button {
                             activeSheet = .quickConnect
@@ -82,15 +94,24 @@ struct MacLibraryView: View {
             sheetContent(sheet)
         }
         #if SCRCTL_XDB
-        .task(id: settings.settings.discoverNearby && scenePhase == .active) {
-            guard settings.settings.discoverNearby && scenePhase == .active else {
+        .sheet(isPresented: $setupXdb) {
+            XdbSetupView(devices: xdbDevices, discoveryError: xdbDiscoveryError)
+        }
+        .task(id: settings.settings.discoverNearby && scenePhase == .active && !setupXdb) {
+            guard settings.settings.discoverNearby && scenePhase == .active && !setupXdb else {
                 if !settings.settings.discoverNearby { xdbDevices = [] }
                 return
             }
             while !Task.isCancelled {
-                let devices = (try? await XdbDevice.discover()) ?? []
-                guard !Task.isCancelled else { return }
-                xdbDevices = devices
+                do {
+                    let result = try await XdbDevice.discover()
+                    guard !Task.isCancelled else { return }
+                    xdbDevices = result.devices
+                    xdbDiscoveryError = result.warnings?.first
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    xdbDiscoveryError = error.localizedDescription
+                }
                 try? await Task.sleep(for: .seconds(10))
             }
         }

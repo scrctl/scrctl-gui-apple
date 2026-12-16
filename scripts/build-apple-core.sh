@@ -69,3 +69,6 @@ if [[ ! -f "$binding" ]] || ! cmp -s \
 fi
 
 echo "Apple core built at $OUT"
+
+# Only the macOS application links XDB. Keep the iOS framework independent.
+"$ROOT/scripts/build-macos-xdb.sh"

@@ -745,3 +745,16 @@
 "Connected to the Mac, but no complete HEVC frame was displayed." = "已连接到 Mac，但未能显示完整的 HEVC 画面。";
 "Could not start Mac screen sharing. Check the address, account and Screen Sharing settings." = "未能建立 Mac 屏幕共享会话，请检查地址、账户和屏幕共享设置。";
 "Mac High Performance currently supports US keyboard characters only." = "Mac 高性能目前仅支持美式键盘字符。";
+
+"Set Up iPhone or iPad" = "设置 iPhone 或 iPad";
+"Unlock your device and open the Developer Mode pairing screen. Select Scrctl and enter the code shown here." = "解锁设备并打开开发者模式配对页面。选择 Scrctl，输入这里显示的配对码。";
+"Pair over Wi-Fi" = "通过 Wi-Fi 配对";
+"Pair over USB" = "通过 USB 配对";
+"Prepare Developer Disk Image" = "准备开发者镜像";
+"Preparation may download and mount a developer image on the selected device." = "准备过程中可能会下载开发者镜像，并将其挂载到所选设备。";
+"Done. Close this window to refresh nearby devices." = "操作完成。关闭窗口后将刷新附近设备。";
+"Could not start the local XDB service." = "无法启动本机 XDB 服务。";
+"XDB request failed. Check device trust and Developer Mode." = "XDB 请求失败。请检查设备信任和开发者模式。";
+"Invalid XDB video frame." = "XDB 视频帧无效。";
+"Retry" = "重试";
+"iPhone screen" = "iPhone 屏幕";

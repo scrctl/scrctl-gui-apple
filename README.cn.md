@@ -154,3 +154,7 @@ AGPL-3.0，见 [LICENSE-AGPL](LICENSE-AGPL)。
 ## 更新
 
 macOS 从 GitHub Releases 检查正式版、预发行版和开发快照。iOS 和 iPadOS 测试版通过 TestFlight 分发。
+
+## XDB · macOS
+
+Apple 芯片的 Mac 版内嵌 XDeviceBridge 1.7.0 客户端、服务端和媒体库。构建时按 SHA-256 校验发布包，可用 XDB_MACOS_ARCHIVE 指定本地副本。在「附近」点击「设置 iPhone 或 iPad」进行配对，按需手动准备开发者镜像。配对记录单独保存在 Application Support/org.scrctl.macos/XDB。发现、设置和投屏期间，SDK 使用无需认证的随机本机回环端口。请只在可信的 Mac 上启用附近发现。iOS 版不包含 XDB。

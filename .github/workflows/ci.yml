@@ -71,6 +71,7 @@ jobs:
             OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" \
             CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
           ../../scripts/ci/check-mac-hp.sh build/Release/Scrctl.app
+          bash ../../scripts/ci/check-mac-xdb.sh build/Release/Scrctl.app
       - name: Package high performance acceptance build
         if: runner.os == 'macOS' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-high-performance-')
         working-directory: apps/macos
@@ -134,6 +135,7 @@ jobs:
             codesign --force --sign - "$sparkle/Versions/B/$component"
           done
           codesign --force --sign - "$sparkle"
+          codesign --force --sign - "$app/Contents/Frameworks/"*.dylib
           codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
           ditto -c -k --keepParent "$app" "$RUNNER_TEMP/Scrctl-test.zip"
@@ -156,6 +158,8 @@ jobs:
           "$RUNNER_TEMP/hp-launch-check"
       - name: Verify Mac high performance is part of the application
         run: ./scripts/ci/check-mac-hp.sh apps/macos/build/Debug/Scrctl.app
+      - name: Test bundled XDB without a separate daemon
+        run: bash scripts/ci/check-mac-xdb.sh apps/macos/build/Debug/Scrctl.app
       - name: Build iOS app
         working-directory: apps/ios
         run: |
@@ -163,6 +167,7 @@ jobs:
           git diff --exit-code -- ScrctlGui.xcodeproj
           xcodebuild -project ScrctlGui.xcodeproj -scheme ScrctlGui -configuration Debug -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO SYMROOT="$PWD/build" OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
           python3 ../../scripts/ci/check-ios-sdk.py build/Debug-iphoneos/Scrctl.app
+          test -z "$(find build/Debug-iphoneos/Scrctl.app -iname '*xdb*' -print -quit)"
       - name: Package unsigned iOS test build for development signing
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/test/')
         working-directory: apps/ios

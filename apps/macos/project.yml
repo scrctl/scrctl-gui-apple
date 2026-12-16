@@ -25,6 +25,8 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
 packages:
+  ScrctlGuiXdb:
+    path: ../apple/ScrctlGuiXdb
   ScrctlGuiCore:
     path: ../apple/ScrctlGuiCore
   ScrctlGuiUI:
@@ -43,7 +45,39 @@ targets:
     sources:
       - path: Sources
       - path: Resources
+      - path: ../apple/ScrctlGuiXdb/runtime/XDB-Licenses
+        type: folder
+        buildPhase: resources
     dependencies:
+      - package: ScrctlGuiXdb
+      - framework: ../apple/ScrctlGuiXdb/runtime/libxdb_client.1.dylib
+        embed: true
+        codeSign: true
+        link: true
+      - framework: ../apple/ScrctlGuiXdb/runtime/libxdb_server.1.dylib
+        embed: true
+        codeSign: true
+        link: true
+      - framework: ../apple/ScrctlGuiXdb/runtime/libavformat.63.dylib
+        embed: true
+        codeSign: true
+        link: false
+      - framework: ../apple/ScrctlGuiXdb/runtime/libavcodec.63.dylib
+        embed: true
+        codeSign: true
+        link: false
+      - framework: ../apple/ScrctlGuiXdb/runtime/libavutil.61.dylib
+        embed: true
+        codeSign: true
+        link: false
+      - framework: ../apple/ScrctlGuiXdb/runtime/libswresample.7.dylib
+        embed: true
+        codeSign: true
+        link: false
+      - framework: ../apple/ScrctlGuiXdb/runtime/libswscale.10.dylib
+        embed: true
+        codeSign: true
+        link: false
       - package: ScrctlGuiCore
         product: ScrctlGuiCore
       - package: ScrctlGuiUI
@@ -56,6 +90,10 @@ targets:
         product: Sparkle
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SCRCTL_XDB"
+        SWIFT_OBJC_BRIDGING_HEADER: XdbRuntime.h
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
+        LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../apple/ScrctlGuiXdb/runtime"
         PRODUCT_NAME: Scrctl
         PRODUCT_BUNDLE_IDENTIFIER: org.scrctl.macos
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

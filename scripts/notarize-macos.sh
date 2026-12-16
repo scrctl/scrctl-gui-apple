@@ -46,6 +46,7 @@ if [[ -d "$SPARKLE" ]]; then
   done
   codesign --force --options runtime --timestamp --sign "$IDENTITY" "$SPARKLE"
 fi
+codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/Frameworks/"*.dylib
 codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 

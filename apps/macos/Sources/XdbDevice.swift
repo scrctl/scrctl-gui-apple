@@ -3,7 +3,8 @@ import ScrctlGuiXdb
 import SwiftUI
 
 struct XdbDeviceList: Decodable, Sendable {
-    let devices: [XdbDevice]
+    var devices: [XdbDevice]
+    let warnings: [String]?
 }
 
 struct XdbDevice: Identifiable, Codable, Hashable, Sendable {
@@ -12,6 +13,10 @@ struct XdbDevice: Identifiable, Codable, Hashable, Sendable {
     private let deviceName: String?
     let pairing: String?
     let state: String?
+
+    struct Candidate: Codable, Sendable { let transport: String }
+    let candidates: [Candidate]?
+    var hasUSB: Bool { candidates?.contains { $0.transport == "usb" } == true }
 
     var isReady: Bool { pairing == "record_present" || state == "paired" || state == "connected" }
 
@@ -23,20 +28,20 @@ struct XdbDevice: Identifiable, Codable, Hashable, Sendable {
         return name
     }
 
-    private enum CodingKeys: String, CodingKey { case udid, deviceName = "name", pairing, state }
+    private enum CodingKeys: String, CodingKey { case udid, deviceName = "name", pairing, state, candidates }
 
     // A discovery refresh can change metadata without changing the session target.
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.udid == rhs.udid }
 
     func hash(into hasher: inout Hasher) { hasher.combine(udid) }
 
-    static var port: UInt16 {
-        ProcessInfo.processInfo.environment["XDB_PORT"].flatMap(UInt16.init) ?? 0
-    }
-
     // Use a serial worker so a HID press and release cannot interleave with another input.
     private static let worker = DispatchQueue(label: "org.scrctl.xdb-session", qos: .userInitiated)
     private static let discoveryWorker = DispatchQueue(label: "org.scrctl.xdb-discovery", qos: .utility)
+
+    static func enqueue(_ action: @escaping @Sendable () -> Void) {
+        worker.async(execute: action)
+    }
 
     static func perform<T: Sendable>(_ body: @Sendable @escaping () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
@@ -44,15 +49,28 @@ struct XdbDevice: Identifiable, Codable, Hashable, Sendable {
         }
     }
 
-    static func discover() async throws -> [Self] {
+    static func discover() async throws -> XdbDeviceList {
         try await withCheckedThrowingContinuation { continuation in
             discoveryWorker.async {
                 continuation.resume(with: Result {
+                    let port = try XdbRuntime.shared.acquire()
+                    defer { XdbRuntime.shared.release() }
                     let json = try iosListDevices(port: port, transport: .auto, timeoutMs: 3000)
-                    return try JSONDecoder().decode(XdbDeviceList.self, from: Data(json.utf8)).devices
-                        .filter { !$0.id.isEmpty && $0.isReady }
+                    var list = try JSONDecoder().decode(XdbDeviceList.self, from: Data(json.utf8))
+                    var seen = Set<String>()
+                    list.devices = list.devices.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }
+                    return list
                 })
             }
+        }
+    }
+
+    static func open(_ udid: String) throws -> IosSession {
+        let port = try XdbRuntime.shared.acquire()
+        do { return try IosSession.open(port: port, udid: udid, transport: .auto, hardwareDecode: true) }
+        catch {
+            XdbRuntime.shared.release()
+            throw error
         }
     }
 
@@ -60,6 +78,7 @@ struct XdbDevice: Identifiable, Codable, Hashable, Sendable {
         worker.async {
             try? session.keyboard(usages: [])
             try? session.shutdown()
+            XdbRuntime.shared.release()
         }
     }
 

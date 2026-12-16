@@ -155,3 +155,7 @@ The `Snapshot` workflow (manual dispatch) builds and publishes:
 Stable releases attach a macOS archive. iOS and iPadOS beta builds are distributed through TestFlight.
 
 The `Build` environment holds the macOS Apple ID notarization secrets (`NOTARY_APPLE_ID`, `NOTARY_APP_PASSWORD`), the variables `SIGNING_IDENTITY` / `SIGNING_TEAM_ID`, and the `APPLE_CERTIFICATE_P12_BASE64` / `APPLE_CERTIFICATE_PASSWORD` secrets. Without the certificate secrets the snapshot macOS build is packaged unsigned.
+
+## XDB · macOS
+
+macOS on Apple silicon includes the XDeviceBridge 1.7.0 client, server and media libraries. The build verifies the release archive (or a local copy supplied via XDB_MACOS_ARCHIVE) by SHA-256. Choose Nearby → Set Up iPhone or iPad to pair, then explicitly prepare a developer image if needed. The app keeps its own pairing records under Application Support/org.scrctl.macos/XDB. The SDK uses an unauthenticated random loopback port during discovery, setup and mirroring. Enable nearby discovery only on a trusted Mac. The iOS app does not include XDB.
