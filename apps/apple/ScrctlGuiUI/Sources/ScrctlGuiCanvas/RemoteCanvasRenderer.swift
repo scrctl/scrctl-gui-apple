@@ -158,6 +158,16 @@ public final class RemoteCanvasRenderer {
     }
 
     #if os(macOS)
+    // A one-shot presentation barrier for the main canvas. Replacing or
+    // cancelling the request also invalidates callbacks already in flight.
+    private var presentationID: UUID?
+    private var onPresentation: (@MainActor @Sendable () -> Void)?
+
+    public func afterNextPresentation(_ callback: (@MainActor @Sendable () -> Void)?) {
+        presentationID = callback == nil ? nil : UUID()
+        onPresentation = callback
+    }
+
     /// Uploads the decoder's BGRA output with its native row stride.
     /// The single-strip 1080p encoder centres 1080 rows within 1088.
     @discardableResult
@@ -246,6 +256,9 @@ public final class RemoteCanvasRenderer {
 
     /// Discards the current frame, e.g. when a session disconnects.
     public func reset() {
+        #if os(macOS)
+        afterNextPresentation(nil)
+        #endif
         textureCrop = nil
         #if DEBUG
         presentation?.generation += 1
@@ -385,6 +398,19 @@ public final class RemoteCanvasRenderer {
                     let time = drawable.presentedTime
                     guard time > 0 else { return }
                     Task { @MainActor in meter?.presented(fingerprint, at: time) }
+                }
+            }
+        }
+        #endif
+        #if os(macOS)
+        if !asMirror, let id = presentationID {
+            drawable.addPresentedHandler { [weak self] shown in
+                guard shown.presentedTime > 0 else { return }
+                Task { @MainActor in
+                    guard let self, self.presentationID == id else { return }
+                    let callback = self.onPresentation
+                    self.afterNextPresentation(nil)
+                    callback?()
                 }
             }
         }

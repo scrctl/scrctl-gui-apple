@@ -7,21 +7,41 @@ struct HPVideoSequence<Frame: Sendable> {
     struct Update: Sendable {
         let epoch: UInt64
         let frame: Frame?
+        let interruptedAt: UInt64?
     }
 
     private var epoch: UInt64 = 0
     private var live = false
+    private var interruptedAt: UInt64?
 
     mutating func publish(_ frame: Frame) -> Update {
         live = true
-        return Update(epoch: epoch, frame: frame)
+        return Update(epoch: epoch, frame: frame, interruptedAt: interruptedAt)
     }
 
-    mutating func interrupt() -> Update? {
+    mutating func interrupt(now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> Update? {
         guard live else { return nil }
         live = false
         epoch &+= 1
-        return Update(epoch: epoch, frame: nil)
+        interruptedAt = now
+        return Update(epoch: epoch, frame: nil, interruptedAt: now)
+    }
+}
+
+/// Keep an existing, idle control selection only through a short video
+/// outage. Start the clock at decoder loss, not at main-thread delivery.
+struct HPControlPause {
+    static let limit: UInt64 = 250_000_000
+    let started: UInt64
+
+    init?(start: UInt64?, consecutive: Bool, idle: Bool, focused: Bool, now: UInt64) {
+        guard let start, consecutive, idle, focused, now &- start < Self.limit else { return nil }
+        started = start
+    }
+
+    func remaining(at now: UInt64) -> UInt64 {
+        let elapsed = now &- started
+        return elapsed < Self.limit ? Self.limit - elapsed : 0
     }
 }
 
@@ -69,7 +89,13 @@ struct HPInputSurface: NSViewRepresentable {
     let geometry: HPInputGeometry
     let send: (Data) -> Void
 
-    func makeNSView(context: Context) -> Surface { Surface(frame: .zero) }
+    var onCreate: (Surface) -> Void = { _ in }
+
+    func makeNSView(context: Context) -> Surface {
+        let view = Surface(frame: .zero)
+        onCreate(view)
+        return view
+    }
     func updateNSView(_ view: Surface, context: Context) {
         view.geometry = geometry
         view.send = send
@@ -92,6 +118,7 @@ struct HPInputSurface: NSViewRepresentable {
         private var held: [Int: UInt8] = [:]
         private var mask: UInt8 { held.values.reduce(0, |) }
         private var keys = Set<UInt16>()
+        var idle: Bool { held.isEmpty && keys.isEmpty }
         private var wheel = CGPoint.zero
         private var tracking: NSTrackingArea?
 
@@ -189,6 +216,7 @@ struct HPInputSurface: NSViewRepresentable {
 
         override func keyDown(with event: NSEvent) {
             guard window?.isKeyWindow == true else { return }
+            guard !event.isARepeat || keys.contains(event.keyCode) else { return }
             keys.insert(event.keyCode)
             send?(HPInputRecord.key(event.keyCode, down: true))
         }

@@ -246,7 +246,88 @@ private final class HighPerformancePlayer {
     var controlling = false
     private(set) var controlSuspended = false
 
+    @ObservationIgnored weak var surface: HPInputSurface.Surface?
+    @ObservationIgnored private weak var pausedWindow: NSWindow?
+    private var pause: HPControlPause?
+    private var pauseTimer: Task<Void, Never>?
+    private var waitingForPresentation = false
+    private var recoveredAfter: TimeInterval = 0
+    private let trace = ProcessInfo.processInfo.environment["SCRCTL_HP_RECOVERY_TRACE"] == "1"
+
+    private var inputIdle: Bool {
+        NSEvent.pressedMouseButtons == 0 &&
+            NSEvent.modifierFlags.intersection([.shift, .option, .control, .command]).isEmpty
+    }
+
+    private func clearPause() {
+        pauseTimer?.cancel()
+        pauseTimer = nil
+        pause = nil
+        pausedWindow = nil
+    }
+
+    private func clearPresentation() {
+        waitingForPresentation = false
+        renderer.afterNextPresentation(nil)
+    }
+
+    func cancelContinuity() {
+        guard pause != nil else { return }
+        controlling = false
+        controlSuspended = true
+        clearPause()
+    }
+
+    private func interruptControl(start: UInt64?, consecutive: Bool) {
+        let alreadyPaused = pause != nil
+        clearPause()
+        clearPresentation()
+        interrupted = true
+        guard controlling else { return }
+        let window = surface?.window
+        let now = DispatchTime.now().uptimeNanoseconds
+        let eligible = HPControlPause(start: start, consecutive: consecutive && !alreadyPaused,
+                                      idle: surface?.idle == true && inputIdle,
+                                      focused: window?.isKeyWindow == true && NSApp.isActive, now: now)
+        // Always release, even for a one-frame outage. Never queue input.
+        write(HPInputRecord.release)
+        guard running else { return }
+        guard let eligible else {
+            controlling = false
+            controlSuspended = true
+            return
+        }
+        pausedWindow = window
+        pause = eligible
+        pauseTimer = Task { [weak self] in
+            let left = eligible.remaining(at: DispatchTime.now().uptimeNanoseconds)
+            do { try await Task.sleep(nanoseconds: left) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.cancelContinuity()
+        }
+    }
+
+    private func didPresentRecovery() {
+        guard running, waitingForPresentation, interrupted else { return }
+        let now = DispatchTime.now().uptimeNanoseconds
+        if let pause {
+            if pause.remaining(at: now) == 0 || pausedWindow?.isKeyWindow != true || !NSApp.isActive || !inputIdle {
+                cancelContinuity()
+            } else {
+                recoveredAfter = ProcessInfo.processInfo.systemUptime
+                if trace {
+                    let ms = (now &- pause.started) / 1_000_000
+                    FileHandle.standardError.write(Data("HP control presented_ms=\(ms)\n".utf8))
+                }
+            }
+        }
+        clearPause()
+        clearPresentation()
+        interrupted = false
+    }
+
     func toggleControl() {
+        if controlling && interrupted { cancelContinuity(); return }
         guard canControl, visible, !interrupted else { return }
         if controlling { send(HPInputRecord.release) }
         controlling = canControl && !controlling
@@ -254,7 +335,8 @@ private final class HighPerformancePlayer {
     }
 
     func send(_ record: Data) {
-        guard controlling else { return }
+        guard controlling, !interrupted else { return }
+        if record != HPInputRecord.release, let event = NSApp.currentEvent, event.timestamp < recoveredAfter { return }
         write(record)
     }
 
@@ -329,13 +411,9 @@ private final class HighPerformancePlayer {
             for await picture in frames {
                 guard !Task.isCancelled, let self else { return }
                 if picture.epoch != lastEpoch {
+                    interruptControl(start: picture.interruptedAt, consecutive: picture.epoch == (lastEpoch &+ 1))
                     lastEpoch = picture.epoch
-                    if controlling {
-                        toggleControl()
-                        controlSuspended = true
-                    }
                     guard !Task.isCancelled else { return }
-                    interrupted = true
                     // Even a static server may send nothing after damage.
                     // Keep a bounded recovery window without timing out a
                     // healthy, idle desktop.
@@ -349,10 +427,13 @@ private final class HighPerformancePlayer {
                 }
                 guard let frame = picture.frame else { continue }
                 if renderer.updateFullFrame(pixelBuffer: frame.pixel, visibleHeight: target.size == "1080p" ? 1080 : nil) {
-                    if interrupted || !visible {
+                    if !visible || interrupted {
                         timer?.cancel()
-                        interrupted = false
                         visible = true
+                        if interrupted, !waitingForPresentation {
+                            waitingForPresentation = true
+                            renderer.afterNextPresentation { [weak self] in self?.didPresentRecovery() }
+                        }
                     }
                 }
             }
@@ -369,6 +450,9 @@ private final class HighPerformancePlayer {
     }
 
     func stop() {
+        clearPause()
+        clearPresentation()
+        recoveredAfter = 0
         consumer?.cancel()
         reader?.cancel()
         timer?.cancel()
@@ -402,6 +486,7 @@ struct MacHighPerformanceWindow: View {
     @State private var password = ""
 
     private var status: Text {
+        if player.interrupted && player.controlling { return Text("Video interrupted · Input paused") }
         if player.visible && player.controlSuspended && !player.interrupted {
             return Text("Video recovered · Enable Control to resume")
         }
@@ -414,14 +499,15 @@ struct MacHighPerformanceWindow: View {
                 RemoteCanvasView(renderer: player.renderer)
                     .background(Color.black)
                     .overlay {
-                        if player.interrupted {
+                        if player.interrupted && !player.controlling {
                             ZStack {
                                 Color.black.opacity(0.72)
                                 Text("Waiting for a complete picture. Control is off.")
                                     .foregroundStyle(.white).padding()
                             }
-                        } else if player.controlling {
-                            HPInputSurface(geometry: HPInputGeometry(target.size), send: player.send)
+                        } else if player.controlling && !player.interrupted {
+                            HPInputSurface(geometry: HPInputGeometry(target.size), send: player.send,
+                                           onCreate: { player.surface = $0 })
                         }
                     }
             } else if player.running {
@@ -462,7 +548,7 @@ struct MacHighPerformanceWindow: View {
         .navigationTitle(target.host)
         .navigationSubtitle(status)
         .toolbar {
-            if player.visible && player.canControl && !player.interrupted {
+            if player.visible && player.canControl && (!player.interrupted || player.controlling) {
                 Button(action: player.toggleControl) {
                     if player.controlling {
                         Label("Stop Control", systemImage: "eye")
@@ -474,6 +560,9 @@ struct MacHighPerformanceWindow: View {
             if player.running {
                 Button("Disconnect") { player.stop() }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            player.cancelContinuity()
         }
         .onDisappear { player.stop(); password = "" }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in

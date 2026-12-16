@@ -244,8 +244,12 @@ to remote pixels, ignores clicks on the bars and clamps drags. Focus loss,
 Stop Control and input EOF release held keys and buttons. Local system
 shortcuts still take precedence. When the decoder loses its reference
 picture, the viewer suspends input and waits up to five seconds for a
-complete desktop. A recovered session returns to view-only mode. If
-recovery times out, reconnect. An unchanged desktop alone does not start
+complete desktop. Only an already active controller with idle input
+and continuous key-window focus can keep control through a single
+outage. The main Metal canvas must confirm presentation of a complete
+replacement within 250 ms of the decoder interruption. Otherwise,
+select Enable Control after recovery. Input during the pause is never
+replayed. If video recovery times out, reconnect. An unchanged desktop alone does not start
 the recovery timer. This path sends physical key events,
 without IME text composition or clipboard synchronization.
 
@@ -369,7 +373,7 @@ sampled region, not decoder rates or end-to-end latency. The built-in
 2560×1600 display was restored after each HP connection.
 
 Follow-up regression: queue an interruption and two complete frames
-before consuming any events. The newest frame must still revoke control.
+before consuming any events. The newest frame must still carry the interruption and its original time.
 With the synthetic 3840×544 IDRs from HEVCRTPDecoderTests, assemble four
 strips, skip one picture order and pause after the next intact strip.
 Over 1.8 s of silence the reader issued three bounded requests. Supplying
@@ -404,9 +408,8 @@ three drag events, four releases and one space down/up pair. Center
 landed at (1920,1080), quarter at (960,541) and drag ended at (2880,1618).
 The first run had no clicks and possible concurrent mouse activity.
 During a subsequent animation control returned to View Only once. This
-does not identify the cause of the interruption. After a lost reference
-the player releases held input, waits for a complete picture and requires
-explicit Enable Control. No automatic resumption of input. The built-in
+does not identify the cause of the interruption. In that build a lost reference
+always required explicit Enable Control after video recovery. The built-in
 display returned to 2560×1600. Direct UDP fault injection and long
 duration stability are still pending. No private helper is shipped in
 the ordinary CI artifact.
@@ -417,3 +420,32 @@ one. Ordered packets bypass the queue. Synthetic tests cover late
 fragments crossing a strip boundary, wrap, sparse updates and expiry.
 A wholly missing strip or reversed complete strips without a detectable
 sequence gap still require the decoder's picture-order checks and PLI.
+
+
+### Direct 4K interruption follow-up (2026-12-16)
+
+Set `SCRCTL_HP_RECOVERY_TRACE=1` for the development viewer to log the
+first decoder interruption per recovery and time to complete decode.
+The control trace measures time from interruption to main-thread
+confirmation of a presented replacement. Neither measures source-to-glass
+latency. Use the numbered animation and monitor window focus separately.
+
+* With the original control policy, 47 interruptions across diagnostic
+  connections began with 31 per-lane RTP gaps, 15 incomplete strips and
+  one marker-order mismatch. No decoder failure was the first signal.
+  Complete decode took 29.9–64.1 ms (median 47.7 ms).
+* In a separate paired header comparison during that investigation,
+  599 of 57,201 video packets observed at the sender had no receiver
+  match in the common window. Neither capture reported kernel drops.
+  This cannot locate the loss or explain every strip mismatch.
+* With the new policy, the direct single-window development harness
+  exercised five 30-second 4K SDR animation runs on one connection.
+  The first returned to View Only without focus telemetry. After one
+  manual enable, 17 consecutive recoveries including intervals between
+  runs retained control in 64–100 ms. The remote target received two
+  left presses, one right press, four drag events, three releases and
+  one space down/up pair after recovery. In run five the viewer lost
+  focus before a gap and correctly required manual enable.
+* These were natural interruptions. Long-duration operation, a repeat
+  in the final integrated viewer and the first fallback remain open.
+  The target returned to its 2560×1600 built-in display.
