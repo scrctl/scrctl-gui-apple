@@ -8,7 +8,7 @@ import AppKit
 import UIKit
 #endif
 
-/// Full-screen remote session chrome shared by macOS and iOS.
+/// Service for a transport that presents directly to the shared canvas.
 @MainActor
 public protocol NativeCanvasSessionService: RemoteSessionService {
     var canRemember: Bool { get }
@@ -19,7 +19,23 @@ public protocol NativeCanvasSessionService: RemoteSessionService {
 @MainActor
 public protocol NativeCanvasSession: AnyObject, RemoteSessionProtocol {
     func bind(_ renderer: RemoteCanvasRenderer, synchronize: @escaping @MainActor (Bool, Bool) -> Void)
+}
+
+#if os(macOS)
+@MainActor
+public protocol DesktopNativeCanvasSession: NativeCanvasSession {
     func inputOverlay(imageRect: CGRect) -> AnyView
+}
+#endif
+
+extension SessionScreen {
+    private var hasDesktopOverlay: Bool {
+        #if os(macOS)
+        model.nativeCanvas is any DesktopNativeCanvasSession
+        #else
+        false
+        #endif
+    }
 }
 
 public struct SessionScreen: View {
@@ -219,7 +235,8 @@ public struct SessionScreen: View {
 
     @ViewBuilder
     private var sessionInput: some View {
-        if let native = model.nativeCanvas {
+        #if os(macOS)
+        if let native = model.nativeCanvas as? any DesktopNativeCanvasSession {
             GeometryReader { proxy in
                 if model.state.isConnected, let rect = model.displayedImageRect(in: proxy.size) {
                     native.inputOverlay(imageRect: rect)
@@ -227,9 +244,15 @@ public struct SessionScreen: View {
             }
             .clipped()
         } else {
-            pointerSurface
-                .allowsHitTesting(model.state.isConnected && model.frameSize != nil)
+            sharedInput
         }
+        #else
+        sharedInput
+        #endif
+    }
+
+    private var sharedInput: some View {
+        pointerSurface.allowsHitTesting(model.state.isConnected && model.frameSize != nil)
     }
 
     private var sessionLayers: some View {
@@ -276,7 +299,7 @@ public struct SessionScreen: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
             #endif
-            if model.state.isConnected && model.nativeCanvas == nil { hardwareKeyboardLayer }
+            if model.state.isConnected && !hasDesktopOverlay { hardwareKeyboardLayer }
 
             if model.state.isTerminal && model.credentialChallenge == nil {
                 connectionClosedOverlay

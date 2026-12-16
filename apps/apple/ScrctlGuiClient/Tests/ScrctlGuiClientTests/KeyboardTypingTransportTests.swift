@@ -1,9 +1,31 @@
 import Foundation
-import ScrctlGuiClient
+@testable import ScrctlGuiClient
 @testable import ScrctlGuiUI
 import XCTest
 
 final class KeyboardTypingTransportTests: XCTestCase {
+    func testMobileHPKeepsDragButtonsAndClampsToLastPixel() throws {
+        var input = MobileHPInput(width: 3840, height: 2160)
+        XCTAssertNil(input.pointer(.init(action: .down, x: .nan, y: 0)))
+        XCTAssertEqual(input.buttons, 0)
+        _ = input.pointer(.init(action: .down, button: .right, x: 0, y: 0))
+        let drag = input.pointer(.init(action: .move, x: 1, y: 1), dx: -40, dy: 33)
+        XCTAssertEqual(drag, Data([1,4,14,255,8,111,224,32]))
+        _ = input.pointer(.init(action: .up, button: .right, x: 1, y: 1))
+        XCTAssertEqual(input.buttons, 0)
+    }
+
+    func testMobileHPKeyChordsAndUnsupportedCommits() {
+        let chord = MobileHPInput.key(.init(key: .text("A"), modifiers: .command))
+        XCTAssertEqual(chord.map { $0[3] }, [56,55,0,0,55,56])
+        XCTAssertEqual(chord.map { $0[1] }, [1,1,1,0,0,0])
+        XCTAssertTrue(MobileHPInput.key(.init(key: .text("a文"))).isEmpty)
+        for scalar in 32...126 {
+            XCTAssertFalse(MobileHPInput.key(.init(key: .text(String(UnicodeScalar(scalar)!)))).isEmpty)
+        }
+    }
+
+
     func testStandardRFBOrderedStrokesWithShiftAndNoClipboardMessage() async throws {
         let listener = try LoopbackListener()
         let peer = Task.detached {

@@ -127,7 +127,13 @@ public final class SessionViewModel {
     private var spiceResize = false
     private(set) var spiceLayoutAllowsResize = true
     var clipboardAvailable: Bool {
-        if profile.usesMacHighPerformance { return state.isConnected && !isObserving }
+        if profile.usesMacHighPerformance {
+            #if os(macOS)
+            return state.isConnected && !isObserving
+            #else
+            return false
+            #endif
+        }
         return !profile.usesSpice || (spiceClipboard && state.isConnected && !isObserving)
     }
     var canShareClipboard: Bool { clipboardAvailable && !service.usesTemporarySpiceFile }
@@ -463,7 +469,15 @@ public final class SessionViewModel {
             cancelClipboardFetch()
             cancelKeyboardTyping()
         }
-        if phase == .background { previewRecorder.flush() }
+        if phase == .background {
+            previewRecorder.flush()
+            #if os(iOS)
+            if profile.usesMacHighPerformance && !state.isTerminal {
+                disconnect()
+                return
+            }
+            #endif
+        }
         guard recoveryTiming.enabled else { return }
         if phase == .background { backgroundedAt = Date() }
         if !sceneIsActive {
@@ -1813,6 +1827,11 @@ public final class SessionViewModel {
     private func acceptsKeyboardText(_ text: String) -> Bool {
         // Reject the entire IME commit before queuing any modifiers or ASCII
         // fragments. Sending to the clipboard requires a separate user action.
+        if profile.usesMacHighPerformance && !text.unicodeScalars.allSatisfy(\.isASCII) {
+            clearStickyModifiers()
+            showMessage(String(localized: "Mac High Performance currently supports US keyboard characters only."))
+            return false
+        }
         guard profile.usesSpice, !text.unicodeScalars.allSatisfy(\.isASCII) else { return true }
         clearStickyModifiers()
         let message = clipboardAvailable

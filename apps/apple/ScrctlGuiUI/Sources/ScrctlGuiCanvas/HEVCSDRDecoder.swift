@@ -1,4 +1,4 @@
-#if os(macOS)
+#if os(macOS) || os(iOS)
 import CoreMedia
 import CoreVideo
 import os
@@ -38,6 +38,7 @@ public final class HEVCSDRDecoder {
 
     /// Query the actual session. A missing property conveys no hardware verdict.
     public var hardwareAccelerated: Bool? {
+        #if os(macOS)
         var value: CFTypeRef?
         let status = VTSessionCopyProperty(
             session,
@@ -47,6 +48,9 @@ public final class HEVCSDRDecoder {
         )
         guard status == noErr else { return nil }
         return value as? Bool
+        #else
+        return nil
+        #endif
     }
 
     deinit {

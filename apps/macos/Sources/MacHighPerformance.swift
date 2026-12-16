@@ -1,6 +1,7 @@
 import SwiftUI
 import ScrctlGuiCanvas
 import ScrctlGuiUI
+import ScrctlGuiClient
 import CoreVideo
 import ScrctlGuiCore
 
@@ -47,78 +48,9 @@ private struct DecodedPicture: @unchecked Sendable {
 }
 private typealias VideoSequence = HPVideoSequence<DecodedPicture>
 
-private func consumeVideo(_ session: HpSession, size mode: String, feedback: @escaping @Sendable (Data) -> Void,
-                          onReady: @escaping @Sendable () -> Void,
-                          clipboard: @escaping @Sendable (UInt32, String?) -> Void,
-                          to frames: AsyncStream<VideoSequence.Update>.Continuation) {
-    defer { frames.finish() }
-    guard case let .ready(ssrc, payload, tiled)? = session.nextEvent(waitMs: 0) else { return }
-    onReady()
-    guard tiled == (mode == "4k") else { return }
-    let decoder = HEVCRTPDecoder(payloadType: payload, ssrc: ssrc,
-                                 packetization: tiled ? .fourStrips4K : .rfc7798)
-    let (width, height) = mode == "4k" ? (3840, 2160) : mode == "1080p" ? (1920, 1080) : (1280, 720)
-    var incomplete = 0
-    var sequence = VideoSequence()
-    func publish(_ pixel: CVPixelBuffer) -> Bool {
-        incomplete = 0
-        if case .terminated = frames.yield(sequence.publish(DecodedPicture(pixel: pixel))) { return false }
-        return true
-    }
-    // Only compressed RTP crosses UniFFI. A dedicated decode queue may
-    // block indefinitely while the desktop is static. Disconnect wakes it.
-    while true {
-        let flush = decoder.hasPendingDesktop
-        let wait: UInt32 = flush ? 24 : (decoder.awaitingDesktop || decoder.waitingForMarker ? 250 : 0)
-        guard let event = session.nextEvent(waitMs: wait) else { return }
-        let bytes: Data
-        switch event {
-        case .ready:
-            return
-        case .idle:
-            if decoder.waitingForMarker {
-                decoder.expireIncompletePicture()
-                if let interruption = sequence.interrupt(),
-                   case .terminated = frames.yield(interruption) { return }
-            }
-            if flush, let pixel = decoder.flushDesktop(), !decoder.awaitingDesktop {
-                guard publish(pixel) else { return }
-            }
-            if let request = decoder.pictureLossRequest() { feedback(request) }
-            continue
-        case let .clipboard(generation, text):
-            clipboard(generation, text)
-            continue
-        case let .video(packet):
-            guard packet.count >= 12 else { return }
-            bytes = packet
-        }
-        let decoded = try? decoder.decode(authenticatedRTP: bytes)
-        if let request = decoder.pictureLossRequest() { feedback(request) }
-        // The decoder may also return the previous desktop on a strip
-        // boundary. Never treat that stale image as a recovery.
-        if decoder.awaitingDesktop, let interruption = sequence.interrupt() {
-            if case .terminated = frames.yield(interruption) { return }
-        }
-        guard let pixel = decoded, !decoder.awaitingDesktop else {
-            // A static screen may send nothing indefinitely. Only start
-            // counting when complete picture boundaries keep arriving.
-            if bytes[1] & 128 != 0 {
-                incomplete += 1
-                if incomplete >= (tiled ? 1200 : 300) { return }
-            }
-            continue
-        }
-        let coded = CVPixelBufferGetHeight(pixel)
-        guard CVPixelBufferGetWidth(pixel) == width,
-              coded == height || (height == 1080 && coded == 1088) else { return }
-        guard publish(pixel) else { return }
-    }
-}
-
 @MainActor
 @Observable
-private final class HighPerformancePlayer: NativeCanvasSession {
+private final class HighPerformancePlayer: DesktopNativeCanvasSession {
     private let target: HighPerformanceTarget
     private let store: ConnectionStore
     @ObservationIgnored private var renderer: RemoteCanvasRenderer!
@@ -391,7 +323,14 @@ private final class HighPerformancePlayer: NativeCanvasSession {
             }
         }
         DispatchQueue(label: "org.scrctl.hp.decode", qos: .userInitiated).async {
-            consumeVideo(active, size: target.size, feedback: feedback, onReady: onReady, clipboard: receive, to: continuation)
+            defer { continuation.finish() }
+            var sequence = VideoSequence()
+            consumeHPVideo(active, size: target.size, feedback: feedback, onReady: onReady, clipboard: receive) { pixel in
+                guard let update = pixel.map({ sequence.publish(DecodedPicture(pixel: $0)) }) ?? sequence.interrupt()
+                else { return true }
+                if case .terminated = continuation.yield(update) { return false }
+                return true
+            }
         }
         consumer = Task { [weak self] in
             var lastEpoch: UInt64 = 0

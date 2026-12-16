@@ -744,3 +744,4 @@
 "This connection type is unavailable on this device." = "当前设备不支持此连接类型。";
 "Connected to the Mac, but no complete HEVC frame was displayed." = "已连接到 Mac，但未能显示完整的 HEVC 画面。";
 "Could not start Mac screen sharing. Check the address, account and Screen Sharing settings." = "未能建立 Mac 屏幕共享会话，请检查地址、账户和屏幕共享设置。";
+"Mac High Performance currently supports US keyboard characters only." = "Mac 高性能目前仅支持美式键盘字符。";

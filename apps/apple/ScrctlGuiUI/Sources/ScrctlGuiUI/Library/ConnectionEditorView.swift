@@ -584,12 +584,18 @@ public struct ConnectionEditorView: View {
                     get: { draft.controls.hpControlOnConnect == true },
                     set: { draft.controls.hpControlOnConnect = $0 }
                 ))
+                #if os(macOS)
                 Toggle("Use Shared Clipboard", isOn: Binding(
                     get: { draft.controls.hpSharedClipboard == true },
                     set: { draft.controls.hpSharedClipboard = $0 }
                 ))
+                #endif
             } header: { Text("Control") } footer: {
+                #if os(macOS)
                 Text("Share new text only while controlling the active window. Switching windows turns sharing off.")
+                #else
+                Text("Mac High Performance currently supports US keyboard characters only.")
+                #endif
             }
         } else { standardControls }
     }
@@ -657,7 +663,11 @@ public struct ConnectionEditorView: View {
                         Text(verbatim: size.title).tag(size)
                     }
                 }
+                #if os(macOS)
                 Toggle("Keep Mac Awake", isOn: $draft.controls.keepScreenAwake)
+                #else
+                Toggle("Keep Screen Awake", isOn: $draft.controls.keepScreenAwake)
+                #endif
             } header: { Text("Display") } footer: {
                 Text("The remote display may go dark during the session.")
             }

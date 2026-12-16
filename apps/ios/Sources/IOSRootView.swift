@@ -45,6 +45,26 @@ struct IOSLibrarySession: Identifiable {
     var id: UUID { profile.id }
 }
 
+@MainActor
+private func sessionModel(
+    for profile: ConnectionProfile, store: ConnectionStore, settings: SettingsStore,
+    asGuest: Bool = false, viewer: SpiceFileRequest? = nil
+) -> SessionViewModel {
+    if profile.usesMacHighPerformance {
+        var target = profile
+        target.controls.startInObserveMode = profile.controls.startInObserveMode || profile.controls.hpControlOnConnect != true
+        return SessionViewModel(
+            profile: target, service: MobileHPService(profile: target, store: store),
+            connectionStore: store, initialHPPassword: store.hpPassword(for: target)
+        )
+    }
+    return SessionViewModel(
+        profile: profile,
+        service: UniFfiSessionService(viewer: viewer) { settings.settings.videoDecoding },
+        connectionStore: store, initialMacSessionChoice: asGuest ? .guest : nil
+    )
+}
+
 struct IOSSessionPresenter: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -53,11 +73,8 @@ struct IOSSessionPresenter: View {
 
     init(profile: ConnectionProfile, store: ConnectionStore, settings: SettingsStore, asGuest: Bool = false, viewer: SpiceFileRequest? = nil) {
         self.profile = profile
-        _model = State(initialValue: SessionViewModel(
-            profile: profile,
-            service: UniFfiSessionService(viewer: viewer) { settings.settings.videoDecoding },
-            connectionStore: store,
-            initialMacSessionChoice: asGuest ? .guest : nil
+        _model = State(initialValue: sessionModel(
+            for: profile, store: store, settings: settings, asGuest: asGuest, viewer: viewer
         ))
     }
 
@@ -98,11 +115,7 @@ struct IOSSessionWindow: View {
         .onChange(of: profile?.id, initial: true) {
             // A Bonjour advertisement can disappear without ending the session.
             if let profile, model?.profile.id != profile.id {
-                model = SessionViewModel(
-                    profile: profile,
-                    service: UniFfiSessionService { [settings] in settings.settings.videoDecoding },
-                    connectionStore: store
-                )
+                model = sessionModel(for: profile, store: store, settings: settings)
             }
         }
     }

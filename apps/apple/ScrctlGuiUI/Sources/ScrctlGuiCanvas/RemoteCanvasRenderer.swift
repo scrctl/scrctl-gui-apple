@@ -1,7 +1,5 @@
 import CoreGraphics
-#if os(macOS)
 import CoreVideo
-#endif
 import CryptoKit
 import Foundation
 import Metal
@@ -230,7 +228,6 @@ public final class RemoteCanvasRenderer {
         didUpload()
     }
 
-    #if os(macOS)
     // A one-shot presentation barrier for the main canvas. Replacing or
     // cancelling the request also invalidates callbacks already in flight.
     private var presentationID: UUID?
@@ -249,7 +246,11 @@ public final class RemoteCanvasRenderer {
     }
 
     func videoTexture(_ frame: CVPixelBuffer) -> RemoteCanvasTexture? {
-        guard let device, device.hasUnifiedMemory,
+        guard let device else { return nil }
+        #if os(macOS)
+        guard device.hasUnifiedMemory else { return nil }
+        #endif
+        guard
               CVPixelBufferGetPixelFormatType(frame) == kCVPixelFormatType_32BGRA,
               let surface = CVPixelBufferGetIOSurface(frame)?.takeUnretainedValue() else { return nil }
         let width = CVPixelBufferGetWidth(frame), height = CVPixelBufferGetHeight(frame)
@@ -295,7 +296,6 @@ public final class RemoteCanvasRenderer {
         didUpload()
         return true
     }
-    #endif
 
     /// Uploads a sub-region of the current frame. `width` and `height` are the
     /// dimensions of the *whole* framebuffer; `region` and `pixels` describe the
@@ -479,9 +479,7 @@ public final class RemoteCanvasRenderer {
 
     /// Discards the current frame, e.g. when a session disconnects.
     public func reset() {
-        #if os(macOS)
         afterNextPresentation(nil)
-        #endif
         textureCrop = nil
         frameDiagnostics?.resetFrame()
         #if DEBUG
@@ -630,7 +628,6 @@ public final class RemoteCanvasRenderer {
                                 command: commandBuffer, drawable: drawable)
         }
         #endif
-        #if os(macOS)
         if !asMirror, let id = presentationID {
             drawable.addPresentedHandler { [weak self] shown in
                 guard shown.presentedTime > 0 else { return }
@@ -642,7 +639,6 @@ public final class RemoteCanvasRenderer {
                 }
             }
         }
-        #endif
         if let directFrame {
             #if !targetEnvironment(simulator)
             if !asMirror, !recordedDirectPresentation {

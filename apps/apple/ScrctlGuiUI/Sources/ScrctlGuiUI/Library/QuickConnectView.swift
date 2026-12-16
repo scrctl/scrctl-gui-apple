@@ -8,14 +8,18 @@ public struct QuickConnectView: View {
     private let onOpenSpice: (() -> Void)?
 
     private let onPerformance: ((ConnectionProfile, String, Bool) -> Bool)?
-    #if os(macOS)
+    private let onMobileMac: ((ConnectionProfile) -> Void)?
     @Environment(ConnectionStore.self) private var store
     @State private var kind = DesktopProtocol.vnc
     @State private var tunnelID: UUID?
     @State private var remember = false
     @State private var launching = false
     @State private var address = ""
+    #if os(macOS)
     @State private var account = NSUserName()
+    #else
+    @State private var account = ""
+    #endif
     @State private var size = MacDisplaySize.hd
     @State private var password = ""
     private var host: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -23,18 +27,17 @@ public struct QuickConnectView: View {
     private var canConnect: Bool {
         (tunnelID == nil || store.hpTunnelRevision(tunnelID) != nil)
             && kind == .macHighPerformance && !launching && ConnectionProfile.validMacHost(host)
-            && ConnectionProfile.validMacAccount(user) && ConnectionProfile.validHPPassword(password)
+            && ConnectionProfile.validMacAccount(user) && (onMobileMac != nil || ConnectionProfile.validHPPassword(password))
     }
 
     private func clearPassword() { password = ""; remember = false }
-    #else
-    @State private var address = ""
-    #endif
     @FocusState private var addressFocused: Bool
 
     public init(onOpenSpice: (() -> Void)? = nil,
+                onMobileMac: ((ConnectionProfile) -> Void)? = nil,
                 onPerformance: ((ConnectionProfile, String, Bool) -> Bool)? = nil,
                 onConnect: @escaping (URL) -> Void) {
+        self.onMobileMac = onMobileMac
         self.onPerformance = onPerformance
         self.onOpenSpice = onOpenSpice
         self.onConnect = onConnect
@@ -52,22 +55,41 @@ public struct QuickConnectView: View {
         #if os(iOS)
         NavigationStack {
             Form {
-                Section {
-                    addressField
-                        .accessibilityLabel("Address")
-                } header: {
-                    Text("Open a session by entering its vnc:// address.")
-                } footer: {
-                    addressHint
-                }
-                if let onOpenSpice {
+                if onMobileMac != nil { protocolPicker }
+                if kind == .macHighPerformance {
                     Section {
-                        Button {
-                            addressFocused = false
-                            onOpenSpice()
-                            dismiss()
-                        } label: {
-                            Label("Open SPICE File…", systemImage: "doc")
+                        TextField("Mac LAN IPv4 address", text: $address)
+                            .focused($addressFocused)
+                            .keyboardType(.numbersAndPunctuation)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        TextField("Mac account", text: $account)
+                            .textContentType(.username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        HPQuickTunnelPicker(id: $tunnelID)
+                        resolutionPicker
+                    } footer: {
+                        Text("Scrctl cannot verify this Mac’s identity. Only connect on a trusted network.")
+                        Text("The remote display may go dark during the session.")
+                    }
+                } else {
+                    Section {
+                        addressField.accessibilityLabel("Address")
+                    } header: {
+                        Text("Open a session by entering its vnc:// address.")
+                    } footer: {
+                        addressHint
+                    }
+                    if let onOpenSpice {
+                        Section {
+                            Button {
+                                addressFocused = false
+                                onOpenSpice()
+                                dismiss()
+                            } label: {
+                                Label("Open SPICE File…", systemImage: "doc")
+                            }
                         }
                     }
                 }
@@ -80,10 +102,11 @@ public struct QuickConnectView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Connect", action: connect)
-                        .disabled(link == nil)
+                        .disabled(kind == .macHighPerformance ? !canConnect : link == nil)
                 }
             }
         }
+        .onChange(of: kind) { address = ""; addressFocused = true }
         .onAppear { addressFocused = true }
         #else
         VStack(alignment: .leading, spacing: 16) {
@@ -104,12 +127,7 @@ public struct QuickConnectView: View {
                 }
             }
 
-            if onPerformance != nil {
-                Picker("Protocol", selection: $kind) {
-                    Text("VNC").tag(DesktopProtocol.vnc)
-                    Text("Mac High Performance (Experimental)").tag(DesktopProtocol.macHighPerformance)
-                }
-            }
+            if onPerformance != nil { protocolPicker }
             if kind == .macHighPerformance {
                 TextField("Mac LAN IPv4 address", text: $address).focused($addressFocused)
                 if !host.isEmpty && !ConnectionProfile.validMacHost(host) {
@@ -125,11 +143,7 @@ public struct QuickConnectView: View {
                     Text("Use up to 63 UTF-8 bytes without null characters.").foregroundStyle(Theme.Colors.danger)
                 }
                 Toggle("Save connection and remember password", isOn: $remember)
-                Picker("Remote resolution", selection: $size) {
-                    ForEach(MacDisplaySize.allCases, id: \.self) { choice in
-                        Text(verbatim: choice.title).tag(choice)
-                    }
-                }
+                resolutionPicker
                 Text("The remote display may go dark during the session.")
                     .font(.footnote).foregroundStyle(.secondary)
             } else {
@@ -161,6 +175,21 @@ public struct QuickConnectView: View {
         #endif
     }
 
+    private var protocolPicker: some View {
+        Picker("Protocol", selection: $kind) {
+            Text("VNC").tag(DesktopProtocol.vnc)
+            Text("Mac High Performance (Experimental)").tag(DesktopProtocol.macHighPerformance)
+        }
+    }
+
+    private var resolutionPicker: some View {
+        Picker("Remote resolution", selection: $size) {
+            ForEach(MacDisplaySize.allCases, id: \.self) { choice in
+                Text(verbatim: choice.title).tag(choice)
+            }
+        }
+    }
+
     private var addressField: some View {
         TextField("vnc://user@host:5900", text: $address)
             .focused($addressFocused)
@@ -182,13 +211,19 @@ public struct QuickConnectView: View {
     }
 
     private func connect() {
-        #if os(macOS)
         if kind == .macHighPerformance {
-            guard canConnect, let onPerformance else { return }
+            guard canConnect else { return }
             var profile = ConnectionProfile(name: host, host: host, protocolKind: .macHighPerformance, username: user)
             profile.tunnelID = tunnelID
             profile.macDisplaySize = size
             profile = profile.normalized()
+            if let onMobileMac {
+                profile.controls.hpControlOnConnect = true
+                onMobileMac(profile)
+                dismiss()
+                return
+            }
+            guard let onPerformance else { return }
             if remember, let existing = store.connections.first(where: {
                 $0.usesMacHighPerformance && $0.host == host && $0.username == user &&
                     $0.tunnelID == tunnelID && ($0.macDisplaySize ?? .hd) == size
@@ -201,7 +236,6 @@ public struct QuickConnectView: View {
             dismiss()
             return
         }
-        #endif
         guard let url = link?.url else { return }
         dismiss()
         onConnect(url)

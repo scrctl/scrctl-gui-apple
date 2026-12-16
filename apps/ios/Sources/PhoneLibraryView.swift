@@ -34,6 +34,7 @@ struct PhoneLibraryView: View {
     @Binding var selectingViewer: Bool
     @State private var pendingViewerPicker = false
     @State private var pendingQuickConnect: URL?
+    @State private var pendingMac: ConnectionProfile?
 
     var body: some View {
         tabs
@@ -46,7 +47,7 @@ struct PhoneLibraryView: View {
         .sheet(item: $activeSheet, onDismiss: connectPendingLink) { sheet in
             switch sheet {
             case .editor(let route):
-                ConnectionEditorView(mode: route.mode, defaultGroupID: route.groupID)
+                ConnectionEditorView(mode: route.mode, defaultGroupID: route.groupID, allowsMacHighPerformance: true)
                     .environment(store)
                     .environment(settings)
                     .presentationDetents([.large])
@@ -56,7 +57,7 @@ struct PhoneLibraryView: View {
                     .environment(store)
                     .environment(settings)
             case .quickConnect:
-                QuickConnectView(onOpenSpice: { pendingViewerPicker = true }) { url in
+                QuickConnectView(onOpenSpice: { pendingViewerPicker = true }, onMobileMac: { pendingMac = $0 }) { url in
                     pendingQuickConnect = url
                 }
                 .presentationDetents([.medium, .large])
@@ -421,6 +422,11 @@ struct PhoneLibraryView: View {
         if pendingViewerPicker {
             pendingViewerPicker = false
             selectingViewer = true
+            return
+        }
+        if let profile = pendingMac {
+            pendingMac = nil
+            openSession(profile)
             return
         }
         guard let url = pendingQuickConnect else { return }
