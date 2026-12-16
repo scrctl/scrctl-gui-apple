@@ -575,10 +575,12 @@ struct MacHighPerformanceWindow: View {
     private func attach(_ surface: HPInputSurface.Surface) {
         player.attach(surface)
         guard shareOnControl else { return }
-        shareOnControl = false
-        Task { @MainActor in
+        // NSViewRepresentable creates the surface inside a SwiftUI view update.
+        Task { @MainActor [weak surface] in
             await Task.yield()
-            if didOpen { player.setSharing(true) }
+            guard didOpen, shareOnControl, surface?.window != nil else { return }
+            shareOnControl = false
+            player.setSharing(true)
         }
     }
 
@@ -664,6 +666,8 @@ struct MacHighPerformanceWindow: View {
             }
             if player.running || opening != nil {
                 Button("Disconnect") {
+                    opening?.cancel()
+                    passwordToSave = nil
                     player.stop()
                     dismissWindow()
                 }
@@ -684,8 +688,13 @@ struct MacHighPerformanceWindow: View {
         }
         .onChange(of: player.visible) { _, visible in
             PlatformScreen.setIdleTimerDisabled(visible && target.keepAwake, for: idleOwner)
-            guard visible, let profile = target.checkedProfile(store) else { return }
             defer { passwordToSave = nil }
+            guard visible else { shareOnControl = false; return }
+            guard let profile = target.checkedProfile(store) else {
+                player.stop()
+                player.failure = true
+                return
+            }
             if let id = target.profileID {
                 store.markConnected(id: id)
                 if let passwordToSave {

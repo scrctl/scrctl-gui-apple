@@ -76,6 +76,29 @@ final class TunnelTests: XCTestCase {
         XCTAssertFalse(ConnectionProfile.validHPPassword("a\0b"))
     }
 
+    func testHPForgetsPasswordWhenTunnelIsReplaced() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ConnectionStore(fileURL: dir.appendingPathComponent("library.json"), seedDemoData: false)
+        store.tunnelSecrets = TunnelSecrets(read: { _ in nil }, write: { _, _ in true }, remove: { _ in true })
+        var vault = [HPAccount: String]()
+        store.hpSecrets = HPSecrets(read: { vault[$0] }, write: { vault[$0] = $1; return true },
+                                    remove: { vault[$0] = nil; return true })
+        let vpn = try store.saveTunnel(NamedTunnel(name: "VPN", kind: .wireGuard),
+                                       configuration: .wireGuard("initial"))
+        var hp = ConnectionProfile(name: "Mac", host: "10.0.0.8", protocolKind: .macHighPerformance, username: "alice")
+        hp.tunnelID = vpn.id
+        store.add(hp)
+        XCTAssertTrue(store.rememberHPPassword(for: hp, revision: vpn.revision, password: "first"))
+        let updated = try store.saveTunnel(vpn, configuration: .wireGuard("replacement"))
+        XCTAssertTrue(vault.isEmpty)
+        XCTAssertNil(store.hpPassword(for: hp))
+        XCTAssertThrowsError(try store.hpTunnel(for: hp, revision: vpn.revision))
+        XCTAssertFalse(store.rememberHPPassword(for: hp, revision: vpn.revision, password: "stale"))
+        XCTAssertTrue(store.rememberHPPassword(for: hp, revision: updated.revision, password: "second"))
+        XCTAssertEqual(store.hpPassword(for: hp), "second")
+    }
+
     func testMissingOrIncompatibleTunnelCannotFallBackToDirect() throws {
         var profile = ConnectionProfile(host: "desktop.invalid")
         let named = NamedTunnel(name: "Home", kind: .wireGuard)
