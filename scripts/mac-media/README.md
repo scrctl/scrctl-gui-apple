@@ -451,3 +451,27 @@ Neither timing measures source-to-glass latency. Use the numbered animation and 
 * These were natural interruptions. Long-duration operation, a repeat
   in the final integrated viewer and the first fallback remain open.
   The target returned to its 2560×1600 built-in display.
+
+### Integrated 4K viewer follow-up (2026-12-16)
+
+The development package from 4055995 with Core 226281b and the Apple
+negotiator ran seven 30-second foreground animation trials on a single
+direct connection. The sampled area showed 51.0–51.5 validated changes
+per second. Nine consecutive recoveries retained control in 61–94 ms.
+One subsequent complete decode took 579 ms and exceeded the 250 ms
+control limit while the window remained key. Three earlier inactive
+fallbacks had an explicit inactive trace. These do not explain any
+fallback from an older build that lacked reason tracing.
+
+After manual re-enable, another trial and the input target retained
+control across five recoveries. The target recorded two left presses,
+one right press, four drag events, three releases and one space down/up
+pair. The built-in display returned to 2560×1600 after disconnect.
+
+Core 9a9dce1 includes the subsequent picture-loss pacing fix and an
+optional Rust negotiator. See core/README.md in the submodule for the
+probe commands and validation limits. For an independent developer
+test, sign portable_negotiate as the negotiate helper instead of building
+Negotiator.m. The first direct 720p run received a media reply before
+the client login session ended. Presentation and post-fix recovery
+are not yet verified. No media helper is included in release artifacts.
