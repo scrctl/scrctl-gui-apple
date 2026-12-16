@@ -229,14 +229,10 @@ scripts/mac-media/package-viewer.sh "$debug_app" "$out" "$out/Scrctl HP.app"
 open "$out/Scrctl HP.app"
 ```
 
-In Quick Connect, choose High Performance, a trusted private IPv4 address,
-the SSH login name and a single SDR resolution. The screen sharing account
-must use that same short name. Enter the remote Mac password in Quick
-Connect, or explicitly choose Ask to share the screen for guest access.
-The GUI does not save it. A guest approval request may time out without
-a prompt on the server. Close the window or choose Disconnect to end
-the session. Only the dedicated copy includes the helper executables.
-The server relay expires after one hour.
+Quick Connect uses direct LAN for High Performance. The SSH relay above
+is a diagnostic tool. It is separate from the library's optional SSH
+tunnel in Edit Connection → Security. These settings are unchanged.
+Close the window or choose Disconnect to end the session.
 
 The viewer starts read-only. After an account login choose Enable Control
 in the toolbar. Guest sessions stay read-only. The input view handles
@@ -384,14 +380,14 @@ epoch even when the interruption itself had been coalesced.
 ### Direct LAN in the development viewer
 
 Package the signed media-probe and negotiate helpers as above. No
-Scrctl Native.app is required. Choose Quick Connect → High Performance
-→ Direct LAN · Experimental. Supply a private IPv4 address, Mac account
+Scrctl Native.app is required. Choose Quick Connect → High Performance.
+Supply a private IPv4 address, Mac account
 and SDR size. Enter the Mac password in Quick Connect and choose Connect.
 Only the new window can consume the single-use request, within 15 seconds.
 The password is never part of the window route. Failed connections can
 be retried in place. Disconnect closes the HP window. Use
 only on a trusted LAN because this account protocol cannot verify the
-identity of the remote Mac. SSH remains the default. There is no
+identity of the remote Mac. There is no
 automatic fallback. The remote panel may go dark until disconnect.
 
 This path uses the selected negotiation helper, Scrctl's own control and

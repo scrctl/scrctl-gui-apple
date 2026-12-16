@@ -38,8 +38,6 @@ struct MacQuickConnect<Standard: View>: View {
     @State private var launchFailed = false
     @State private var host = ""
     @State private var user = NSUserName()
-    @State private var alias = ""
-    @State private var direct = false
     @State private var size = "720p"
     @State private var password = ""
     let requests: HPLaunchRequests
@@ -56,18 +54,18 @@ struct MacQuickConnect<Standard: View>: View {
     }
 
     private var valid: Bool {
-        validLANAddress(host) && (direct || alias.isEmpty || validLANAddress(alias))
+        validLANAddress(host)
             && !user.isEmpty && user.utf8.count <= 63 && !user.hasPrefix("-")
             && user.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
     }
 
-    private func launch(guest: Bool = false) {
+    private func launch() {
         guard mode == .highPerformance, !launching, valid,
-              guest ? !direct : HPLaunchRequests.validPassword(password)
+              HPLaunchRequests.validPassword(password)
         else { return }
         let target = HighPerformanceTarget(user: user, host: host, size: size,
-                                           alias: direct ? "" : alias, id: UUID(), direct: direct)
-        guard requests.prepare(target, password: guest ? "" : password) else { return }
+                                           alias: "", id: UUID(), direct: true)
+        guard requests.prepare(target, password: password) else { return }
         launching = true
         password = ""
         dismiss()
@@ -116,42 +114,24 @@ struct MacQuickConnect<Standard: View>: View {
             } else if mode == .highPerformance {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("High Performance · View Only").font(.headline)
-                    Picker("Transport", selection: $direct) {
-                        Text("SSH").tag(false)
-                        Text("Direct LAN · Experimental").tag(true)
-                    }.pickerStyle(.segmented)
                     TextField("Mac LAN IPv4 address", text: $host)
-                    if direct {
-                        TextField("Mac account", text: $user)
-                    } else {
-                        TextField("SSH user", text: $user)
-                        DisclosureGroup("SSH host key") {
-                            TextField("Previously trusted IPv4 address (optional)", text: $alias)
-                        }
+                    if !host.isEmpty && !validLANAddress(host) {
+                        Text("Enter a private IPv4 address.")
+                            .font(.callout).foregroundStyle(.red)
                     }
-                    if direct {
-                        Text("Direct LAN cannot verify the Mac’s identity. Only enter a password on a trusted network.")
-                            .font(.callout).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    TextField("Mac account", text: $user)
+                    Text("Direct LAN cannot verify the Mac’s identity. Only enter a password on a trusted network.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     HPPasswordField(password: $password) { launch() }
                     Picker("Remote resolution", selection: $size) {
                         Text("1280 × 720").tag("720p")
                         Text("1920 × 1080").tag("1080p")
                         Text("3840 × 2160").tag("4k")
                     }
-                    Group {
-                        if direct {
-                            Text("The remote display may go dark during the session.")
-                        } else {
-                            Text("Requires trusted SSH access and Python 3 on the Mac. The remote display may go dark.")
-                        }
-                    }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text("The remote display may go dark during the session.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     HStack {
-                        if !direct {
-                            Button("Ask to share the screen") { launch(guest: true) }
-                                .disabled(!valid || launching)
-                        }
                         Spacer()
                         Button("Cancel", role: .cancel) { dismiss() }
                         Button("Connect") { launch() }
@@ -162,10 +142,8 @@ struct MacQuickConnect<Standard: View>: View {
             } else { standard() }
         }
         .onChange(of: mode) { password = "" }
-        .onChange(of: direct) { password = "" }
         .onChange(of: host) { password = "" }
         .onChange(of: user) { password = "" }
-        .onChange(of: alias) { password = "" }
         .onDisappear { password = "" }
     }
 }
