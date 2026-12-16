@@ -7,7 +7,14 @@ test -s "$app/Contents/Resources/XDB-Licenses/LICENSE"
 for name in xdb_client.1 xdb_server.1 avformat.63 avcodec.63 avutil.61 swresample.7 swscale.10; do
   lipo "$lib/lib$name.dylib" -verify_arch arm64
 done
-otool -L "$app/Contents/MacOS/Scrctl" | grep -F '@rpath/libxdb_server.1.dylib'
+# Xcode's Debug executable can be a stub loading the app code from a dylib.
+binary="$app/Contents/MacOS/Scrctl"
+if otool -L "$binary" | grep -F '@rpath/Scrctl.debug.dylib' >/dev/null; then
+  binary="$binary.debug.dylib"
+fi
+for component in client server; do
+  otool -L "$binary" | grep -F "@rpath/libxdb_${component}.1.dylib"
+done
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 cd "$(dirname "$0")/../.."
