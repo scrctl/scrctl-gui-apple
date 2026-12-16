@@ -78,13 +78,16 @@ private enum InputCheck {
         precondition(surface.idle)
         precondition(records == [Data([1,1,7,128,4,56,0,0]), Data([1,1,14,255,8,111,0,0]), Data([1,0,14,255,8,111,0,0])])
         surface.rightMouseDown(with: mouse(.rightMouseDown, 480, 300))
-        precondition(records.last == Data([1,2,7,128,4,56,0,0]))
+        precondition(records.last == Data([1,4,7,128,4,56,0,0]))
         surface.rightMouseUp(with: mouse(.rightMouseUp, 480, 300))
         precondition(records.last == Data([1,0,7,128,4,56,0,0]))
+        precondition(HPInputRecord.buttonMask(2, control: false) == 2)
+        precondition(HPInputRecord.buttonMask(2, control: true) == 2)
+        precondition(HPInputRecord.buttonMask(3, control: false) == nil)
         surface.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: CGPoint(x: 480, y: 300),
             modifierFlags: [.control], timestamp: 0, windowNumber: window.windowNumber, context: nil,
             eventNumber: 0, clickCount: 1, pressure: 1)!)
-        precondition(records.last == Data([1,2,7,128,4,56,0,0]))
+        precondition(records.last == Data([1,4,7,128,4,56,0,0]))
         let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                    windowNumber: window.windowNumber, context: nil, characters: "a",
                                    charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
@@ -116,6 +119,6 @@ private enum InputCheck {
         precondition(surface.idle && records.last == HPInputRecord.release)
         print("PASS: stale down/up and orphan repeat cannot mutate input after recovery")
         precondition(HPInputRecord.pointer((100, 200), mask: 2, dx: -50, dy: 1) == Data([1,2,0,100,0,200,224,1]))
-        print("PASS: 3 sizes, letterbox, drag, right click, key, focus loss, scroll bounds")
+        print("PASS: 3 sizes, letterbox, drag, right click, middle mask, key, focus loss, scroll bounds")
     }
 }
