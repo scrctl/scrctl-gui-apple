@@ -241,10 +241,37 @@ public final class RemoteCanvasRenderer {
         onPresentation = callback
     }
 
-    /// Uploads the decoder's BGRA output with its native row stride.
+    // Keep the pool slot alive until all submitted draws complete. Retaining
+    // the Metal texture alone does not reserve the CVPixelBuffer.
+    private final class VideoLease: @unchecked Sendable {
+        let frame: CVPixelBuffer
+        init(_ frame: CVPixelBuffer) { self.frame = frame }
+    }
+
+    func videoTexture(_ frame: CVPixelBuffer) -> RemoteCanvasTexture? {
+        guard let device, device.hasUnifiedMemory,
+              CVPixelBufferGetPixelFormatType(frame) == kCVPixelFormatType_32BGRA,
+              let surface = CVPixelBufferGetIOSurface(frame)?.takeUnretainedValue() else { return nil }
+        let width = CVPixelBufferGetWidth(frame), height = CVPixelBufferGetHeight(frame)
+        guard width > 0, height > 0, width <= Self.maxTextureDimension, height <= Self.maxTextureDimension
+        else { return nil }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        descriptor.storageMode = .shared
+        descriptor.usage = .shaderRead
+        guard let texture = device.makeTexture(descriptor: descriptor, iosurface: surface, plane: 0)
+        else { return nil }
+        return RemoteCanvasTexture(texture: texture, lease: VideoLease(frame))
+    }
+
+    /// Directly bind an immutable BGRA surface when no crop is required.
+    /// Fall back to a stride-aware upload for padded or CPU-only buffers.
     /// The single-strip 1080p encoder centres 1080 rows within 1088.
     @discardableResult
     public func updateFullFrame(pixelBuffer: CVPixelBuffer, visibleHeight: Int? = nil) -> Bool {
+        let codedHeight = CVPixelBufferGetHeight(pixelBuffer)
+        if (visibleHeight ?? codedHeight) == codedHeight,
+           let frame = videoTexture(pixelBuffer), updateFullFrame(texture: frame) { return true }
         guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA,
               CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly) == kCVReturnSuccess
         else { return false }

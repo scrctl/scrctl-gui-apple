@@ -250,9 +250,13 @@ public final class HEVCRTPDecoder {
     private func compose() -> CVPixelBuffer? {
         let width = 3840, height = 2160
         if pool == nil {
-            let attrs = [kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height,
-                         kCVPixelBufferPixelFormatTypeKey: Int(kCVPixelFormatType_32BGRA)] as CFDictionary
-            guard CVPixelBufferPoolCreate(nil, nil, attrs, &pool) == kCVReturnSuccess else { return nil }
+            let attrs: [CFString: Any] = [
+                kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height,
+                kCVPixelBufferPixelFormatTypeKey: Int(kCVPixelFormatType_32BGRA),
+                kCVPixelBufferMetalCompatibilityKey: true,
+                kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any]
+            ]
+            guard CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &pool) == kCVReturnSuccess else { return nil }
         }
         var output: CVPixelBuffer?
         guard let pool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &output) == kCVReturnSuccess,

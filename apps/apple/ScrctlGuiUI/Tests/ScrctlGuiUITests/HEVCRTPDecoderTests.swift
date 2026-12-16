@@ -168,6 +168,7 @@ final class HEVCRTPDecoderTests: XCTestCase {
         XCTAssertEqual(feedback.next(awaiting: true, now: 2_000_000_004), request)
     }
 
+    @MainActor
     func testSparseStripPixelsAndRecoveryAtFragmentedIDR() throws {
         // Solid white and black 3840x544 IDRs generated with libx265.
         let config = ["QAEMAf//AWAAAAMAkAAAAwAAAwB4lZgJ", "QgEBAWAAAAMAkAAAAwAAAwB4oAHgIAiFllZpJMrwFoCAAAADAIAAAAyE", "RAHBcrRiQA=="]
@@ -217,6 +218,13 @@ final class HEVCRTPDecoderTests: XCTestCase {
         }
         for lane in 0..<3 { XCTAssertNil(try strip(lane, 1, UInt8(lane), white)) }
         let original = try XCTUnwrap(strip(3, 1, 3, white))
+        let renderer = RemoteCanvasRenderer()
+        if MTLCreateSystemDefaultDevice()?.hasUnifiedMemory == true {
+            let mapped = try XCTUnwrap(renderer.videoTexture(original))
+            XCTAssertEqual(mapped.texture.width, 3840)
+            XCTAssertEqual(mapped.texture.height, 2160)
+            XCTAssertTrue(renderer.updateFullFrame(pixelBuffer: original))
+        }
         XCTAssertNil(try strip(1, 2, 4, black))
         XCTAssertTrue(decoder.hasPendingDesktop)
         XCTAssertFalse(decoder.awaitingDesktop)
@@ -224,6 +232,16 @@ final class HEVCRTPDecoderTests: XCTestCase {
         XCTAssertEqual(try rows(changed), [true, true, false, false, true, true, true, true])
         XCTAssertNil(decoder.flushDesktop())
         XCTAssertEqual(try rows(original), Array(repeating: true, count: 8))
+        if MTLCreateSystemDefaultDevice()?.hasUnifiedMemory == true {
+            XCTAssertTrue(renderer.updateFullFrame(pixelBuffer: changed))
+            let snapshot = try XCTUnwrap(renderer.snapshot())
+            let data = try XCTUnwrap(snapshot.dataProvider?.data)
+            let bytes = try XCTUnwrap(CFDataGetBytePtr(data))
+            XCTAssertGreaterThan(bytes[543 * snapshot.bytesPerRow], 128)
+            XCTAssertLessThan(bytes[544 * snapshot.bytesPerRow], 128)
+            XCTAssertGreaterThan(bytes[1088 * snapshot.bytesPerRow], 128)
+            renderer.reset()
+        }
 
         // Simulate a whole lost picture (#5). The next IDR has a complete
         // parameter packet and both fragments. Retain that IDR only, never
@@ -237,6 +255,39 @@ final class HEVCRTPDecoderTests: XCTestCase {
         let recovered = try XCTUnwrap(strip(3, 3, 9, black))
         XCTAssertFalse(decoder.awaitingDesktop)
         XCTAssertEqual(try rows(recovered), Array(repeating: false, count: 8))
+        XCTAssertNil(decoder.pictureLossRequest())
+
+        // Three silent losses. One expired tail arrives late, the other
+        // two disappear. Recover only from a fresh, complete set of strips.
+        for round in 0..<3 {
+            let ts = UInt8(4 + 2 * round)
+            let order = UInt8(10 + 5 * round)
+            let lane = round + 1
+            let image = round == 1 ? black : white
+            var first = packet(seq[lane], ts, Data([98, 1, 0x94, 0, order]) + image[2..<190], end: false)
+            first[11] += UInt8(lane)
+            seq[lane] &+= 1
+            XCTAssertNil(try decoder.decode(authenticatedRTP: first))
+            XCTAssertTrue(decoder.waitingForMarker)
+            decoder.expireIncompletePicture()
+            XCTAssertTrue(decoder.awaitingDesktop)
+            XCTAssertNotNil(decoder.pictureLossRequest())
+            if round == 0 {
+                var last = packet(seq[lane], ts, Data([98, 1, 0x54, 0, order]) + image.dropFirst(190))
+                last[11] += UInt8(lane)
+                XCTAssertNil(try decoder.decode(authenticatedRTP: last))
+            }
+            seq[lane] &+= 1
+            for slot in 0..<3 {
+                XCTAssertNil(try strip(slot, ts + 1, order + UInt8(slot) + 1, image))
+                XCTAssertNil(decoder.flushDesktop())
+                XCTAssertTrue(decoder.awaitingDesktop)
+            }
+            let desktop = try XCTUnwrap(strip(3, ts + 1, order + 4, image))
+            XCTAssertEqual(try rows(desktop), Array(repeating: round != 1, count: 8))
+            XCTAssertNil(decoder.pictureLossRequest())
+            XCTAssertFalse(decoder.awaitingDesktop)
+        }
     }
 
     func testSparseDesktopPreservesPredictionAcrossWrap() {

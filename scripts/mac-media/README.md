@@ -490,3 +490,20 @@ the client login session ended. A later test with the same viewer and
 the Rust helper confirmed 720p and 4K playback. See the
 [Core measurement notes](https://github.com/scrctl/scrctl/blob/f86d2fe/core/README.md#portable-sdr-negotiation-and-feedback-pacing-december-16-2026)
 for recovery timings and limits. No media helper is included in release artifacts.
+
+### 4K surface handoff (December 16, 2026)
+
+On the M2 test Mac, two synthetic 3840×2160 BGRA desktops were alternated
+in a Release build. After 10 warmups, the same pair was passed to two
+renderers 120 times each, alternating order. The comparison forced one
+renderer through the previous full upload. Median / p95 elapsed time inside
+updateFullFrame was 2.736 / 2.885 ms for the upload and 0.023 / 0.031 ms
+for direct IOSurface binding. The final snapshot bytes were identical.
+This excludes strip assembly, network, decoding, GPU execution and presentation.
+The main canvas and mirrors retain the pixel buffer until their GPU work
+finishes. Cropped 1088-line content and ordinary CPU buffers still use the
+stride-aware upload.
+
+The HEVC tests exercise three successive missing strip tails, including
+one late marker. Each outage must re-arm PLI, keep incomplete desktops
+out of the renderer and reconstruct all four strips before recovery.
