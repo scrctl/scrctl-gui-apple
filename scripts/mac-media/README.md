@@ -410,3 +410,10 @@ explicit Enable Control. No automatic resumption of input. The built-in
 display returned to 2560×1600. Direct UDP fault injection and long
 duration stability are still pending. No private helper is shipped in
 the ordinary CI artifact.
+
+The follow-up 4K UDP receiver waits up to 12 ms or 64 queued packets when
+a known sequence skips ahead or a later strip interrupts an unfinished
+one. Ordered packets bypass the queue. Synthetic tests cover late
+fragments crossing a strip boundary, wrap, sparse updates and expiry.
+A wholly missing strip or reversed complete strips without a detectable
+sequence gap still require the decoder's picture-order checks and PLI.
