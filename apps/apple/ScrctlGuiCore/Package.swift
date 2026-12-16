@@ -18,7 +18,13 @@ let package = Package(
             name: "ScrctlGuiCore",
             dependencies: ["rfb_ffiFFI", "ScrctlMetalDct"],
             path: "Sources/ScrctlGuiCore",
-            resources: [.copy("Shaders/AdaptiveDct.metal")]
+            resources: [.copy("Shaders/AdaptiveDct.metal")],
+            linkerSettings: [
+                .linkedFramework("VideoToolbox"),
+                .linkedFramework("CoreMedia"),
+                .linkedFramework("CoreVideo"),
+                .linkedFramework("CoreFoundation")
+            ]
         ),
         .executableTarget(
             name: "Probe",
