@@ -91,6 +91,31 @@ final class HEVCRTPDecoderTests: XCTestCase {
         XCTAssertEqual(CVPixelBufferGetHeight(image), 72)
     }
 
+    func testSilentLostMarkerReleasesPredictionAndRejectsLateTail() throws {
+        let decoder = HEVCRTPDecoder(payloadType: 100, ssrc: 7)
+        let frame = aggregate([vps, sps, pps, idr])
+        XCTAssertNotNil(try decoder.decode(authenticatedRTP: packet(1, 1, frame)))
+        XCTAssertNil(decoder.pictureLossRequest())
+        decoder.expireIncompletePicture()
+        XCTAssertFalse(decoder.awaitingDesktop)
+        for time in UInt8(2)...4 {
+            let seq = UInt16(time) * 3 - 4
+            let first = Data([98, 1, 0x94]) + idr.dropFirst(2).prefix(6)
+            let last = Data([98, 1, 0x54]) + idr.dropFirst(8)
+            XCTAssertNil(try decoder.decode(authenticatedRTP: packet(seq, time, first, end: false)))
+            XCTAssertTrue(decoder.waitingForMarker)
+            decoder.expireIncompletePicture()
+            XCTAssertFalse(decoder.waitingForMarker)
+            XCTAssertTrue(decoder.awaitingDesktop)
+            XCTAssertNotNil(decoder.pictureLossRequest())
+            XCTAssertNil(try decoder.decode(authenticatedRTP: packet(seq + 1, time, last)))
+            XCTAssertTrue(decoder.awaitingDesktop)
+            XCTAssertNotNil(try decoder.decode(authenticatedRTP: packet(seq + 2, time + 10, idr)))
+            XCTAssertNil(decoder.pictureLossRequest())
+            XCTAssertFalse(decoder.awaitingDesktop)
+        }
+    }
+
     func testLossBeforeIDRAndWithinPicture() throws {
         let decoder = HEVCRTPDecoder(payloadType: 100, ssrc: 7)
         let frame = aggregate([vps, sps, pps, idr])

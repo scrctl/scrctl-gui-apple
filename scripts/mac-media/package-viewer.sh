@@ -10,23 +10,25 @@ id=${SCRCTL_DEV_IDENTITY:?set the Apple Development certificate fingerprint}
 [[ "$(plutil -extract CFBundleIdentifier raw "$input/Contents/Info.plist")" == org.scrctl.macos ]]
 security find-identity -v -p codesigning | awk -v id="$id" \
     '$2 == toupper(id) && /"Apple Development:/ { found = 1 } END { exit !found }'
-for name in media-probe negotiate; do
-    [[ -x "$tools/$name" && ! -L "$tools/$name" ]]
-    codesign --verify --strict -R="anchor apple generic and certificate leaf = H\"$id\"" "$tools/$name"
-done
+bundled="$input/Contents/Helpers/ScrctlHP/scrctl-hp"
+if [[ ! -f "$bundled" ]]; then
+    for name in media-probe negotiate; do
+        [[ -x "$tools/$name" && ! -L "$tools/$name" ]]
+        codesign --verify --strict -R="anchor apple generic and certificate leaf = H\"$id\"" "$tools/$name"
+    done
+else
+    [[ -x "$bundled" && ! -L "$bundled" ]]
+fi
 mkdir -m 700 "$out"
 ditto "$input" "$out"
 folder="$out/Contents/Helpers/ScrctlHP"
 mkdir -p "$folder"
-for name in media-probe negotiate; do
-    install -m 700 "$tools/$name" "$folder/$name"
-done
-native="$tools/Scrctl Native.app"
-if [[ -e "$native" ]]; then
-    [[ -d "$native" && ! -L "$native" ]]
-    [[ "$(plutil -extract CFBundleIdentifier raw "$native/Contents/Info.plist")" == org.scrctl.dev.hp-native ]]
-    codesign --verify --deep --strict -R="anchor apple generic and certificate leaf = H\"$id\"" "$native"
-    ditto "$native" "$out/Contents/Helpers/Scrctl Native.app"
+if [[ -f "$bundled" ]]; then
+    codesign --force --options runtime --timestamp=none --sign "$id" "$folder/scrctl-hp"
+else
+    for name in media-probe negotiate; do
+        install -m 700 "$tools/$name" "$folder/$name"
+    done
 fi
 plist="$out/Contents/Info.plist"
 plutil -replace CFBundleIdentifier -string org.scrctl.dev.hp-viewer "$plist"

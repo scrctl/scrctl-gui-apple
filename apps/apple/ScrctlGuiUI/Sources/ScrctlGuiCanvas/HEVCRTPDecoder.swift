@@ -51,6 +51,22 @@ public final class HEVCRTPDecoder {
         feedback.next(awaiting: awaitingDesktop, now: DispatchTime.now().uptimeNanoseconds)
     }
 
+    /// Only an unfinished access unit needs an idle deadline. A complete
+    /// static desktop, even a sparse one, must never trigger an idle PLI.
+    public var waitingForMarker: Bool { timestamp != nil && !completed && !damaged }
+
+    /// Called on the decoder queue after a full packet-idle interval.
+    /// Keep the damaged timestamp so a late tail cannot finish this unit.
+    public func expireIncompletePicture() {
+        guard waitingForMarker else { return }
+        trace?.record(.markerTimeout)
+        damaged = true
+        pending.removeAll(keepingCapacity: true)
+        fragment.removeAll(keepingCapacity: true)
+        accessUnit.removeAll(keepingCapacity: true)
+        discardDesktop(keepingFragments: true)
+    }
+
     /// The last sparse update may have no following timestamp. Flush on a
     /// brief idle period, never in the middle of a fragmented picture.
     public var hasPendingDesktop: Bool { dirty && stripImages.count == 4 && completed }
@@ -222,7 +238,7 @@ public final class HEVCRTPDecoder {
         do {
             let image = try decoder.decode(makeSample(timestamp: packetTimestamp, format: format))
             if image != nil { needsRandomAccess = false }
-            else { trace?.record(.decoderDrop) }
+            else { trace?.record(.decoderDrop); needsRandomAccess = true }
             return image
         } catch {
             trace?.record(.decodeError)
@@ -438,7 +454,7 @@ enum PictureFailure: Equatable {
     case interruptedStrip(previous: Int, next: Int)
     case laneOrder(previous: Int, next: Int)
     case markerOrder(lane: Int, delta: Int)
-    case missingOrder, payload, unfinishedNAL, formatChange
+    case markerTimeout, missingOrder, payload, unfinishedNAL, formatChange
     case noPicture, dimensions, decoderDrop, decodeError
 }
 

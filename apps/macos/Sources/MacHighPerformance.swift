@@ -4,11 +4,13 @@ import ScrctlGuiUI
 import CoreVideo
 import Darwin
 
-/// Development builds include separately signed media tools.
+/// Prefer the self-contained Rust receiver. Older diagnostic bundles need both helpers.
 extension HighPerformanceTarget {
     static var executable: URL? {
         #if arch(arm64)
         let folder = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/ScrctlHP")
+        let bundled = folder.appendingPathComponent("scrctl-hp")
+        if FileManager.default.isExecutableFile(atPath: bundled.path) { return bundled }
         let probe = folder.appendingPathComponent("media-probe")
         if FileManager.default.isExecutableFile(atPath: probe.path),
            FileManager.default.isExecutableFile(atPath: folder.appendingPathComponent("negotiate").path) {
@@ -17,7 +19,6 @@ extension HighPerformanceTarget {
         #endif
         return nil
     }
-
 }
 
 struct MacQuickConnect<Standard: View>: View {
@@ -151,7 +152,7 @@ private func consumeVideo(_ pipe: FileHandle, size mode: String, feedback: @esca
             // while assembling a desktop or waiting for recovery. The decoder
             // bounds retries, and a healthy static desktop blocks in read().
             let flush = decoder.hasPendingDesktop
-            if flush || decoder.awaitingDesktop {
+            if flush || decoder.awaitingDesktop || decoder.waitingForMarker {
                 var descriptor = pollfd(fd: pipe.fileDescriptor, events: Int16(POLLIN), revents: 0)
                 let ready = poll(&descriptor, 1, flush ? 24 : 250)
                 if ready < 0 {
@@ -159,6 +160,11 @@ private func consumeVideo(_ pipe: FileHandle, size mode: String, feedback: @esca
                     return
                 }
                 if ready == 0 {
+                    if decoder.waitingForMarker {
+                        decoder.expireIncompletePicture()
+                        if let interruption = sequence.interrupt(),
+                           case .terminated = frames.yield(interruption) { return }
+                    }
                     if flush, let pixel = decoder.flushDesktop(), !decoder.awaitingDesktop {
                         guard publish(pixel) else { return }
                     }

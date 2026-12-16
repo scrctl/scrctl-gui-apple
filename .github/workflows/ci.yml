@@ -121,7 +121,16 @@ jobs:
           xcrun swiftc -swift-version 6 -parse-as-library -O scripts/mac-media/HPLaunchCheck.swift \
             apps/macos/Sources/MacHighPerformanceLaunch.swift -o "$RUNNER_TEMP/hp-launch-check"
           "$RUNNER_TEMP/hp-launch-check"
-      # Unsigned GUI only. Never include private media tools or credentials.
+      # This branch-only artifact uses the portable Rust path, without AVConference.
+      - name: Build portable HP receiver and check the iOS transport
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-high-performance-')
+        working-directory: vendor/scrctl/core
+        run: |
+          cargo check --locked --target aarch64-apple-ios -p rfb-engine --features portable-media --lib
+          cargo build --locked --release --target aarch64-apple-darwin -p rfb-engine --features portable-media --example apple_media_probe
+          dest="$GITHUB_WORKSPACE/apps/macos/build/Debug/Scrctl.app/Contents/Helpers/ScrctlHP"
+          mkdir -p "$dest"
+          install -m 755 target/aarch64-apple-darwin/release/examples/apple_media_probe "$dest/scrctl-hp"
       - name: Collect high performance branch test app
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-high-performance-')
         run: |
