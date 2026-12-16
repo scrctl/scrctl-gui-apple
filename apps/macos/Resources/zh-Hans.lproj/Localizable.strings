@@ -740,3 +740,5 @@
 "Share new text only while controlling the active window. Switching windows turns sharing off." = "仅在控制当前窗口时同步新复制的文字。切换窗口后会关闭共享。";
 "Save connection and remember password" = "保存连接并记住密码";
 "Connection failed. Check the tunnel, TCP and UDP routes, and Mac account. No direct connection was attempted." = "连接失败。请检查隧道、TCP 和 UDP 路由及 Mac 账户。未尝试直连。";
+"Mac screen sharing ended before the video stream could continue." = "Mac 屏幕共享已结束，视频传输中断。";
+"This connection type is unavailable on this device." = "当前设备不支持此连接类型。";

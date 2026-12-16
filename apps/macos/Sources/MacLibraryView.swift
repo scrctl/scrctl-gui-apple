@@ -87,11 +87,9 @@ struct MacLibraryView: View {
                     .environment(settings)
                     .frame(width: 720, height: 620)
             case .quickConnect:
-                MacQuickConnect(requests: hpRequests) {
-                    QuickConnectView { url in
-                        guard let profile = store.resolveLink(url, sharedClipboard: settings.settings.sharedClipboard) else { return }
-                        connect(profile)
-                    }
+                QuickConnectView(onPerformance: HighPerformanceTarget.supported ? quickPerformance : nil) { url in
+                    guard let profile = store.resolveLink(url, sharedClipboard: settings.settings.sharedClipboard) else { return }
+                    connect(profile)
                 }
                 .environment(store)
                 .environment(settings)
@@ -177,6 +175,16 @@ struct MacLibraryView: View {
         case .group(let groupID): return store.group(id: groupID)?.name ?? "Scrctl"
         case nil: return "Scrctl"
         }
+    }
+
+    private func quickPerformance(_ profile: ConnectionProfile, password: String, remember: Bool) -> Bool {
+        guard let target = HighPerformanceTarget(profile: profile, store: store, saved: remember) else { return false }
+        if !hpRequests.hasWindow(target) {
+            guard hpRequests.prepare(target, password: password, remember: remember) else { return false }
+            if remember && store.connection(id: profile.id) == nil { store.add(profile) }
+        }
+        openWindow(id: MacSceneID.session, value: SessionRoute(profileID: target.id, hpRequestID: hpRequests.routeID(for: target)))
+        return true
     }
 
     private func connect(_ profile: ConnectionProfile, observeOnly: Bool = false, asGuest: Bool = false) {
