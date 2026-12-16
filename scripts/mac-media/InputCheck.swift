@@ -10,7 +10,26 @@ private enum InputCheck {
     }
 
     @MainActor
-    static func main() {
+    static func main() async {
+        // Simulate a blocked MainActor. Recovery and another frame both
+        // overtake the interruption before the consumer runs.
+        var sequence = HPVideoSequence<Int>()
+        precondition(sequence.interrupt() == nil)
+        let first = sequence.publish(1)
+        let (frames, sink) = AsyncStream<HPVideoSequence<Int>.Update>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        sink.yield(sequence.interrupt()!)
+        precondition(sequence.interrupt() == nil)
+        sink.yield(sequence.publish(2))
+        sink.yield(sequence.publish(3))
+        sink.finish()
+        var consumer = frames.makeAsyncIterator()
+        let latest = await consumer.next()
+        precondition(latest?.frame == 3 && latest?.epoch == first.epoch + 1)
+        precondition(sequence.publish(4).epoch == latest?.epoch)
+        let nextLoss = sequence.interrupt()!
+        precondition(nextLoss.frame == nil && nextLoss.epoch == first.epoch + 2)
+        print("PASS: interruption survives newest-frame coalescing")
+
         _ = NSApplication.shared
         let bounds = CGRect(x: 0, y: 0, width: 960, height: 600)
         for preset in ["720p", "1080p", "4k"] {

@@ -135,13 +135,13 @@ struct MacQuickConnect<Standard: View>: View {
     }
 }
 /// The decoder owns the buffer until it yields it. The canvas only reads it.
-private enum DecodedPicture: @unchecked Sendable {
-    case frame(CVPixelBuffer)
-    case interrupted
+private struct DecodedPicture: @unchecked Sendable {
+    let pixel: CVPixelBuffer
 }
+private typealias VideoSequence = HPVideoSequence<DecodedPicture>
 
 private func consumeVideo(_ pipe: FileHandle, size mode: String, feedback: @escaping @Sendable (Data) -> Void,
-                          to frames: AsyncStream<DecodedPicture>.Continuation) {
+                          to frames: AsyncStream<VideoSequence.Update>.Continuation) {
     defer { frames.finish(); try? pipe.close() }
     func next(_ n: Int) throws -> Data {
         var bytes = Data()
@@ -162,18 +162,30 @@ private func consumeVideo(_ pipe: FileHandle, size mode: String, feedback: @esca
                                      packetization: tiled ? .fourStrips4K : .rfc7798)
         let (width, height) = mode == "4k" ? (3840, 2160) : mode == "1080p" ? (1920, 1080) : (1280, 720)
         var incomplete = 0
-        var hasDesktop = false
+        var sequence = VideoSequence()
         func publish(_ pixel: CVPixelBuffer) -> Bool {
-            hasDesktop = true
             incomplete = 0
-            if case .terminated = frames.yield(.frame(pixel)) { return false }
+            if case .terminated = frames.yield(sequence.publish(DecodedPicture(pixel: pixel))) { return false }
             return true
         }
         while !Task.isCancelled {
-            if decoder.hasPendingDesktop {
+            // A lost PLI or lost IDR may be followed by silence. Wake only
+            // while assembling a desktop or waiting for recovery. The decoder
+            // bounds retries, and a healthy static desktop blocks in read().
+            let flush = decoder.hasPendingDesktop
+            if flush || decoder.awaitingDesktop {
                 var descriptor = pollfd(fd: pipe.fileDescriptor, events: Int16(POLLIN), revents: 0)
-                if poll(&descriptor, 1, 24) == 0, let pixel = decoder.flushDesktop() {
-                    guard publish(pixel) else { return }
+                let ready = poll(&descriptor, 1, flush ? 24 : 250)
+                if ready < 0 {
+                    if errno == EINTR { continue }
+                    return
+                }
+                if ready == 0 {
+                    if flush, let pixel = decoder.flushDesktop(), !decoder.awaitingDesktop {
+                        guard publish(pixel) else { return }
+                    }
+                    if let request = decoder.pictureLossRequest() { feedback(request) }
+                    continue
                 }
             }
             let count = try next(2)
@@ -182,11 +194,12 @@ private func consumeVideo(_ pipe: FileHandle, size mode: String, feedback: @esca
             let bytes = try next(size)
             let decoded = try? decoder.decode(authenticatedRTP: bytes)
             if let request = decoder.pictureLossRequest() { feedback(request) }
-            guard let pixel = decoded else {
-                if hasDesktop && decoder.awaitingDesktop {
-                    hasDesktop = false
-                    if case .terminated = frames.yield(.interrupted) { return }
-                }
+            // The decoder may also return the previous desktop on a strip
+            // boundary. Never treat that stale image as a recovery.
+            if decoder.awaitingDesktop, let interruption = sequence.interrupt() {
+                if case .terminated = frames.yield(interruption) { return }
+            }
+            guard let pixel = decoded, !decoder.awaitingDesktop else {
                 // A static screen may send nothing indefinitely. Only start
                 // counting when complete picture boundaries keep arriving.
                 if bytes[1] & 128 != 0 {
@@ -276,7 +289,7 @@ private final class HighPerformancePlayer {
         failure = false
         interrupted = false
         running = true
-        let (frames, continuation) = AsyncStream<DecodedPicture>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let (frames, continuation) = AsyncStream<VideoSequence.Update>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let source = output.fileHandleForReading
         let feedback: @Sendable (Data) -> Void = { [weak self, weak process] request in
             Task { @MainActor in
@@ -288,10 +301,13 @@ private final class HighPerformancePlayer {
             consumeVideo(source, size: target.size, feedback: feedback, to: continuation)
         }
         consumer = Task { [weak self] in
+            var lastEpoch: UInt64 = 0
             for await picture in frames {
                 guard !Task.isCancelled, let self else { return }
-                guard case let .frame(pixel) = picture else {
+                if picture.epoch != lastEpoch {
+                    lastEpoch = picture.epoch
                     if controlling { toggleControl() }
+                    guard !Task.isCancelled else { return }
                     interrupted = true
                     // Even a static server may send nothing after damage.
                     // Keep a bounded recovery window without timing out a
@@ -303,9 +319,9 @@ private final class HighPerformancePlayer {
                         self?.stop()
                         self?.failure = true
                     }
-                    continue
                 }
-                if renderer.updateFullFrame(pixelBuffer: pixel, visibleHeight: target.size == "1080p" ? 1080 : nil) {
+                guard let frame = picture.frame else { continue }
+                if renderer.updateFullFrame(pixelBuffer: frame.pixel, visibleHeight: target.size == "1080p" ? 1080 : nil) {
                     if interrupted || !visible {
                         timer?.cancel()
                         interrupted = false

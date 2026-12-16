@@ -334,3 +334,44 @@ already closed and the remote built-in display was back at 2560×1600.
 The first launch after replacement still returned errno 65 on this
 machine. Relaunching the unchanged binary connected. A matching signing
 identity alone does not establish that local network access will work.
+
+### Single-window GUI checks on December 16, 2026
+
+On build 7253d1f (Core 9099706), the development viewer was signed with
+the same Apple Development identity after verifying the CI artifact.
+A test-only copy of the Rust helper omitted one complete authenticated
+strip after the preceding marker, on request. Three times, with Control
+enabled before each omission, the helper observed both an SRTCP PLI
+write and an input release 60, 50 and 51 ms after the omitted marker,
+respectively. Each time, the window returned to View Only with Enable
+Control available. These intervals measure feedback and control release,
+not time to a visible recovered frame. The injector was never packaged
+in a distribution build.
+
+On the same M2 host and M2 Max client, a separate 30-second sequence
+drew 1,800 numbered patterns per run. A ScreenCaptureKit observer sampled
+the central code in one viewer window at a time, with no induced losses.
+Only increasing serials with valid checksums count. Measure intervals
+between their presentation timestamps, including gaps across unreadable
+codes. No window contents were saved.
+
+| Viewer | Remote pixels | Window (pt) | Valid changes/s | p50 / p95 / max interval (ms) |
+| --- | --- | --- | ---: | --- |
+| Scrctl SSH HP | 3840×2160 | 1120×700 | 49.9 | 17 / 36 / 291 |
+| System Screen Sharing HP | 3840×2160 HiDPI | 1920×1132 | 50.6 | 17 / 35 / 141 |
+| Scrctl Standard | 2560×1600 | 1120×760 | 3.1 | 280 / 507 / 560 |
+
+The same source drawing used a scaled coordinate system for HiDPI and
+the physical screen. One trial per viewer, different window sizes and
+desktop scaling, and partial updates or compression affecting code
+recognition limit this comparison. These are verified changes in the
+sampled region, not decoder rates or end-to-end latency. The built-in
+2560×1600 display was restored after each HP connection.
+
+Follow-up regression: queue an interruption and two complete frames
+before consuming any events. The newest frame must still revoke control.
+With the synthetic 3840×544 IDRs from HEVCRTPDecoderTests, assemble four
+strips, skip one picture order and pause after the next intact strip.
+Over 1.8 s of silence the reader issued three bounded requests. Supplying
+the remaining three strips produced a complete frame carrying the new
+epoch even when the interruption itself had been coalesced.

@@ -1,6 +1,30 @@
 import AppKit
 import SwiftUI
 
+/// Stamped on the serial decoder task. A newer frame can replace the
+/// interruption in a one-element queue, but cannot undo its control barrier.
+struct HPVideoSequence<Frame: Sendable> {
+    struct Update: Sendable {
+        let epoch: UInt64
+        let frame: Frame?
+    }
+
+    private var epoch: UInt64 = 0
+    private var live = false
+
+    mutating func publish(_ frame: Frame) -> Update {
+        live = true
+        return Update(epoch: epoch, frame: frame)
+    }
+
+    mutating func interrupt() -> Update? {
+        guard live else { return nil }
+        live = false
+        epoch &+= 1
+        return Update(epoch: epoch, frame: nil)
+    }
+}
+
 /// The Metal canvas aspect-fits in points, independently of the backing scale.
 struct HPInputGeometry {
     let width: Int

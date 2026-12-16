@@ -76,6 +76,11 @@ jobs:
         run: |
           xcodegen generate
           xcodebuild -project ScrctlGui.xcodeproj -scheme ScrctlGui -configuration Debug -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/mac-build" CODE_SIGNING_ALLOWED=NO OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
+      - name: Check macOS input and recovery handling offscreen
+        run: |
+          xcrun swiftc -swift-version 6 -parse-as-library -O scripts/mac-media/InputCheck.swift \
+            apps/macos/Sources/MacHighPerformanceInput.swift -o "$RUNNER_TEMP/hp-input-check"
+          "$RUNNER_TEMP/hp-input-check"
       # Unsigned GUI only. Never include private media tools or credentials.
       - name: Collect high performance branch test app
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-high-performance-')
