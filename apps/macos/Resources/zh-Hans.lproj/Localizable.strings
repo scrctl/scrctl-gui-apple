@@ -602,7 +602,7 @@
 "SPICE TLS (Experimental)" = "SPICE TLS（实验性）";
 "TLS Port" = "TLS 端口";
 "SPICE Ticket" = "SPICE 票据";
-"SPICE requires a direct connection. Switch back to VNC and remove the tunnel first." = "SPICE 仅支持直连。请先切回 VNC，关闭或移除隧道。";
+"Choose a shared tunnel for SPICE in the connection editor." = "请在编辑连接时为 SPICE 选择共享隧道。";
 "The ticket is stored separately from your VNC password in Keychain." = "票据和 VNC 密码分开保存在系统钥匙串中。";
 "CA Certificate (PEM)" = "CA 证书（PEM）";
 "Paste only PEM certificates, up to 256 KiB. Do not include private keys." = "请只粘贴 PEM 证书，大小不超过 256 KiB。请勿包含私钥。";

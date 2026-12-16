@@ -355,7 +355,13 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
 
     private func connectSpice(profile: ConnectionProfile, ticket: String?, tunnel: TunnelConfiguration?) async throws {
         // Validate again here, including profiles opened without visiting the editor.
-        guard !profile.hasInlineTunnel, viewer == nil || tunnel == nil else {
+        guard !profile.hasInlineTunnel else {
+            throw SessionSetupError(NSLocalizedString(
+                "Choose a shared tunnel for SPICE in the connection editor.",
+                comment: "Legacy per-connection tunnel"
+            ))
+        }
+        guard viewer == nil || tunnel == nil else {
             throw SessionSetupError(NSLocalizedString(
                 "This protocol does not support the selected tunnel.",
                 comment: "Unsupported SPICE tunnel"
