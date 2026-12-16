@@ -80,18 +80,22 @@ struct HPClipboard {
 
     func accepts(_ token: UInt32) -> Bool { enabled && generation == token }
 
-    private func header(length: Int) -> Data {
+    func requestRecord() -> Data? {
+        enabled ? header(length: 0, explicit: true) : nil
+    }
+
+    private func header(length: Int, explicit: Bool = false) -> Data {
         var id = generation.bigEndian
-        var record = Data([5, 0])
+        var record = Data([5, explicit ? 1 : 0])
         withUnsafeBytes(of: &id) { record.append(contentsOf: $0) }
         record.append(UInt8(length >> 8))
         record.append(UInt8(truncatingIfNeeded: length))
         return record
     }
 
-    func textRecord(_ text: String) -> Data? {
+    func textRecord(_ text: String, explicit: Bool = false) -> Data? {
         guard enabled, (1...Self.limit).contains(text.utf8.count), !text.utf8.contains(0) else { return nil }
-        var record = header(length: text.utf8.count)
+        var record = header(length: text.utf8.count, explicit: explicit)
         record.append(contentsOf: text.utf8)
         return record
     }

@@ -7,6 +7,8 @@ struct HPLaunchCheck {
         var sharing = HPClipboard()
         precondition(sharing.textRecord("off") == nil && !sharing.accepts(0))
         precondition(sharing.enable(at: 5) == Data([5, 0, 0, 0, 0, 1, 0, 0]))
+        precondition(sharing.requestRecord() == Data([5, 1, 0, 0, 0, 1, 0, 0]))
+        precondition(sharing.textRecord("x", explicit: true) == Data([5, 1, 0, 0, 0, 1, 0, 1, 120]))
         precondition(!sharing.changed(to: 5))
         precondition(sharing.changed(to: 6))
         precondition(!sharing.changed(to: 6))
@@ -16,6 +18,7 @@ struct HPLaunchCheck {
         precondition(sharing.textRecord(String(repeating: "é", count: 2045)) == nil)
         precondition(sharing.disable() == Data([5, 0, 0, 0, 0, 0, 0, 0]))
         precondition(!sharing.accepts(1))
+        precondition(sharing.requestRecord() == nil && sharing.textRecord("x", explicit: true) == nil)
         _ = sharing.enable(at: 7)
         precondition(!sharing.accepts(1) && sharing.accepts(2))
 
