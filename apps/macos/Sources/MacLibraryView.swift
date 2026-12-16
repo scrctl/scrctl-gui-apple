@@ -82,7 +82,7 @@ struct MacLibraryView: View {
             switch sheet {
             case .editor(let route):
                 ConnectionEditorView(mode: route.mode, defaultGroupID: route.groupID,
-                                     allowsMacHighPerformance: HighPerformanceTarget.executable != nil)
+                                     allowsMacHighPerformance: HighPerformanceTarget.supported)
                     .environment(store)
                     .environment(settings)
                     .frame(width: 720, height: 620)
@@ -182,7 +182,7 @@ struct MacLibraryView: View {
     private func connect(_ profile: ConnectionProfile, observeOnly: Bool = false, asGuest: Bool = false) {
         if profile.usesMacHighPerformance {
             let saved = profile.normalized()
-            guard !asGuest, saved.isValid, HighPerformanceTarget.executable != nil else {
+            guard !asGuest, saved.isValid, HighPerformanceTarget.supported else {
                 hpUnavailable = true
                 return
             }

@@ -1,5 +1,10 @@
 # Single-display media check (development only)
 
+The production Mac High Performance (Experimental) protocol uses Core through
+UniFFI. No CLI, viewer subprocess, SSH relay or private negotiator is required.
+Use the normal Apple build instructions at the repository root. The historical
+measurements below describe the individual builds named in each section.
+
 These programs are development tools built separately from the app and package targets. The negotiator uses a private macOS framework with no stable API.
 Do not ship these tools. Use only an authorized, attended Apple silicon
 test Mac. A virtual display can blank the physical display. Close unrelated
@@ -489,7 +494,7 @@ Negotiator.m. The first direct 720p run received a media reply before
 the client login session ended. A later test with the same viewer and
 the Rust helper confirmed 720p and 4K playback. See the
 [Core measurement notes](https://github.com/scrctl/scrctl/blob/f86d2fe/core/README.md#portable-sdr-negotiation-and-feedback-pacing-december-16-2026)
-for recovery timings and limits. No media helper is included in release artifacts.
+for recovery timings and limits. The current product uses the in-process HpSession API. The reference tools described here are never shipped.
 
 ### 4K surface handoff (December 16, 2026)
 

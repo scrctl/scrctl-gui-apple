@@ -47,7 +47,7 @@ jobs:
         working-directory: vendor/scrctl/core
 
       - name: Test portable SDR negotiation and picture loss pacing
-        run: cargo test --locked -p rfb-engine --features portable-media --lib --examples
+        run: cargo test --locked -p rfb-engine -p rfb-ffi --features rfb-ffi/mac-hp --lib --examples
         working-directory: vendor/scrctl/core
 
       # The snapshot uses the hosted macOS toolchain, not the Xcode 27 Debug runner.
@@ -142,27 +142,8 @@ jobs:
           xcrun swiftc -swift-version 6 -parse-as-library -O scripts/mac-media/HPLaunchCheck.swift \
             apps/macos/Sources/MacHighPerformanceLaunch.swift -o "$RUNNER_TEMP/hp-launch-check"
           "$RUNNER_TEMP/hp-launch-check"
-      # This branch-only artifact uses the portable Rust path, without AVConference.
-      - name: Build portable HP receiver and check the iOS transport
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-high-performance-')
-        working-directory: vendor/scrctl/core
-        run: |
-          cargo check --locked --target aarch64-apple-ios -p rfb-engine --features portable-media --lib
-          cargo build --locked --release --target aarch64-apple-darwin -p rfb-engine --features portable-media --example apple_media_probe
-          dest="$GITHUB_WORKSPACE/apps/macos/build/Debug/Scrctl.app/Contents/Helpers/ScrctlHP"
-          mkdir -p "$dest"
-          install -m 755 target/aarch64-apple-darwin/release/examples/apple_media_probe "$dest/scrctl-hp"
-      - name: Collect high performance branch test app
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-high-performance-')
-        run: |
-          ditto -c -k --keepParent "apps/macos/build/Debug/Scrctl.app" "$RUNNER_TEMP/viewer.zip"
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-high-performance-')
-        with:
-          name: mac-viewer-unsigned
-          path: ${{ runner.temp }}/viewer.zip
-          retention-days: 1
-          if-no-files-found: error
+      - name: Verify Mac high performance is part of the application
+        run: ./scripts/ci/check-mac-hp.sh apps/macos/build/Debug/Scrctl.app
       - name: Build iOS app
         working-directory: apps/ios
         run: |

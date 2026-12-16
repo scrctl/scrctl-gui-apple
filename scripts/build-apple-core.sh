@@ -32,7 +32,7 @@ export CFLAGS_x86_64_apple_ios="${CFLAGS_x86_64_apple_ios:-} -mios-simulator-ver
 
 cd "$CORE"
 for target in "${TARGETS[@]}"; do
-  "${CARGO[@]}" build --locked -p rfb-ffi --release --target "$target"
+  "${CARGO[@]}" build --locked -p rfb-ffi --features mac-hp --release --target "$target"
 done
 
 rm -rf target/apple-bindings

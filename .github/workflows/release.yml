@@ -50,6 +50,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" \
             OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" \
             CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
+      - name: Check in-process high performance bundle
+        run: ./scripts/ci/check-mac-hp.sh apps/macos/build/Release/Scrctl.app
       - name: Sign, notarize and package
         id: package
         working-directory: apps/macos

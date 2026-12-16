@@ -887,6 +887,166 @@ public func FfiConverterTypeConnectionAttempt_lower(_ value: ConnectionAttempt) 
 
 
 
+public protocol HpSessionProtocol: AnyObject, Sendable {
+
+    func disconnect()
+
+    /**
+     * Zero waits for data or disconnect. A positive timeout allows the
+     * decoder to expire a missing marker even when the desktop goes idle.
+     */
+    func nextEvent(waitMs: UInt32)  -> HpEvent?
+
+    func submit(record: Data)  -> Bool
+
+}
+open class HpSession: HpSessionProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_rfb_ffi_fn_clone_hpsession(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_rfb_ffi_fn_free_hpsession(handle, $0) }
+    }
+
+
+public static func `open`(host: String, size: String, username: String, password: String)throws  -> HpSession  {
+    return try  FfiConverterTypeHpSession_lift(try rustCallWithError(FfiConverterTypeSessionFailure_lift) {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_constructor_hpsession_open(
+        FfiConverterString.lower(host),
+        FfiConverterString.lower(size),
+        FfiConverterString.lower(username),
+        FfiConverterString.lower(password),uniffiCallStatus
+    )
+})
+}
+
+
+
+open func disconnect()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_hpsession_disconnect(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * Zero waits for data or disconnect. A positive timeout allows the
+     * decoder to expire a missing marker even when the desktop goes idle.
+     */
+open func nextEvent(waitMs: UInt32) -> HpEvent?  {
+    return try!  FfiConverterOptionTypeHpEvent.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_hpsession_next_event(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(waitMs),uniffiCallStatus
+    )
+})
+}
+
+open func submit(record: Data) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_hpsession_submit(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(record),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHpSession: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = HpSession
+
+    public static func lift(_ handle: UInt64) throws -> HpSession {
+        return HpSession(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: HpSession) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HpSession {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: HpSession, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHpSession_lift(_ handle: UInt64) throws -> HpSession {
+    return try FfiConverterTypeHpSession.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHpSession_lower(_ value: HpSession) -> UInt64 {
+    return FfiConverterTypeHpSession.lower(value)
+}
+
+
+
+
+
+
 public protocol NetworkRouteProtocol: AnyObject, Sendable {
 
     func certificate(host: String, port: UInt16) async throws  -> String
@@ -3193,6 +3353,98 @@ public func FfiConverterTypeTransferEntry_lower(_ value: TransferEntry) -> RustB
 }
 
 
+
+public enum HpEvent: Equatable, Hashable {
+
+    case ready(ssrc: UInt32, payload: UInt8, tiled: Bool
+    )
+    case video(packet: Data
+    )
+    case clipboard(generation: UInt32, text: String?
+    )
+    case idle
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension HpEvent: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHpEvent: FfiConverterRustBuffer {
+    typealias SwiftType = HpEvent
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HpEvent {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .ready(ssrc: try FfiConverterUInt32.read(from: &buf), payload: try FfiConverterUInt8.read(from: &buf), tiled: try FfiConverterBool.read(from: &buf)
+        )
+
+        case 2: return .video(packet: try FfiConverterData.read(from: &buf)
+        )
+
+        case 3: return .clipboard(generation: try FfiConverterUInt32.read(from: &buf), text: try FfiConverterOptionString.read(from: &buf)
+        )
+
+        case 4: return .idle
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: HpEvent, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .ready(ssrc,payload,tiled):
+            writeInt(&buf, Int32(1))
+            FfiConverterUInt32.write(ssrc, into: &buf)
+            FfiConverterUInt8.write(payload, into: &buf)
+            FfiConverterBool.write(tiled, into: &buf)
+
+
+        case let .video(packet):
+            writeInt(&buf, Int32(2))
+            FfiConverterData.write(packet, into: &buf)
+
+
+        case let .clipboard(generation,text):
+            writeInt(&buf, Int32(3))
+            FfiConverterUInt32.write(generation, into: &buf)
+            FfiConverterOptionString.write(text, into: &buf)
+
+
+        case .idle:
+            writeInt(&buf, Int32(4))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHpEvent_lift(_ buf: RustBuffer) throws -> HpEvent {
+    return try FfiConverterTypeHpEvent.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHpEvent_lower(_ value: HpEvent) -> RustBuffer {
+    return FfiConverterTypeHpEvent.lower(value)
+}
+
+
+
 /**
  * The Apple session to request if the server offers a selection.
  */
@@ -4516,6 +4768,30 @@ fileprivate struct FfiConverterOptionTypeSpiceAudioPacket: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeHpEvent: FfiConverterRustBuffer {
+    typealias SwiftType = HpEvent?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeHpEvent.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeHpEvent.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeMacSessionTarget: FfiConverterRustBuffer {
     typealias SwiftType = MacSessionTarget?
 
@@ -5163,6 +5439,15 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_spiceviewerfile_proxied() != 53131) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_hpsession_disconnect() != 7935) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_hpsession_next_event() != 15731) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_hpsession_submit() != 29710) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_proxmoxclient_machines() != 47810) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5197,6 +5482,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_constructor_spiceviewerfile_parse() != 51213) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_constructor_hpsession_open() != 44987) {
         return InitializationResult.apiChecksumMismatch
     }
 

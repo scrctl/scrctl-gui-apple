@@ -2,22 +2,15 @@ import SwiftUI
 import ScrctlGuiCanvas
 import ScrctlGuiUI
 import CoreVideo
-import Darwin
+import ScrctlGuiCore
 
-/// Prefer the self-contained Rust receiver. Older diagnostic bundles need both helpers.
 extension HighPerformanceTarget {
-    static var executable: URL? {
+    static var supported: Bool {
         #if arch(arm64)
-        let folder = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/ScrctlHP")
-        let bundled = folder.appendingPathComponent("scrctl-hp")
-        if FileManager.default.isExecutableFile(atPath: bundled.path) { return bundled }
-        let probe = folder.appendingPathComponent("media-probe")
-        if FileManager.default.isExecutableFile(atPath: probe.path),
-           FileManager.default.isExecutableFile(atPath: folder.appendingPathComponent("negotiate").path) {
-            return probe
-        }
+        true
+        #else
+        false
         #endif
-        return nil
     }
 }
 
@@ -52,10 +45,10 @@ struct MacQuickConnect<Standard: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if HighPerformanceTarget.executable != nil {
+            if HighPerformanceTarget.supported {
                 Picker("Protocol", selection: $kind) {
                     Text("VNC").tag(DesktopProtocol.vnc)
-                    Text("Mac High Performance").tag(DesktopProtocol.macHighPerformance)
+                    Text("Mac High Performance (Experimental)").tag(DesktopProtocol.macHighPerformance)
                 }
                 .padding([.horizontal, .top], 20)
             }
@@ -119,98 +112,71 @@ private struct DecodedPicture: @unchecked Sendable {
 }
 private typealias VideoSequence = HPVideoSequence<DecodedPicture>
 
-private func consumeVideo(_ pipe: FileHandle, size mode: String, feedback: @escaping @Sendable (Data) -> Void,
+private func consumeVideo(_ session: HpSession, size mode: String, feedback: @escaping @Sendable (Data) -> Void,
                           clipboard: @escaping @Sendable (UInt32, String?) -> Void,
                           to frames: AsyncStream<VideoSequence.Update>.Continuation) {
-    defer { frames.finish(); try? pipe.close() }
-    func next(_ n: Int) throws -> Data {
-        var bytes = Data()
-        while bytes.count < n {
-            guard let part = try pipe.read(upToCount: n - bytes.count), !part.isEmpty else {
-                throw CocoaError(.fileReadUnknown)
-            }
-            bytes.append(part)
-        }
-        return bytes
+    defer { frames.finish() }
+    guard case let .ready(ssrc, payload, tiled)? = session.nextEvent(waitMs: 0) else { return }
+    guard tiled == (mode == "4k") else { return }
+    let decoder = HEVCRTPDecoder(payloadType: payload, ssrc: ssrc,
+                                 packetization: tiled ? .fourStrips4K : .rfc7798)
+    let (width, height) = mode == "4k" ? (3840, 2160) : mode == "1080p" ? (1920, 1080) : (1280, 720)
+    var incomplete = 0
+    var sequence = VideoSequence()
+    func publish(_ pixel: CVPixelBuffer) -> Bool {
+        incomplete = 0
+        if case .terminated = frames.yield(sequence.publish(DecodedPicture(pixel: pixel))) { return false }
+        return true
     }
-    do {
-        let meta = try next(5)
-        let ssrc = meta.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-        let tiled = meta[4] & 128 != 0
-        guard tiled == (mode == "4k") else { return }
-        let decoder = HEVCRTPDecoder(payloadType: meta[4] & 127, ssrc: ssrc,
-                                     packetization: tiled ? .fourStrips4K : .rfc7798)
-        let (width, height) = mode == "4k" ? (3840, 2160) : mode == "1080p" ? (1920, 1080) : (1280, 720)
-        var incomplete = 0
-        var sequence = VideoSequence()
-        func publish(_ pixel: CVPixelBuffer) -> Bool {
-            incomplete = 0
-            if case .terminated = frames.yield(sequence.publish(DecodedPicture(pixel: pixel))) { return false }
-            return true
-        }
-        while !Task.isCancelled {
-            // A lost PLI or lost IDR may be followed by silence. Wake only
-            // while assembling a desktop or waiting for recovery. The decoder
-            // bounds retries, and a healthy static desktop blocks in read().
-            let flush = decoder.hasPendingDesktop
-            if flush || decoder.awaitingDesktop || decoder.waitingForMarker {
-                var descriptor = pollfd(fd: pipe.fileDescriptor, events: Int16(POLLIN), revents: 0)
-                let ready = poll(&descriptor, 1, flush ? 24 : 250)
-                if ready < 0 {
-                    if errno == EINTR { continue }
-                    return
-                }
-                if ready == 0 {
-                    if decoder.waitingForMarker {
-                        decoder.expireIncompletePicture()
-                        if let interruption = sequence.interrupt(),
-                           case .terminated = frames.yield(interruption) { return }
-                    }
-                    if flush, let pixel = decoder.flushDesktop(), !decoder.awaitingDesktop {
-                        guard publish(pixel) else { return }
-                    }
-                    if let request = decoder.pictureLossRequest() { feedback(request) }
-                    continue
-                }
+    // Only compressed RTP crosses UniFFI. A dedicated decode queue may
+    // block indefinitely while the desktop is static. Disconnect wakes it.
+    while true {
+        let flush = decoder.hasPendingDesktop
+        let wait: UInt32 = flush ? 24 : (decoder.awaitingDesktop || decoder.waitingForMarker ? 250 : 0)
+        guard let event = session.nextEvent(waitMs: wait) else { return }
+        let bytes: Data
+        switch event {
+        case .ready:
+            return
+        case .idle:
+            if decoder.waitingForMarker {
+                decoder.expireIncompletePicture()
+                if let interruption = sequence.interrupt(),
+                   case .terminated = frames.yield(interruption) { return }
             }
-            let count = try next(2)
-            let size = Int(count[0]) << 8 | Int(count[1])
-            if size == 0 {
-                let event = try next(6)
-                let token = event.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-                let length = Int(event[4]) << 8 | Int(event[5])
-                guard token != 0, length <= HPClipboard.limit else { return }
-                if length == 0 {
-                    clipboard(token, nil)
-                } else if let text = String(data: try next(length), encoding: .utf8), !text.utf8.contains(0) {
-                    clipboard(token, text)
-                }
-                continue
+            if flush, let pixel = decoder.flushDesktop(), !decoder.awaitingDesktop {
+                guard publish(pixel) else { return }
             }
-            guard size >= 12 else { return }
-            let bytes = try next(size)
-            let decoded = try? decoder.decode(authenticatedRTP: bytes)
             if let request = decoder.pictureLossRequest() { feedback(request) }
-            // The decoder may also return the previous desktop on a strip
-            // boundary. Never treat that stale image as a recovery.
-            if decoder.awaitingDesktop, let interruption = sequence.interrupt() {
-                if case .terminated = frames.yield(interruption) { return }
-            }
-            guard let pixel = decoded, !decoder.awaitingDesktop else {
-                // A static screen may send nothing indefinitely. Only start
-                // counting when complete picture boundaries keep arriving.
-                if bytes[1] & 128 != 0 {
-                    incomplete += 1
-                    if incomplete >= (tiled ? 1200 : 300) { return }
-                }
-                continue
-            }
-            let coded = CVPixelBufferGetHeight(pixel)
-            guard CVPixelBufferGetWidth(pixel) == width,
-                  coded == height || (height == 1080 && coded == 1088) else { return }
-            guard publish(pixel) else { return }
+            continue
+        case let .clipboard(generation, text):
+            clipboard(generation, text)
+            continue
+        case let .video(packet):
+            guard packet.count >= 12 else { return }
+            bytes = packet
         }
-    } catch { return }
+        let decoded = try? decoder.decode(authenticatedRTP: bytes)
+        if let request = decoder.pictureLossRequest() { feedback(request) }
+        // The decoder may also return the previous desktop on a strip
+        // boundary. Never treat that stale image as a recovery.
+        if decoder.awaitingDesktop, let interruption = sequence.interrupt() {
+            if case .terminated = frames.yield(interruption) { return }
+        }
+        guard let pixel = decoded, !decoder.awaitingDesktop else {
+            // A static screen may send nothing indefinitely. Only start
+            // counting when complete picture boundaries keep arriving.
+            if bytes[1] & 128 != 0 {
+                incomplete += 1
+                if incomplete >= (tiled ? 1200 : 300) { return }
+            }
+            continue
+        }
+        let coded = CVPixelBufferGetHeight(pixel)
+        guard CVPixelBufferGetWidth(pixel) == width,
+              coded == height || (height == 1080 && coded == 1088) else { return }
+        guard publish(pixel) else { return }
+    }
 }
 
 @MainActor
@@ -221,8 +187,7 @@ private final class HighPerformancePlayer {
     var visible = false
     var failure = false
     var interrupted = false
-    private var child: Process?
-    private var writer: FileHandle?
+    private var session: HpSession?
     var canControl = false
     var controlling = false
     private(set) var controlSuspended = false
@@ -232,7 +197,6 @@ private final class HighPerformancePlayer {
     private var clipboard = HPClipboard()
     private var clipboardTask: Task<Void, Never>?
     var sharing: Bool { clipboard.enabled }
-    private(set) var supportsClipboard = false
 
     private var foregroundControl: Bool {
         visible && controlling && !interrupted && surface?.window?.isKeyWindow == true && NSApp.isActive
@@ -252,7 +216,7 @@ private final class HighPerformancePlayer {
             write(clipboard.disable())
             return
         }
-        guard supportsClipboard, foregroundControl else { return }
+        guard foregroundControl else { return }
         // Never offer the pre-existing pasteboard automatically.
         write(clipboard.enable(at: NSPasteboard.general.changeCount))
         guard sharing else { return }
@@ -415,68 +379,40 @@ private final class HighPerformancePlayer {
     }
 
     private func write(_ record: Data) {
-        guard let writer, record.count == 8 ||
-            (record.first == 5 && (9...4096).contains(record.count)) else { return }
-        // The main actor is the sole writer. Fail closed on a short nonblocking
-        // write so a partial record can never consume a subsequent key event.
-        let written = record.withUnsafeBytes { Darwin.write(writer.fileDescriptor, $0.baseAddress!, $0.count) }
-        if written != record.count { stop(); failure = true }
+        guard let session else { return }
+        // Never skip a key/button release when the input queue is full.
+        if !session.submit(record: record) { stop(); failure = true }
     }
     private var consumer: Task<Void, Never>?
-    private var reader: Task<Void, Never>?
     private var timer: Task<Void, Never>?
 
     func start(_ target: HighPerformanceTarget, password: String) {
-        guard !running, let probe = HighPerformanceTarget.executable else { failure = true; return }
-        guard ConnectionProfile.validMacHost(target.host), ConnectionProfile.validMacAccount(target.user),
-              HPLaunchRequests.validPassword(password) else { failure = true; return }
-        let process = Process()
-        process.executableURL = probe
-        process.arguments = [target.host, "--lan-account-interactive", target.size]
-        process.environment = ["PATH": "/usr/bin:/bin"]
-        let output = Pipe()
-        process.standardOutput = output
-        let input = Pipe()
-        process.standardInput = input
-        do {
-            let user = Data(target.user.utf8)
-            var record = Data([UInt8(user.count)])
-            record.append(user)
-            record.append(UInt8(password.utf8.count))
-            record.append(contentsOf: password.utf8)
-            defer { record.resetBytes(in: 0..<record.count) }
-            try input.fileHandleForWriting.write(contentsOf: record)
-            let fd = input.fileHandleForWriting.fileDescriptor
-            guard fcntl(fd, F_SETNOSIGPIPE, 1) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
-                failure = true
-                return
-            }
-            try process.run()
-            writer = input.fileHandleForWriting
-            supportsClipboard = probe.lastPathComponent == "scrctl-hp"
-            canControl = true
-        } catch { failure = true; return }
-        child = process
+        guard !running, HighPerformanceTarget.supported, ConnectionProfile.validMacHost(target.host),
+              ConnectionProfile.validMacAccount(target.user), HPLaunchRequests.validPassword(password),
+              let active = try? HpSession.open(host: target.host, size: target.size,
+                                               username: target.user, password: password)
+        else { failure = true; return }
+        session = active
+        canControl = true
         failure = false
         interrupted = false
         controlSuspended = false
         running = true
         let (frames, continuation) = AsyncStream<VideoSequence.Update>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let source = output.fileHandleForReading
-        let feedback: @Sendable (Data) -> Void = { [weak self, weak process] request in
+        let feedback: @Sendable (Data) -> Void = { [weak self, weak active] request in
             Task { @MainActor in
-                guard let self, let process, self.child === process else { return }
+                guard let self, let active, self.session === active else { return }
                 self.write(request)
             }
         }
-        let receive: @Sendable (UInt32, String?) -> Void = { [weak self, weak process] token, text in
+        let receive: @Sendable (UInt32, String?) -> Void = { [weak self, weak active] token, text in
             Task { @MainActor in
-                guard let self, let process, self.child === process else { return }
+                guard let self, let active, self.session === active else { return }
                 self.receiveClipboard(token, text)
             }
         }
-        reader = Task.detached(priority: .userInitiated) {
-            consumeVideo(source, size: target.size, feedback: feedback, clipboard: receive, to: continuation)
+        DispatchQueue(label: "org.scrctl.hp.decode", qos: .userInitiated).async {
+            consumeVideo(active, size: target.size, feedback: feedback, clipboard: receive, to: continuation)
         }
         consumer = Task { [weak self] in
             var lastEpoch: UInt64 = 0
@@ -525,30 +461,16 @@ private final class HighPerformancePlayer {
         clipboardTask?.cancel()
         clipboardTask = nil
         _ = clipboard.disable()
-        supportsClipboard = false
         clearPause()
         clearPresentation()
         recoveredAfter = 0
         consumer?.cancel()
-        reader?.cancel()
         timer?.cancel()
-        let drain = visible && writer != nil
-        try? writer?.close()
-        writer = nil
+        session?.disconnect()
+        session = nil
         canControl = false
         controlling = false
         controlSuspended = false
-        if let child, child.isRunning {
-            if drain {
-                // EOF asks Core to release held keys and drain the RFB writer.
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(2))
-                    if child.isRunning { child.terminate() }
-                }
-            } else { child.terminate() }
-        }
-        child = nil
-        reader = nil
         consumer = nil
         timer = nil
         running = false
@@ -608,8 +530,14 @@ struct MacHighPerformanceWindow: View {
                         }
                     }
                     HPPasswordField(password: $password, submit: connect)
-                    Button("Connect", action: connect).keyboardShortcut(.defaultAction)
-                        .disabled(!HPLaunchRequests.validPassword(password))
+                    HStack {
+                        Button("Cancel", role: .cancel) {
+                            password = ""
+                            dismissWindow()
+                        }.keyboardShortcut(.cancelAction)
+                        Button("Connect", action: connect).keyboardShortcut(.defaultAction)
+                            .disabled(!HPLaunchRequests.validPassword(password))
+                    }
                 }.frame(width: 360).padding()
             }
         }
@@ -627,7 +555,7 @@ struct MacHighPerformanceWindow: View {
                     }
                 }.labelStyle(.titleAndIcon)
             }
-            if player.supportsClipboard && player.controlling && !player.interrupted {
+            if player.controlling && !player.interrupted {
                 Menu {
                     Toggle("Use Shared Clipboard", isOn: Binding(get: { player.sharing }, set: { player.setSharing($0) }))
                     Button("Send Local Clipboard") { player.sendPasteboard(explicit: true) }

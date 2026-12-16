@@ -25,6 +25,8 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
 packages:
+  ScrctlGuiCore:
+    path: ../apple/ScrctlGuiCore
   ScrctlGuiUI:
     path: ../apple/ScrctlGuiUI
   ScrctlGuiClient:
@@ -42,6 +44,8 @@ targets:
       - path: Sources
       - path: Resources
     dependencies:
+      - package: ScrctlGuiCore
+        product: ScrctlGuiCore
       - package: ScrctlGuiUI
         product: ScrctlGuiUI
       - package: ScrctlGuiUI

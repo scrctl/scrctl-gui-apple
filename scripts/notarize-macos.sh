@@ -16,6 +16,7 @@ if [[ -z "$IDENTITY" ]]; then
   exit 1
 fi
 
+WORKSPACE="${WORKSPACE:-$ROOT}"
 DD="$WORKSPACE/var/dd-macos-release"
 APP="$DD/Build/Products/Release/Scrctl.app"
 ZIP="$WORKSPACE/var/ScrctlGui-macos.zip"
@@ -33,6 +34,7 @@ xcodebuild -project ScrctlGui.xcodeproj -scheme ScrctlGui -configuration Release
   OPENSCREENS_BUILD_VERSION="$(git -C "$ROOT" describe --tags --match 'v[0-9]*' --always)" \
   CURRENT_PROJECT_VERSION="$(git -C "$ROOT" rev-list --count HEAD)" build
 
+"$ROOT/scripts/ci/check-mac-hp.sh" "$APP"
 SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
 if [[ -d "$SPARKLE" ]]; then
   for nested in \

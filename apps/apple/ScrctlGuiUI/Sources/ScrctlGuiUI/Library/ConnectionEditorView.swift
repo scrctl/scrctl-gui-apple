@@ -255,7 +255,7 @@ public struct ConnectionEditorView: View {
             )) {
                 Text("VNC").tag(DesktopProtocol.vnc)
                 if allowsMacHighPerformance || draft.usesMacHighPerformance {
-                    Text("Mac High Performance").tag(DesktopProtocol.macHighPerformance)
+                    Text("Mac High Performance (Experimental)").tag(DesktopProtocol.macHighPerformance)
                 }
                 Text("SPICE TLS (Experimental)").tag(DesktopProtocol.spice)
                 Text("Proxmox VE").tag(DesktopProtocol.proxmox)

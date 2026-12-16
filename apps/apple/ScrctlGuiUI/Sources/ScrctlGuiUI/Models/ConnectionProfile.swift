@@ -395,7 +395,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
             let vm = proxmoxVMID.map { " · VM \($0)" } ?? ""
             return "PVE\(vm) · \(host):\(connectionPort)"
         }
-        if usesMacHighPerformance { return String(localized: "Mac High Performance") + " · " + host }
+        if usesMacHighPerformance { return String(localized: "Mac High Performance (Experimental)") + " · " + host }
         if usesSpice { return "SPICE TLS · \(host):\(connectionPort)" }
         return port == 5900 ? host : "\(host):\(port)"
     }
