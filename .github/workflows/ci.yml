@@ -51,12 +51,16 @@ jobs:
         working-directory: vendor/scrctl/core
 
   apple:
-    runs-on: macos-26
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           submodules: true
+      - name: Verify Xcode and iOS device SDK
+        run: python3 scripts/ci/check-ios-sdk.py
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
@@ -65,6 +69,12 @@ jobs:
           workspaces: vendor/scrctl/core
       - name: Build Apple core
         run: ./scripts/build-apple-core.sh
+      - name: Test presentation intervals, receive queue estimates and keyboard typing
+        working-directory: apps/apple/ScrctlGuiUI
+        run: swift test --filter 'FramePresentationMeterTests|TCPReceiveSampleTests|RemoteFrameBatchTests|SpiceConnectionTests|testSpiceMouse|KeyboardTypingTests|testRemoteResolutionRequiresSupportAndStopsOnRefusal'
+      - name: Test keyboard typing over RFB loopback
+        working-directory: apps/apple/ScrctlGuiClient
+        run: swift test --filter 'SpiceClientTests|KeyboardTypingTransportTests'
       - name: Install XcodeGen 2.48.0
         run: |
           # Keep the generator version in sync with the checked-in iOS project.
@@ -79,7 +89,28 @@ jobs:
         working-directory: apps/macos
         run: |
           xcodegen generate
-          xcodebuild -project ScrctlGui.xcodeproj -scheme ScrctlGui -configuration Debug -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/mac-build" CODE_SIGNING_ALLOWED=NO OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
+          tag="$(git describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null || printf 'v0.1.0')"
+          xcodebuild -project ScrctlGui.xcodeproj -scheme ScrctlGui -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" MARKETING_VERSION="${tag#v}" OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
+      - name: Package macOS test build for local use
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/test/')
+        working-directory: apps/macos
+        run: |
+          app=build/Debug/Scrctl.app
+          sparkle="$app/Contents/Frameworks/Sparkle.framework"
+          for component in XPCServices/Downloader.xpc XPCServices/Installer.xpc Updater.app Autoupdate; do
+            codesign --force --sign - "$sparkle/Versions/B/$component"
+          done
+          codesign --force --sign - "$sparkle"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/Scrctl-test.zip"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/test/')
+        with:
+          name: Scrctl-macOS-test
+          path: ${{ runner.temp }}/Scrctl-test.zip
+          retention-days: 2
+          if-no-files-found: error
       - name: Check macOS input and recovery handling offscreen
         run: |
           xcrun swiftc -swift-version 6 -parse-as-library -O scripts/mac-media/InputCheck.swift \
@@ -94,7 +125,7 @@ jobs:
       - name: Collect high performance branch test app
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-high-performance-')
         run: |
-          ditto -c -k --keepParent "$RUNNER_TEMP/mac-build/Build/Products/Debug/Scrctl.app" "$RUNNER_TEMP/viewer.zip"
+          ditto -c -k --keepParent "apps/macos/build/Debug/Scrctl.app" "$RUNNER_TEMP/viewer.zip"
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feat/mac-high-performance-')
         with:
@@ -107,4 +138,39 @@ jobs:
         run: |
           xcodegen generate
           git diff --exit-code -- ScrctlGui.xcodeproj
-          xcodebuild -project ScrctlGui.xcodeproj -target ScrctlGui -configuration Debug -sdk iphoneos -arch arm64 CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
+          xcodebuild -project ScrctlGui.xcodeproj -scheme ScrctlGui -configuration Debug -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO SYMROOT="$PWD/build" OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
+          python3 ../../scripts/ci/check-ios-sdk.py build/Debug-iphoneos/Scrctl.app
+      - name: Package unsigned iOS test build for development signing
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/test/')
+        working-directory: apps/ios
+        run: |
+          app=build/Debug-iphoneos/Scrctl.app
+          test ! -e "$app/embedded.mobileprovision"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/Scrctl-iOS-test.zip"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/test/')
+        with:
+          name: Scrctl-iOS-test
+          path: ${{ runner.temp }}/Scrctl-iOS-test.zip
+          if-no-files-found: error
+          retention-days: 1
+      - name: Package unsigned iOS device build
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        working-directory: apps/ios
+        run: |
+          xcodebuild -project ScrctlGui.xcodeproj -scheme ScrctlGui \
+            -configuration Release -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO SYMROOT="$PWD/build" \
+            OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" \
+            CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
+          app=build/Release-iphoneos/Scrctl.app
+          python3 ../../scripts/ci/check-ios-sdk.py "$app"
+          test ! -e "$app/embedded.mobileprovision"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/Scrctl-unsigned.zip"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        with:
+          name: Scrctl-iOS-unsigned
+          path: ${{ runner.temp }}/Scrctl-unsigned.zip
+          if-no-files-found: error
+          retention-days: 1

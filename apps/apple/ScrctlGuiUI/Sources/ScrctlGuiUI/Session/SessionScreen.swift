@@ -25,6 +25,7 @@ public struct SessionScreen: View {
     @State private var presentedChallenge: RemoteFailureKind?
     @State private var isDropTargeted = false
     @State private var showingUploadPicker = false
+    @State private var spiceUploadContext: UUID?
     @State private var showingDownloadDialog = false
     @State private var downloadPath = ""
     @State private var appliedChromeDefault = false
@@ -34,6 +35,8 @@ public struct SessionScreen: View {
     @State private var toolbarSize: CGSize = .zero
     @State private var isFullscreen = false
     @State private var showsDiagnostics = false
+    @State private var detailedDiagnostics = false
+    @State private var diagnosticsPosition: DiagnosticsPanelLayout.Position = .automatic
 
     #if os(macOS)
     @FocusState private var keyboardFocused: Bool
@@ -118,14 +121,30 @@ public struct SessionScreen: View {
             }
         }
         .background(Theme.Colors.canvas)
-        #if os(iOS)
         .overlay(alignment: .topLeading) {
             if showsDiagnostics, let session = model.diagnosticsSession, model.state.isConnected {
-                SessionDiagnosticsPanel(session: session, renderer: model.renderer)
+                #if os(iOS)
+                GeometryReader { proxy in
+                    DiagnosticsPanelLayout(
+                        image: model.displayedImageRect(in: proxy.size), position: diagnosticsPosition
+                    ) {
+                        SessionDiagnosticsPanel(
+                            session: session, renderer: model.renderer,
+                            mode: model.frameUpdateMode, detailed: detailedDiagnostics
+                        )
+                        .padding(8)
+                    }
+                }
+                .padding(toolbarInsets)
+                .allowsHitTesting(false)
+                #else
+                SessionDiagnosticsPanel(session: session, renderer: model.renderer, mode: model.frameUpdateMode)
                     .padding(8)
                     .allowsHitTesting(false)
+                #endif
             }
         }
+        #if os(iOS)
         .statusBarHidden(isFullscreen && model.state.isConnected)
         .modifier(SessionExternalDisplay(model: model))
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
@@ -148,7 +167,7 @@ public struct SessionScreen: View {
             isDropTargeted = targeted
         }
         #endif
-        .task(id: scenePhase == .active && model.sharedClipboard && model.state.isConnected && !model.isObserving) {
+        .task(id: scenePhase == .active && model.shouldWatchClipboard) {
             if scenePhase == .active { await model.watchLocalClipboard() }
         }
         .onAppear {
@@ -182,8 +201,8 @@ public struct SessionScreen: View {
         )) {
             if let challenge = presentedChallenge {
                 CredentialPrompt(
-                    endpoint: model.profile.endpoint, challenge: challenge,
-                    isConnecting: model.credentialChallenge == nil,
+                    endpoint: model.profile.endpoint, challenge: challenge, isSpice: model.profile.usesSpice,
+                    isProxmox: model.profile.usesProxmox, isConnecting: model.credentialChallenge == nil,
                     isAwaitingMacPermission: model.isAwaitingMacPermission,
                     username: model.loginUsername, remember: model.rememberLogin,
                     onConnect: model.submitCredentials,
@@ -208,11 +227,27 @@ public struct SessionScreen: View {
         } message: { request in
             Text(request.message)
         }
+        .sheet(item: Binding(
+            get: { model.typingPreview },
+            set: { if $0 == nil { model.cancelKeyboardTyping() } }
+        )) { preview in
+            KeyboardTypingSheet(model: model, preview: preview)
+        }
+        #if os(macOS)
+        .modifier(DesktopResolutionPrompt(model: model))
+        #endif
         .sheet(isPresented: $model.showsFileTransfers) {
             SessionFileTransfers(model: model)
         }
-        .fileImporter(isPresented: $showingUploadPicker, allowedContentTypes: [.item], allowsMultipleSelection: true) {
-            if case .success(let urls) = $0 { model.uploadFiles(urls) }
+        .fileImporter(isPresented: $showingUploadPicker, allowedContentTypes: [.item],
+                      allowsMultipleSelection: !model.profile.usesSpice) { result in
+            defer { spiceUploadContext = nil }
+            guard case .success(let urls) = result else { return }
+            if model.profile.usesSpice {
+                model.sendSelectedSpiceFile(urls, context: spiceUploadContext)
+            } else {
+                model.uploadFiles(urls)
+            }
         }
         .alert("Download Remote File", isPresented: $showingDownloadDialog) {
             TextField("/path/on/remote/computer", text: $downloadPath)
@@ -288,6 +323,16 @@ public struct SessionScreen: View {
         GeometryReader { proxy in
             #if os(macOS)
             RemoteMouseSurface(model: model, size: proxy.size, focusKeyboard: focusHardwareKeyboard)
+                .overlay(alignment: .top) {
+                    if model.usesRelativeMouse {
+                        Text(verbatim: model.mouseReleaseHint ?? NSLocalizedString("Click to capture the mouse", comment: "Mouse capture"))
+                            .font(.callout)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(.regularMaterial, in: Capsule())
+                            .padding(.top, 10)
+                            .allowsHitTesting(false)
+                    }
+                }
             #else
             RemoteTouchSurface(
                 onTap: { model.tap(at: $0, in: proxy.size) },
@@ -389,8 +434,10 @@ public struct SessionScreen: View {
         .accessibilityAction(named: "Disconnect") {
             requestClose()
         }
-        .accessibilityAction(named: "Toggle Observe Mode") {
-            model.toggleObserveMode()
+        .accessibilityActions {
+            if model.canToggleObserveMode {
+                Button("Toggle Observe Mode") { model.toggleObserveMode() }
+            }
         }
     }
 
@@ -602,7 +649,10 @@ public struct SessionScreen: View {
             orientation: orientation,
             items: settings.settings.toolbarItems,
             availableLength: availableLength,
-            onUpload: { showingUploadPicker = true },
+            onUpload: {
+                spiceUploadContext = model.spiceUploadContext
+                showingUploadPicker = true
+            },
             onDownload: {
                 downloadPath = ""
                 showingDownloadDialog = true
@@ -612,7 +662,9 @@ public struct SessionScreen: View {
             isFullscreen: isFullscreen,
             onToggleFullscreen: { isFullscreen.toggle() },
             showsDiagnostics: showsDiagnostics,
-            onToggleDiagnostics: { showsDiagnostics.toggle() }
+            onToggleDiagnostics: { showsDiagnostics.toggle() },
+            detailedDiagnostics: $detailedDiagnostics,
+            diagnosticsPosition: $diagnosticsPosition
         )
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
             guard toolbarSize != size else { return }
@@ -701,7 +753,7 @@ public struct SessionScreen: View {
                         .buttonStyle(.bordered)
                 }
                 HStack(spacing: 10) {
-                    if !model.needsMacSessionChoice {
+                    if model.canReconnect {
                         Button("Reconnect") { model.reconnect() }
                             .buttonStyle(.borderedProminent)
                     }
@@ -785,6 +837,9 @@ public struct SessionScreen: View {
 
     private func uploadStatusText(_ name: String) -> String {
         if let fraction = model.uploadFraction {
+            if model.sendingSpiceFile && fraction >= 1 {
+                return NSLocalizedString("Waiting for guest confirmation…", comment: "SPICE file transfer")
+            }
             return String(
                 format: NSLocalizedString("Sending %@… %lld%%", comment: "Upload progress"),
                 name,
@@ -851,7 +906,7 @@ public struct SessionScreen: View {
 
     #if os(macOS)
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
-        guard model.state.isConnected, model.supportsFileUpload, !model.isObserving else { return false }
+        guard !model.profile.usesSpice, model.state.isConnected, model.supportsFileUpload, !model.isObserving else { return false }
         let fileProviders = providers.filter {
             $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
         }
@@ -893,7 +948,7 @@ public struct SessionScreen: View {
     }
     #else
     private func handleDrop(urls: [URL]) -> Bool {
-        guard model.state.isConnected, model.supportsFileUpload, !model.isObserving, !urls.isEmpty else { return false }
+        guard !model.profile.usesSpice, model.state.isConnected, model.supportsFileUpload, !model.isObserving, !urls.isEmpty else { return false }
         model.uploadFiles(urls)
         return true
     }

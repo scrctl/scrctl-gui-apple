@@ -85,6 +85,64 @@ final class SessionDisplayTests: XCTestCase {
         XCTAssertEqual(requestedQuality, .high)
     }
 
+    func testRemoteResolutionRequiresSupportAndStopsOnRefusal() async {
+        let transport = DisplayTestTransport()
+        let model = SessionViewModel(profile: ConnectionProfile(), service: DisplayTestService(transport: transport))
+        XCTAssertEqual(model.resolutionBlock, .offline)
+        model.start()
+        defer { model.stop() }
+        transport.emit(.state(.connected))
+        transport.emit(.framebufferSize(width: 1600, height: 1200))
+        await waitUntil { model.state.isConnected && model.serverSize != nil }
+        XCTAssertEqual(model.resolutionBlock, .unknown)
+        let first = RemoteDisplay(id: 1, name: "First", width: 800, height: 1200)
+        let second = RemoteDisplay(id: 2, name: "Second", width: 800, height: 1200)
+        transport.emit(.displays([first, second]))
+        await waitUntil { model.displays.count == 2 }
+        XCTAssertEqual(model.resolutionBlock, .multiple)
+        transport.emit(.displays([first]))
+        await waitUntil { model.displays.count == 1 }
+        model.resizeDesktop(width: 1280, height: 720)
+        XCTAssertFalse(model.resizingDesktop)
+        transport.emit(.desktopResizeSupport(true))
+        await waitUntil { model.supportsDesktopResize }
+        XCTAssertNil(model.resolutionBlock)
+        model.scheduleViewportUpdate(in: CGSize(width: 800, height: 600), screenPixelWidth: 1600)
+        model.followWindowSize()
+        model.scheduleViewportUpdate(in: CGSize(width: 1000, height: 700), screenPixelWidth: 2000)
+        await waitUntil { !model.followsWindowSize && !model.resizingDesktop }
+        let requests = await transport.resizeRequests
+        XCTAssertEqual(requests, [CGSize(width: 1000, height: 700)])
+        XCTAssertEqual(model.serverSize, CGSize(width: 1600, height: 1200))
+        model.isObserving = true
+        XCTAssertEqual(model.resolutionBlock, .observing)
+        model.followWindowSize()
+        XCTAssertFalse(model.followsWindowSize)
+        XCTAssertFalse(DesktopResolution.valid(8192, 8192))
+        XCTAssertTrue(DesktopResolution.valid(3840, 2160))
+    }
+
+    func testSustainedViewportChangesMakeProgressAndFlushLastPosition() async throws {
+        let transport = DisplayTestTransport()
+        let model = SessionViewModel(profile: ConnectionProfile(), service: DisplayTestService(transport: transport))
+        model.start()
+        defer { model.stop() }
+        transport.emit(.state(.connected))
+        transport.emit(.framebufferSize(width: 1600, height: 1200))
+        await waitUntil { model.state.isConnected && model.serverSize != nil }
+
+        let size = CGSize(width: 400, height: 300)
+        // Keep sending input faster than the old trailing debounce. A stable
+        // endpoint must not be required for the first request.
+        for sample in 0..<20 {
+            model.scheduleViewportUpdate(in: size, screenPixelWidth: CGFloat(800 + sample))
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let duringMotion = await transport.viewport?.pixels
+        XCTAssertNotNil(duringMotion)
+        await waitUntil { await transport.viewport?.pixels == 819 }
+    }
+
     func testProjectionUsesWholeDesktopAndRestoresZoomedSubscription() async {
         let transport = DisplayTestTransport()
         let model = SessionViewModel(profile: ConnectionProfile(name: "Studio", host: "localhost"),
@@ -246,8 +304,15 @@ final class SessionDisplayTests: XCTestCase {
 
         let reloaded = ConnectionStore(fileURL: file, seedDemoData: false)
         let rediscovered = ConnectionProfile(name: "Nearby", host: "nearby.local")
+        XCTAssertEqual(reloaded.cursorMode(for: saved), .touch)
+        XCTAssertEqual(reloaded.cursorMode(for: rediscovered), .trackpad)
+        #if os(macOS)
+        XCTAssertEqual(SessionViewModel(profile: saved, connectionStore: reloaded).cursorMode, .trackpadAndMouse)
+        XCTAssertEqual(SessionViewModel(profile: rediscovered, connectionStore: reloaded).cursorMode, .trackpadAndMouse)
+        #else
         XCTAssertEqual(SessionViewModel(profile: saved, connectionStore: reloaded).cursorMode, .touch)
         XCTAssertEqual(SessionViewModel(profile: rediscovered, connectionStore: reloaded).cursorMode, .trackpad)
+        #endif
         XCTAssertEqual(reloaded.connections.count, 1)
         reloaded.syncDiscovered([DiscoveredComputer(name: "Nearby", host: "NEARBY.local.", port: 5900)])
         let discovered = try? XCTUnwrap(reloaded.connections.first { $0.isDiscovered })
@@ -352,21 +417,21 @@ final class SessionDisplayTests: XCTestCase {
 
         model.jumpPointer(to: CGPoint(x: 0.2, y: 0.25))
         model.scroll(by: CGSize(width: 24, height: -24))
-        await waitUntil { await transport.lastScroll?.y == -1 }
+        await waitUntil { await transport.lastScroll?.y == -10 }
         let standardScroll = await transport.lastScroll
-        XCTAssertEqual(standardScroll?.x, 1)
+        XCTAssertEqual(standardScroll?.x, 10)
 
         model.jumpPointer(to: CGPoint(x: 0.7, y: 0.25))
         model.scroll(by: CGSize(width: 24, height: -24))
-        await waitUntil { await transport.lastScroll?.y == -2 }
+        await waitUntil { await transport.lastScroll?.y == -20 }
         let highResolutionScroll = await transport.lastScroll
-        XCTAssertEqual(highResolutionScroll?.x, 2)
+        XCTAssertEqual(highResolutionScroll?.x, 20)
 
         model.selectDisplay(standard.id)
         await waitUntil { model.selectedDisplayID == standard.id }
         // The selected display wins even if the previous cursor lies on the 4K monitor.
         model.scroll(by: CGSize(width: 24, height: -24))
-        await waitUntil { await transport.lastScroll?.y == -1 }
+        await waitUntil { await transport.lastScroll?.y == -10 }
     }
 
     func testAppleTouchScrollUsesPrimaryForOverlappingDisplaysAndGaps() async {
@@ -384,11 +449,11 @@ final class SessionDisplayTests: XCTestCase {
 
         model.jumpPointer(to: CGPoint(x: 0.1, y: 0.1))
         model.scroll(by: CGSize(width: 0, height: 24))
-        await waitUntil { await transport.lastScroll?.y == 2 }
+        await waitUntil { await transport.lastScroll?.y == 20 }
 
         model.jumpPointer(to: CGPoint(x: 0.9, y: 0.9))
         model.scroll(by: CGSize(width: 0, height: -24))
-        await waitUntil { await transport.lastScroll?.y == -2 }
+        await waitUntil { await transport.lastScroll?.y == -20 }
     }
 
     func testAppleTouchScrollFallsBackToFramebufferAndCapsGain() async {
@@ -405,7 +470,7 @@ final class SessionDisplayTests: XCTestCase {
         transport.emit(.serverFeatures(appleRemote: true, fileUpload: false, fileDownload: false))
         await waitUntil { model.isAppleRemote }
         model.scroll(by: CGSize(width: 0, height: 24))
-        await waitUntil { await transport.lastScroll?.y == 4 }
+        await waitUntil { await transport.lastScroll?.y == 24 }
     }
 
     private func waitUntil(_ condition: () async -> Bool, line: UInt = #line) async {
@@ -461,6 +526,12 @@ actor DisplayTestTransport: RemoteSessionProtocol {
     private(set) var viewport: (rect: CGRect?, pixels: Int)?
     func setViewport(_ normalizedRect: CGRect?, screenPixelWidth: Int) async {
         viewport = (normalizedRect, screenPixelWidth)
+    }
+
+    private(set) var resizeRequests: [CGSize] = []
+    func setDesktopSize(width: UInt16, height: UInt16) async throws -> Bool {
+        resizeRequests.append(CGSize(width: Int(width), height: Int(height)))
+        return false
     }
 
     func selectDisplay(_ id: Int?) async throws { selections.append(id) }

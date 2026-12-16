@@ -27,7 +27,10 @@ let package = Package(
         ),
         .testTarget(
             name: "ScrctlGuiUITests",
-            dependencies: ["ScrctlGuiUI"]
+            dependencies: [
+                "ScrctlGuiUI",
+                .product(name: "ScrctlGuiCore", package: "ScrctlGuiCore"),
+            ]
         )
     ],
     swiftLanguageModes: [.v6]

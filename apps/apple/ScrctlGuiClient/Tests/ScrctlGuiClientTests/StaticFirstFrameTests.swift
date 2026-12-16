@@ -29,7 +29,7 @@ final class StaticFirstFrameTests: XCTestCase {
         ]
         for (attempt, (metadata, firstRectangle, pixels)) in scenarios.enumerated() {
             if attempt == 0 { model.start() } else { model.reconnect() }
-            let peer = try await Task.detached { try Self.acceptAppleClient(listener) }.value
+            let peer = try await Task.detached { try StaticFirstFrameTests.acceptAppleClient(listener) }.value
             try await Self.expectRequest(peer, incremental: false)
             for rectangles in metadata {
                 try peer.write(contentsOf: Self.update(rectangles))
@@ -70,7 +70,7 @@ final class StaticFirstFrameTests: XCTestCase {
         defer { model.stop() }
 
         model.start()
-        let peer = try await Task.detached { try Self.acceptAppleClient(listener, side: 240) }.value
+        let peer = try await Task.detached { try StaticFirstFrameTests.acceptAppleClient(listener, side: 240) }.value
         defer { try? peer.close() }
         try await Self.expectRequest(peer, incremental: false, side: 240)
         let initial = Self.update([Self.rawRectangle(width: 240, height: 240, pixels: Data(repeating: 255, count: 240 * 240 * 4))])
@@ -87,6 +87,11 @@ final class StaticFirstFrameTests: XCTestCase {
         // Zooming a stationary desktop immediately copies the cached pixels.
         try await wait { model.viewport != nil && model.receivedFrames == 2 }
         let viewport = try XCTUnwrap(model.viewport)
+        let subscription = try await Task.detached { try peer.readExactly(26) }.value
+        XCTAssertEqual(Array(subscription), [
+            3, 0, 0, 64, 0, 64, 0, 112, 0, 112,
+            9, 0, 0, 1, 0, 0, 0, 0, 0, 64, 0, 64, 0, 112, 0, 112
+        ])
         XCTAssertLessThan(viewport.width, 240, "Keep the local zoom crop")
         XCTAssertEqual(viewport.scale, 1)
         let baseline = try XCTUnwrap(model.renderer.snapshot())
@@ -115,7 +120,7 @@ final class StaticFirstFrameTests: XCTestCase {
         let connection = Task {
             try await session.connect(profile: profile, password: nil, macSessionChoice: nil)
         }
-        let peer = try await Task.detached { try Self.acceptAppleClient(listener, side: 240) }.value
+        let peer = try await Task.detached { try StaticFirstFrameTests.acceptAppleClient(listener, side: 240) }.value
         defer { try? peer.close() }
         try await connection.value
         try await Self.expectRequest(peer, incremental: false, side: 240)
@@ -133,7 +138,7 @@ final class StaticFirstFrameTests: XCTestCase {
 
         func expectPacket(_ expected: [UInt8]) async throws {
             let data = try await Task.detached { try peer.readExactly(expected.count) }.value
-            XCTAssertEqual(data, Data(expected))
+            XCTAssertEqual(Array(data), expected)
         }
 
         try await session.selectDisplay(1)
@@ -141,6 +146,11 @@ final class StaticFirstFrameTests: XCTestCase {
         try await expectPacket([3, 0, 0, 0, 0, 0, 0, 80, 0, 100])
 
         await session.setViewport(CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5), screenPixelWidth: 180)
+
+        // The still-visible old viewport exceeds display 1, so the full
+        // rebased display stays selected. Now zoom entirely inside it.
+        await session.setViewport(CGRect(x: 0.125, y: 0.125, width: 0.125, height: 0.125), screenPixelWidth: 180)
+        try await expectPacket([3, 0, 0, 16, 0, 16, 0, 64, 0, 64])
 
         try await session.selectDisplay(2)
         try await expectPacket([13, 0, 0, 0, 0, 0, 0, 2])
@@ -150,6 +160,16 @@ final class StaticFirstFrameTests: XCTestCase {
 
         try await session.selectDisplay(nil)
         try await expectPacket([13, 1, 0, 0, 255, 255, 255, 255])
+        try await Self.expectRequest(peer, incremental: false, side: 240)
+
+        let zoom = CGRect(x: 0.375, y: 0.375, width: 0.25, height: 0.25)
+        let crop: [UInt8] = [3, 0, 0, 64, 0, 64, 0, 112, 0, 112]
+        await session.setViewport(zoom, screenPixelWidth: 180)
+        try await expectPacket(crop)
+        await session.setViewport(zoom.offsetBy(dx: 0.01, dy: 0), screenPixelWidth: 180)
+        try await session.requestRefresh()
+        try await expectPacket(crop)
+        await session.setViewport(nil, screenPixelWidth: 180)
         try await Self.expectRequest(peer, incremental: false, side: 240)
     }
 

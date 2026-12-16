@@ -659,6 +659,13 @@ public protocol ConnectionAttemptProtocol: AnyObject, Sendable {
 
     func connect(config: SessionConfig, target: MacSessionTarget?) async throws  -> RemoteSession
 
+    /**
+     * Experimental SPICE 2.2. All channels require verified TLS.
+     */
+    func connectSpice(host: String, port: UInt16, ticket: String, caPem: String?, viewOnly: Bool) async throws  -> RemoteSession
+
+    func connectSpiceFile(file: SpiceViewerFile, viewOnly: Bool) async throws  -> RemoteSession
+
 }
 /**
  * Cancels the transport even before authentication yields a RemoteSession.
@@ -777,6 +784,41 @@ open func connect(config: SessionConfig, target: MacSessionTarget?)async throws 
         )
 }
 
+    /**
+     * Experimental SPICE 2.2. All channels require verified TLS.
+     */
+open func connectSpice(host: String, port: UInt16, ticket: String, caPem: String?, viewOnly: Bool)async throws  -> RemoteSession  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_connectionattempt_connect_spice(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(host),FfiConverterUInt16.lower(port),FfiConverterString.lower(ticket),FfiConverterOptionString.lower(caPem),FfiConverterBool.lower(viewOnly)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_u64,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_u64,
+            freeFunc: ffi_rfb_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeRemoteSession_lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
+open func connectSpiceFile(file: SpiceViewerFile, viewOnly: Bool)async throws  -> RemoteSession  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_connectionattempt_connect_spice_file(
+                        self.uniffiCloneHandle(),FfiConverterTypeSpiceViewerFile_lower(file),FfiConverterBool.lower(viewOnly)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_u64,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_u64,
+            freeFunc: ffi_rfb_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeRemoteSession_lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
 
 
 }
@@ -827,6 +869,148 @@ public func FfiConverterTypeConnectionAttempt_lower(_ value: ConnectionAttempt) 
 
 
 
+public protocol ProxmoxClientProtocol: AnyObject, Sendable {
+
+    func machines() async throws  -> [ProxmoxMachine]
+
+    func openConsole(vmId: UInt32) async throws  -> SpiceViewerFile
+
+}
+open class ProxmoxClient: ProxmoxClientProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_rfb_ffi_fn_clone_proxmoxclient(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_rfb_ffi_fn_free_proxmoxclient(handle, $0) }
+    }
+
+
+
+
+open func machines()async throws  -> [ProxmoxMachine]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_proxmoxclient_machines(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_rfb_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeProxmoxMachine.lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
+open func openConsole(vmId: UInt32)async throws  -> SpiceViewerFile  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_proxmoxclient_open_console(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(vmId)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_u64,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_u64,
+            freeFunc: ffi_rfb_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeSpiceViewerFile_lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProxmoxClient: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = ProxmoxClient
+
+    public static func lift(_ handle: UInt64) throws -> ProxmoxClient {
+        return ProxmoxClient(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: ProxmoxClient) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProxmoxClient {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ProxmoxClient, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProxmoxClient_lift(_ handle: UInt64) throws -> ProxmoxClient {
+    return try FfiConverterTypeProxmoxClient.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProxmoxClient_lower(_ value: ProxmoxClient) -> UInt64 {
+    return FfiConverterTypeProxmoxClient.lower(value)
+}
+
+
+
+
+
+
 public protocol RemoteSessionProtocol: AnyObject, Sendable {
     
     /**
@@ -841,6 +1025,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
      */
     func beginDragOut(handle: UInt32?) async throws  -> UInt32
     
+    func cancelSpiceUpload(id: UInt32) async throws
+
     func cancelTransfer(handle: UInt32) async throws 
     
     /**
@@ -855,7 +1041,16 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     
     func disconnect() async 
     
+    func enableSpiceAudio(enabled: Bool) async throws
+
+    func finishSpiceUpload(id: UInt32) async throws
+
     func frameDiagnostics()  -> FrameDiagnostics?
+
+    /**
+     * Copies a sampled BGRA region, serializing the pixels in bulk for display.
+     */
+    func framePixelsScaled(rect: Rect, scale: UInt16)  -> Data?
 
     /**
      * Reports whether the session negotiated Apple's RFB 3.889 variant.
@@ -863,6 +1058,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     func isAppleRemote()  -> Bool
 
     func nextEvent() async  -> SessionEvent?
+
+    func nextSpiceAudio() async  -> SpiceAudioPacket?
     
     func nextTransferHandle()  -> UInt32
     
@@ -878,6 +1075,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     
     func requestRefresh() async throws 
     
+    func requestSpiceMouseMode(absolute: Bool) async throws
+
     /**
      * Selects an Apple display by id; `None` shows all displays.
      */
@@ -890,12 +1089,21 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     func sendPointer(mask: UInt8, x: UInt16, y: UInt16) async throws 
     
     func sendScroll(x: UInt16, y: UInt16, stepsX: Int32, stepsY: Int32) async throws 
+
+    func sendSpiceRelative(mask: UInt8, dx: Int32, dy: Int32, wheel: Int32) async throws
     
     func serverName()  -> String
     
     func setAutomaticFrameUpdates() async throws
 
     func setClipboardSharing(enabled: Bool) async throws 
+
+    /**
+     * Consume a one-shot native backend token; zero selects software.
+     */
+    func setDctBackend(token: UInt64)  -> Bool
+
+    func setDesktopSize(width: UInt16, height: UInt16) async throws  -> Bool
 
     func setFrameDiagnosticsEnabled(enabled: Bool)
 
@@ -926,7 +1134,11 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     
     func startDragOut(handle: UInt32) async throws 
     
+    func startSpiceUpload(id: UInt32, name: String, size: UInt64) async throws
+
     func supportsCurtainMode()  -> Bool
+
+    func supportsDesktopResize()  -> Bool
     
     /**
      * Reports whether the Apple server advertised drag-out support.
@@ -938,6 +1150,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
      */
     func supportsFileUpload()  -> Bool
 
+    func supportsSpiceAudio()  -> Bool
+
     func uploadComplete(handle: UInt32) async throws 
     
     func uploadData(handle: UInt32, chunk: Data) async throws 
@@ -947,6 +1161,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     func uploadEntry(handle: UInt32, entry: TransferEntry) async throws 
     
     func uploadSummary(handle: UInt32, totalBytes: UInt64, files: UInt32, directories: UInt32) async throws 
+
+    func writeSpiceUpload(id: UInt32, chunk: Data) async throws
     
 }
 open class RemoteSession: RemoteSessionProtocol, @unchecked Sendable {
@@ -1087,6 +1303,22 @@ open func beginDragOut(handle: UInt32?)async throws  -> UInt32  {
         )
 }
     
+open func cancelSpiceUpload(id: UInt32)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_cancel_spice_upload(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(id)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
 open func cancelTransfer(handle: UInt32)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -1147,11 +1379,57 @@ open func disconnect()async   {
         )
 }
     
+open func enableSpiceAudio(enabled: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_enable_spice_audio(
+                        self.uniffiCloneHandle(),FfiConverterBool.lower(enabled)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
+open func finishSpiceUpload(id: UInt32)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_finish_spice_upload(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(id)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
 open func frameDiagnostics() -> FrameDiagnostics?  {
     return try!  FfiConverterOptionTypeFrameDiagnostics.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_rfb_ffi_fn_method_remotesession_frame_diagnostics(
             self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Copies a sampled BGRA region, serializing the pixels in bulk for display.
+     */
+open func framePixelsScaled(rect: Rect, scale: UInt16) -> Data?  {
+    return try!  FfiConverterOptionData.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_remotesession_frame_pixels_scaled(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeRect_lower(rect),
+        FfiConverterUInt16.lower(scale),uniffiCallStatus
     )
 })
 }
@@ -1180,6 +1458,23 @@ open func nextEvent()async  -> SessionEvent?  {
             completeFunc: ffi_rfb_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_rfb_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterOptionTypeSessionEvent.lift,
+            errorHandler: nil
+
+        )
+}
+
+open func nextSpiceAudio()async  -> SpiceAudioPacket?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_next_spice_audio(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_rfb_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeSpiceAudioPacket.lift,
             errorHandler: nil
             
         )
@@ -1262,6 +1557,22 @@ open func requestRefresh()async throws   {
         )
 }
     
+open func requestSpiceMouseMode(absolute: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_request_spice_mouse_mode(
+                        self.uniffiCloneHandle(),FfiConverterBool.lower(absolute)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
     /**
      * Selects an Apple display by id; `None` shows all displays.
      */
@@ -1344,6 +1655,22 @@ open func sendScroll(x: UInt16, y: UInt16, stepsX: Int32, stepsY: Int32)async th
             errorHandler: FfiConverterTypeSessionFailure_lift
         )
 }
+
+open func sendSpiceRelative(mask: UInt8, dx: Int32, dy: Int32, wheel: Int32)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_send_spice_relative(
+                        self.uniffiCloneHandle(),FfiConverterUInt8.lower(mask),FfiConverterInt32.lower(dx),FfiConverterInt32.lower(dy),FfiConverterInt32.lower(wheel)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
     
 open func serverName() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -1382,6 +1709,35 @@ open func setClipboardSharing(enabled: Bool)async throws   {
             completeFunc: ffi_rfb_ffi_rust_future_complete_void,
             freeFunc: ffi_rfb_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
+    /**
+     * Consume a one-shot native backend token; zero selects software.
+     */
+open func setDctBackend(token: UInt64) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_remotesession_set_dct_backend(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(token),uniffiCallStatus
+    )
+})
+}
+
+open func setDesktopSize(width: UInt16, height: UInt16)async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_set_desktop_size(
+                        self.uniffiCloneHandle(),FfiConverterUInt16.lower(width),FfiConverterUInt16.lower(height)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_i8,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_i8,
+            freeFunc: ffi_rfb_ffi_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
             errorHandler: FfiConverterTypeSessionFailure_lift
         )
 }
@@ -1499,10 +1855,35 @@ open func startDragOut(handle: UInt32)async throws   {
         )
 }
     
+open func startSpiceUpload(id: UInt32, name: String, size: UInt64)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_start_spice_upload(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(id),FfiConverterString.lower(name),FfiConverterUInt64.lower(size)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
 open func supportsCurtainMode() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_rfb_ffi_fn_method_remotesession_supports_curtain_mode(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func supportsDesktopResize() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_remotesession_supports_desktop_resize(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -1527,6 +1908,15 @@ open func supportsFileUpload() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_rfb_ffi_fn_method_remotesession_supports_file_upload(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func supportsSpiceAudio() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_remotesession_supports_spice_audio(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -1611,6 +2001,22 @@ open func uploadSummary(handle: UInt32, totalBytes: UInt64, files: UInt32, direc
             errorHandler: FfiConverterTypeSessionFailure_lift
         )
 }
+
+open func writeSpiceUpload(id: UInt32, chunk: Data)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_write_spice_upload(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(id),FfiConverterData.lower(chunk)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
     
 
     
@@ -1655,6 +2061,160 @@ public func FfiConverterTypeRemoteSession_lift(_ handle: UInt64) throws -> Remot
 #endif
 public func FfiConverterTypeRemoteSession_lower(_ value: RemoteSession) -> UInt64 {
     return FfiConverterTypeRemoteSession.lower(value)
+}
+
+
+
+
+
+
+/**
+ * Parsed once and never serialized to a profile. Only the display address crosses back.
+ */
+public protocol SpiceViewerFileProtocol: AnyObject, Sendable {
+
+    func address()  -> String
+
+    func port()  -> UInt16
+
+    func proxied()  -> Bool
+
+}
+/**
+ * Parsed once and never serialized to a profile. Only the display address crosses back.
+ */
+open class SpiceViewerFile: SpiceViewerFileProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_rfb_ffi_fn_clone_spiceviewerfile(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_rfb_ffi_fn_free_spiceviewerfile(handle, $0) }
+    }
+
+
+public static func parse(contents: Data)throws  -> SpiceViewerFile  {
+    return try  FfiConverterTypeSpiceViewerFile_lift(try rustCallWithError(FfiConverterTypeSessionFailure_lift) {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_constructor_spiceviewerfile_parse(
+        FfiConverterData.lower(contents),uniffiCallStatus
+    )
+})
+}
+
+
+
+open func address() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_spiceviewerfile_address(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func port() -> UInt16  {
+    return try!  FfiConverterUInt16.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_spiceviewerfile_port(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func proxied() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_spiceviewerfile_proxied(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSpiceViewerFile: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = SpiceViewerFile
+
+    public static func lift(_ handle: UInt64) throws -> SpiceViewerFile {
+        return SpiceViewerFile(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: SpiceViewerFile) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SpiceViewerFile {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SpiceViewerFile, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSpiceViewerFile_lift(_ handle: UInt64) throws -> SpiceViewerFile {
+    return try FfiConverterTypeSpiceViewerFile.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSpiceViewerFile_lower(_ value: SpiceViewerFile) -> UInt64 {
+    return FfiConverterTypeSpiceViewerFile.lower(value)
 }
 
 
@@ -1734,13 +2294,23 @@ public struct FrameDiagnostics: Equatable, Hashable {
     public var receivedUpdates: UInt64
     public var publishedUpdates: UInt64
     public var pendingTcpBytes: UInt64?
+    public var receivedBytes: UInt64
+    public var coalescedUpdates: UInt64
+    public var livePauseCount: UInt64
+    public var livePaused: Bool?
+    public var recentPixelEncodings: [String]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(receivedUpdates: UInt64, publishedUpdates: UInt64, pendingTcpBytes: UInt64?) {
+    public init(receivedUpdates: UInt64, publishedUpdates: UInt64, pendingTcpBytes: UInt64?, receivedBytes: UInt64, coalescedUpdates: UInt64, livePauseCount: UInt64, livePaused: Bool?, recentPixelEncodings: [String]) {
         self.receivedUpdates = receivedUpdates
         self.publishedUpdates = publishedUpdates
         self.pendingTcpBytes = pendingTcpBytes
+        self.receivedBytes = receivedBytes
+        self.coalescedUpdates = coalescedUpdates
+        self.livePauseCount = livePauseCount
+        self.livePaused = livePaused
+        self.recentPixelEncodings = recentPixelEncodings
     }
 
 
@@ -1761,7 +2331,12 @@ public struct FfiConverterTypeFrameDiagnostics: FfiConverterRustBuffer {
             try FrameDiagnostics(
                 receivedUpdates: FfiConverterUInt64.read(from: &buf),
                 publishedUpdates: FfiConverterUInt64.read(from: &buf),
-                pendingTcpBytes: FfiConverterOptionUInt64.read(from: &buf)
+                pendingTcpBytes: FfiConverterOptionUInt64.read(from: &buf),
+                receivedBytes: FfiConverterUInt64.read(from: &buf),
+                coalescedUpdates: FfiConverterUInt64.read(from: &buf),
+                livePauseCount: FfiConverterUInt64.read(from: &buf),
+                livePaused: FfiConverterOptionBool.read(from: &buf),
+                recentPixelEncodings: FfiConverterSequenceString.read(from: &buf)
         )
     }
 
@@ -1769,6 +2344,11 @@ public struct FfiConverterTypeFrameDiagnostics: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.receivedUpdates, into: &buf)
         FfiConverterUInt64.write(value.publishedUpdates, into: &buf)
         FfiConverterOptionUInt64.write(value.pendingTcpBytes, into: &buf)
+        FfiConverterUInt64.write(value.receivedBytes, into: &buf)
+        FfiConverterUInt64.write(value.coalescedUpdates, into: &buf)
+        FfiConverterUInt64.write(value.livePauseCount, into: &buf)
+        FfiConverterOptionBool.write(value.livePaused, into: &buf)
+        FfiConverterSequenceString.write(value.recentPixelEncodings, into: &buf)
     }
 }
 
@@ -1911,6 +2491,68 @@ public func FfiConverterTypeOpenVpnProfileSummary_lift(_ buf: RustBuffer) throws
 #endif
 public func FfiConverterTypeOpenVpnProfileSummary_lower(_ value: OpenVpnProfileSummary) -> RustBuffer {
     return FfiConverterTypeOpenVpnProfileSummary.lower(value)
+}
+
+
+public struct ProxmoxMachine: Equatable, Hashable {
+    public var vmId: UInt32
+    public var name: String
+    public var running: Bool
+    public var node: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(vmId: UInt32, name: String, running: Bool, node: String) {
+        self.vmId = vmId
+        self.name = name
+        self.running = running
+        self.node = node
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ProxmoxMachine: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProxmoxMachine: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProxmoxMachine {
+        return
+            try ProxmoxMachine(
+                vmId: FfiConverterUInt32.read(from: &buf),
+                name: FfiConverterString.read(from: &buf),
+                running: FfiConverterBool.read(from: &buf),
+                node: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProxmoxMachine, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.vmId, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterBool.write(value.running, into: &buf)
+        FfiConverterString.write(value.node, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProxmoxMachine_lift(_ buf: RustBuffer) throws -> ProxmoxMachine {
+    return try FfiConverterTypeProxmoxMachine.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProxmoxMachine_lower(_ value: ProxmoxMachine) -> RustBuffer {
+    return FfiConverterTypeProxmoxMachine.lower(value)
 }
 
 
@@ -2235,6 +2877,68 @@ public func FfiConverterTypeSessionSize_lower(_ value: SessionSize) -> RustBuffe
 }
 
 
+public struct SpiceAudioPacket: Equatable, Hashable {
+    public var timeMs: UInt32
+    public var sampleRate: UInt32
+    public var channels: UInt8
+    public var pcm: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(timeMs: UInt32, sampleRate: UInt32, channels: UInt8, pcm: Data) {
+        self.timeMs = timeMs
+        self.sampleRate = sampleRate
+        self.channels = channels
+        self.pcm = pcm
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SpiceAudioPacket: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSpiceAudioPacket: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SpiceAudioPacket {
+        return
+            try SpiceAudioPacket(
+                timeMs: FfiConverterUInt32.read(from: &buf),
+                sampleRate: FfiConverterUInt32.read(from: &buf),
+                channels: FfiConverterUInt8.read(from: &buf),
+                pcm: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SpiceAudioPacket, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.timeMs, into: &buf)
+        FfiConverterUInt32.write(value.sampleRate, into: &buf)
+        FfiConverterUInt8.write(value.channels, into: &buf)
+        FfiConverterData.write(value.pcm, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSpiceAudioPacket_lift(_ buf: RustBuffer) throws -> SpiceAudioPacket {
+    return try FfiConverterTypeSpiceAudioPacket.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSpiceAudioPacket_lower(_ value: SpiceAudioPacket) -> RustBuffer {
+    return FfiConverterTypeSpiceAudioPacket.lower(value)
+}
+
+
 public struct TransferEntry: Equatable, Hashable {
     public var kind: TransferEntryKind
     public var name: String
@@ -2502,6 +3206,10 @@ public enum SessionEvent: Equatable, Hashable {
     )
     case cursor(hotspotX: UInt16, hotspotY: UInt16, width: UInt16, height: UInt16, pixels: Data
     )
+    case spiceAgent(clipboard: Bool, resize: Bool, upload: Bool
+    )
+    case spiceMouseMode(absolute: Bool, canAbsolute: Bool, canRelative: Bool
+    )
     case pointerPosition(x: UInt16, y: UInt16
     )
     case uploadRequest(handle: UInt32, path: String
@@ -2565,25 +3273,31 @@ public struct FfiConverterTypeSessionEvent: FfiConverterRustBuffer {
         case 9: return .cursor(hotspotX: try FfiConverterUInt16.read(from: &buf), hotspotY: try FfiConverterUInt16.read(from: &buf), width: try FfiConverterUInt16.read(from: &buf), height: try FfiConverterUInt16.read(from: &buf), pixels: try FfiConverterData.read(from: &buf)
         )
         
-        case 10: return .pointerPosition(x: try FfiConverterUInt16.read(from: &buf), y: try FfiConverterUInt16.read(from: &buf)
+        case 10: return .spiceAgent(clipboard: try FfiConverterBool.read(from: &buf), resize: try FfiConverterBool.read(from: &buf), upload: try FfiConverterBool.read(from: &buf)
         )
         
-        case 11: return .uploadRequest(handle: try FfiConverterUInt32.read(from: &buf), path: try FfiConverterString.read(from: &buf)
+        case 11: return .spiceMouseMode(absolute: try FfiConverterBool.read(from: &buf), canAbsolute: try FfiConverterBool.read(from: &buf), canRelative: try FfiConverterBool.read(from: &buf)
         )
         
-        case 12: return .dragOutInfo(handle: try FfiConverterUInt32.read(from: &buf), files: try FfiConverterSequenceTypeRemoteFileInfo.read(from: &buf)
+        case 12: return .pointerPosition(x: try FfiConverterUInt16.read(from: &buf), y: try FfiConverterUInt16.read(from: &buf)
         )
         
-        case 13: return .fileTransfer(subtype: try FfiConverterUInt16.read(from: &buf), handle: try FfiConverterUInt32.read(from: &buf), payload: try FfiConverterData.read(from: &buf)
+        case 13: return .uploadRequest(handle: try FfiConverterUInt32.read(from: &buf), path: try FfiConverterString.read(from: &buf)
         )
         
-        case 14: return .downloadProgress(handle: try FfiConverterUInt32.read(from: &buf), name: try FfiConverterOptionString.read(from: &buf), bytes: try FfiConverterUInt64.read(from: &buf), total: try FfiConverterUInt64.read(from: &buf)
+        case 14: return .dragOutInfo(handle: try FfiConverterUInt32.read(from: &buf), files: try FfiConverterSequenceTypeRemoteFileInfo.read(from: &buf)
         )
         
-        case 15: return .downloadComplete(handle: try FfiConverterUInt32.read(from: &buf), files: try FfiConverterUInt32.read(from: &buf), directories: try FfiConverterUInt32.read(from: &buf), bytes: try FfiConverterUInt64.read(from: &buf), error: try FfiConverterOptionString.read(from: &buf)
+        case 15: return .fileTransfer(subtype: try FfiConverterUInt16.read(from: &buf), handle: try FfiConverterUInt32.read(from: &buf), payload: try FfiConverterData.read(from: &buf)
         )
 
-        case 16: return .disconnected(kind: try FfiConverterTypeSessionFailureKind.read(from: &buf), reason: try FfiConverterString.read(from: &buf)
+        case 16: return .downloadProgress(handle: try FfiConverterUInt32.read(from: &buf), name: try FfiConverterOptionString.read(from: &buf), bytes: try FfiConverterUInt64.read(from: &buf), total: try FfiConverterUInt64.read(from: &buf)
+        )
+
+        case 17: return .downloadComplete(handle: try FfiConverterUInt32.read(from: &buf), files: try FfiConverterUInt32.read(from: &buf), directories: try FfiConverterUInt32.read(from: &buf), bytes: try FfiConverterUInt64.read(from: &buf), error: try FfiConverterOptionString.read(from: &buf)
+        )
+
+        case 18: return .disconnected(kind: try FfiConverterTypeSessionFailureKind.read(from: &buf), reason: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -2647,33 +3361,47 @@ public struct FfiConverterTypeSessionEvent: FfiConverterRustBuffer {
             FfiConverterData.write(pixels, into: &buf)
             
         
-        case let .pointerPosition(x,y):
+        case let .spiceAgent(clipboard,resize,upload):
             writeInt(&buf, Int32(10))
+            FfiConverterBool.write(clipboard, into: &buf)
+            FfiConverterBool.write(resize, into: &buf)
+            FfiConverterBool.write(upload, into: &buf)
+
+
+        case let .spiceMouseMode(absolute,canAbsolute,canRelative):
+            writeInt(&buf, Int32(11))
+            FfiConverterBool.write(absolute, into: &buf)
+            FfiConverterBool.write(canAbsolute, into: &buf)
+            FfiConverterBool.write(canRelative, into: &buf)
+
+
+        case let .pointerPosition(x,y):
+            writeInt(&buf, Int32(12))
             FfiConverterUInt16.write(x, into: &buf)
             FfiConverterUInt16.write(y, into: &buf)
             
         
         case let .uploadRequest(handle,path):
-            writeInt(&buf, Int32(11))
+            writeInt(&buf, Int32(13))
             FfiConverterUInt32.write(handle, into: &buf)
             FfiConverterString.write(path, into: &buf)
             
         
         case let .dragOutInfo(handle,files):
-            writeInt(&buf, Int32(12))
+            writeInt(&buf, Int32(14))
             FfiConverterUInt32.write(handle, into: &buf)
             FfiConverterSequenceTypeRemoteFileInfo.write(files, into: &buf)
             
         
         case let .fileTransfer(subtype,handle,payload):
-            writeInt(&buf, Int32(13))
+            writeInt(&buf, Int32(15))
             FfiConverterUInt16.write(subtype, into: &buf)
             FfiConverterUInt32.write(handle, into: &buf)
             FfiConverterData.write(payload, into: &buf)
             
         
         case let .downloadProgress(handle,name,bytes,total):
-            writeInt(&buf, Int32(14))
+            writeInt(&buf, Int32(16))
             FfiConverterUInt32.write(handle, into: &buf)
             FfiConverterOptionString.write(name, into: &buf)
             FfiConverterUInt64.write(bytes, into: &buf)
@@ -2681,7 +3409,7 @@ public struct FfiConverterTypeSessionEvent: FfiConverterRustBuffer {
             
         
         case let .downloadComplete(handle,files,directories,bytes,error):
-            writeInt(&buf, Int32(15))
+            writeInt(&buf, Int32(17))
             FfiConverterUInt32.write(handle, into: &buf)
             FfiConverterUInt32.write(files, into: &buf)
             FfiConverterUInt32.write(directories, into: &buf)
@@ -2690,7 +3418,7 @@ public struct FfiConverterTypeSessionEvent: FfiConverterRustBuffer {
             
         
         case let .disconnected(kind,reason):
-            writeInt(&buf, Int32(16))
+            writeInt(&buf, Int32(18))
             FfiConverterTypeSessionFailureKind.write(kind, into: &buf)
             FfiConverterString.write(reason, into: &buf)
             
@@ -3259,6 +3987,30 @@ fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionBool: FfiConverterRustBuffer {
+    typealias SwiftType = Bool?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterBool.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterBool.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -3347,6 +4099,30 @@ fileprivate struct FfiConverterOptionTypeSessionSize: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeSessionSize.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeSpiceAudioPacket: FfiConverterRustBuffer {
+    typealias SwiftType = SpiceAudioPacket?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeSpiceAudioPacket.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeSpiceAudioPacket.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -3493,6 +4269,31 @@ fileprivate struct FfiConverterSequenceTypeDisplayScreen: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeDisplayScreen.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeProxmoxMachine: FfiConverterRustBuffer {
+    typealias SwiftType = [ProxmoxMachine]
+
+    public static func write(_ value: [ProxmoxMachine], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeProxmoxMachine.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ProxmoxMachine] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ProxmoxMachine]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeProxmoxMachine.read(from: &buf))
         }
         return seq
     }
@@ -3676,6 +4477,34 @@ public func validateOpenvpnProfile(text: String)throws  -> OpenVpnProfileSummary
     )
 })
 }
+public func proxmoxCertificate(host: String, port: UInt16)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_func_proxmox_certificate(FfiConverterString.lower(host),FfiConverterUInt16.lower(port)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_rfb_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+public func proxmoxLogin(host: String, port: UInt16, username: String, password: String, fingerprint: String?)async throws  -> ProxmoxClient  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_func_proxmox_login(FfiConverterString.lower(host),FfiConverterUInt16.lower(port),FfiConverterString.lower(username),FfiConverterString.lower(password),FfiConverterOptionString.lower(fingerprint)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_u64,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_u64,
+            freeFunc: ffi_rfb_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeProxmoxClient_lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
 
 private enum InitializationResult {
     case ok
@@ -3716,16 +4545,31 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_func_validate_openvpn_profile() != 34946) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_func_proxmox_certificate() != 38938) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_func_proxmox_login() != 51994) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_connectionattempt_cancel() != 54453) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_connectionattempt_connect() != 36600) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_connectionattempt_connect_spice() != 38646) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_connectionattempt_connect_spice_file() != 60888) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_remotesession_announce_upload() != 54961) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_begin_drag_out() != 61368) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_cancel_spice_upload() != 50652) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_cancel_transfer() != 22553) {
@@ -3740,13 +4584,25 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_remotesession_disconnect() != 3357) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_enable_spice_audio() != 27185) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_finish_spice_upload() != 22017) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_remotesession_frame_diagnostics() != 62232) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_frame_pixels_scaled() != 27254) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_is_apple_remote() != 7936) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_next_event() != 40415) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_next_spice_audio() != 61156) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_next_transfer_handle() != 13031) {
@@ -3764,6 +4620,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_remotesession_request_refresh() != 18496) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_request_spice_mouse_mode() != 60262) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_remotesession_select_display() != 55335) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3779,6 +4638,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_remotesession_send_scroll() != 30956) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_send_spice_relative() != 2737) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_remotesession_server_name() != 53654) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3786,6 +4648,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_set_clipboard_sharing() != 23849) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_set_dct_backend() != 33640) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_set_desktop_size() != 1021) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_set_frame_diagnostics_enabled() != 51971) {
@@ -3809,13 +4677,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_remotesession_start_drag_out() != 1458) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_start_spice_upload() != 60032) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_remotesession_supports_curtain_mode() != 26734) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_supports_desktop_resize() != 25729) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_supports_file_download() != 2911) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_supports_file_upload() != 49819) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_supports_spice_audio() != 53978) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_upload_complete() != 6976) {
@@ -3831,6 +4708,24 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_upload_summary() != 45751) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_write_spice_upload() != 27436) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_spiceviewerfile_address() != 30167) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_spiceviewerfile_port() != 40571) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_spiceviewerfile_proxied() != 53131) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_proxmoxclient_machines() != 47810) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_proxmoxclient_open_console() != 23415) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_constructor_connectionattempt_new() != 58578) {
@@ -3852,6 +4747,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_constructor_remotesession_connect_requesting_mac_sharing() != 55922) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_constructor_spiceviewerfile_parse() != 51213) {
         return InitializationResult.apiChecksumMismatch
     }
 

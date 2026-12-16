@@ -1,24 +1,140 @@
-#if os(iOS)
 import ScrctlGuiCanvas
 import SwiftUI
+
+struct TCPReceiveSample {
+    let pendingBytes: UInt64?
+    let bytesPerSecond: Double?
+
+    // Time to read this snapshot of the kernel queue at the measured rate,
+    // assuming no new traffic. This does not include decode or display time.
+    var estimatedDrainMilliseconds: Double? {
+        guard let pendingBytes else { return nil }
+        guard pendingBytes > 0 else { return 0 }
+        guard let bytesPerSecond, bytesPerSecond.isFinite, bytesPerSecond > 0 else { return nil }
+        let milliseconds = Double(pendingBytes) * 1_000 / bytesPerSecond
+        return milliseconds.isFinite ? milliseconds.rounded(.up) : nil
+    }
+}
+
+enum DiagnosticsUpdateState: Equatable {
+    case draining, live, onDemand, unknown
+
+    init(mode: FrameUpdateMode?, livePaused: Bool?) {
+        if let livePaused {
+            self = livePaused ? .draining : .live
+            return
+        }
+        switch mode {
+        case .live: self = .live
+        case .onDemand: self = .onDemand
+        case nil: self = .unknown
+        }
+    }
+
+    var label: LocalizedStringKey {
+        switch self {
+        case .draining: "Push paused · draining backlog"
+        case .live: "Live Streaming"
+        case .onDemand: "On-Demand Frames"
+        case .unknown: "Unknown"
+        }
+    }
+}
+
+/// Use the same toolbar-free coordinate space as the mobile canvas. Measure the
+/// panel in place so changing detail or zoom never restarts its sampling task.
+struct DiagnosticsPanelLayout: Layout {
+    enum Position: Hashable, Sendable {
+        case automatic, topLeft, topRight, bottomLeft, bottomRight
+    }
+
+    let image: CGRect?
+    var position: Position = .automatic
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let panel = subviews.first else { return }
+        let available = ProposedViewSize(bounds.size)
+        let offset = Self.origin(
+            panel: panel.sizeThatFits(available), in: bounds.size, image: image, position: position
+        )
+        panel.place(at: CGPoint(x: bounds.minX + offset.x, y: bounds.minY + offset.y),
+                    anchor: .topLeading, proposal: available)
+    }
+
+    nonisolated static func origin(
+        panel: CGSize, in area: CGSize, image: CGRect?, position: Position = .automatic
+    ) -> CGPoint {
+        let right = max(0, area.width - panel.width)
+        let bottom = max(0, area.height - panel.height)
+        switch position {
+        case .topLeft: return .zero
+        case .topRight: return CGPoint(x: right, y: 0)
+        case .bottomLeft: return CGPoint(x: 0, y: bottom)
+        case .bottomRight: return CGPoint(x: right, y: bottom)
+        case .automatic: break
+        }
+        guard let image else { return .zero }
+        var best = CGPoint.zero
+        var smallest = CGFloat.infinity
+        for point in [CGPoint.zero, CGPoint(x: right, y: 0),
+                      CGPoint(x: 0, y: bottom), CGPoint(x: right, y: bottom)] {
+            let overlap = CGRect(origin: point, size: panel).intersection(image)
+            if overlap.isEmpty { return point }
+            let area = overlap.width * overlap.height
+            if area < smallest {
+                best = point
+                smallest = area
+            }
+        }
+        return best
+    }
+}
 
 struct SessionDiagnosticsPanel: View {
     let session: any RemoteSessionProtocol
     let renderer: RemoteCanvasRenderer
+    let mode: FrameUpdateMode?
+    var detailed = true
 
     @State private var received: Double?
     @State private var published: Double?
     @State private var presented: Double?
-    @State private var pendingBytes: UInt64?
+    @State private var intervals: PresentationIntervals?
+    @State private var replaced: Double?
+    @State private var tcp: TCPReceiveSample?
+    @State private var coalesced: Double?
+    @State private var snapshot: FrameDiagnosticsSnapshot?
 
     var body: some View {
+        let status = DiagnosticsUpdateState(mode: mode, livePaused: snapshot?.livePaused)
         VStack(alignment: .leading, spacing: 3) {
-            Text("Debug information").font(.caption.weight(.semibold))
-            row("Received RFB updates/s", value: rate(received))
-            row("Core updates published/s", value: rate(published))
-            row("Distinct frames presented/s", value: rate(presented))
-            row("Receive queue (TCP)", value: pendingBytes.map { "\($0.formatted()) B" })
-            row("Updates replaced before presentation/s", value: nil)
+            HStack(spacing: 8) {
+                Text("Debug information")
+                Text(status.label).foregroundStyle(status == .draining ? Color.accentColor : Color.primary)
+            }
+            .font(.caption.weight(.semibold))
+            row("Receive queue (TCP)", value: tcp?.pendingBytes.map { byteSize(Double($0)) })
+            row("Estimated TCP drain (ms)", value: tcp?.estimatedDrainMilliseconds?.formatted())
+            row("Max frame gap (≤500 ms)", value: intervals?.maximumMilliseconds.map {
+                "\($0.formatted(.number.precision(.fractionLength(0...1)))) ms"
+            })
+            row("Frame gaps (100, 500] ms", value: intervals?.longCount.formatted())
+            row("Screen changes/s (not source FPS)", value: rate(presented))
+            if detailed {
+                row("Push pauses this connection", value: snapshot?.livePauseCount.formatted())
+                row("Receive speed", value: tcp?.bytesPerSecond.map { "\(byteSize($0))/s" })
+                row("Pixel encodings (last 1 s)", value: (snapshot?.recentPixelEncodings).map {
+                    $0.isEmpty ? String(localized: "No pixel updates") : $0.joined(separator: ", ")
+                })
+                row("Received RFB updates/s", value: rate(received))
+                row("Core updates published/s", value: rate(published))
+                row("Core updates coalesced/s", value: rate(coalesced))
+                row("Updates replaced before presentation/s", value: rate(replaced))
+            }
         }
         .font(.caption2.monospacedDigit())
         .padding(.horizontal, 10)
@@ -38,17 +154,31 @@ struct SessionDiagnosticsPanel: View {
         value?.formatted(.number.precision(.fractionLength(0...1)))
     }
 
+    private func byteSize(_ bytes: Double) -> String {
+        let (size, unit): (Double, String) = switch bytes {
+        case 1_000_000_000...: (bytes / 1_000_000_000, "GB")
+        case 1_000_000...: (bytes / 1_000_000, "MB")
+        case 1_000...: (bytes / 1_000, "KB")
+        default: (bytes, "B")
+        }
+        return "\(size.formatted(.number.precision(.fractionLength(0...1)))) \(unit)"
+    }
+
     private func sample() async {
-        renderer.enableFrameDiagnostics(true)
+        let diagnosticsID = renderer.startFrameDiagnostics()
         await session.setFrameDiagnosticsEnabled(true)
         let clock = ContinuousClock()
-        var previousTime = clock.now
         var previous = await session.frameDiagnostics()
+        var previousTime = clock.now
+        snapshot = previous
+        tcp = TCPReceiveSample(pendingBytes: previous?.pendingTcpBytes, bytesPerSecond: nil)
         var previousPresented = renderer.distinctPresentedUpdates
+        var previousReplaced = renderer.replacedFrameUpdates
         while !Task.isCancelled {
             do { try await clock.sleep(for: .seconds(1)) } catch { break }
             let current = await session.frameDiagnostics()
             let currentPresented = renderer.distinctPresentedUpdates
+            let currentReplaced = renderer.replacedFrameUpdates
             let time = clock.now
             let elapsed = (time - previousTime).components
             let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
@@ -59,13 +189,21 @@ struct SessionDiagnosticsPanel: View {
             received = perSecond(current?.received, previous?.received)
             published = perSecond(current?.published, previous?.published)
             presented = perSecond(currentPresented, previousPresented)
-            pendingBytes = current?.pendingTcpBytes
+            intervals = renderer.takePresentationIntervals()
+            replaced = perSecond(currentReplaced, previousReplaced)
+            coalesced = perSecond(current?.coalescedUpdates, previous?.coalescedUpdates)
+            snapshot = current
+            tcp = TCPReceiveSample(
+                pendingBytes: current?.pendingTcpBytes,
+                bytesPerSecond: perSecond(current?.receivedBytes, previous?.receivedBytes)
+            )
             previous = current
             previousPresented = currentPresented
+            previousReplaced = currentReplaced
             previousTime = time
         }
-        renderer.enableFrameDiagnostics(false)
-        await session.setFrameDiagnosticsEnabled(false)
+        if renderer.stopFrameDiagnostics(diagnosticsID) {
+            await session.setFrameDiagnosticsEnabled(false)
+        }
     }
 }
-#endif

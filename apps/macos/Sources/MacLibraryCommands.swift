@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LibraryCommands {
     let quickConnect: @MainActor () -> Void
+    let openViewer: @MainActor () -> Void
 }
 
 private struct LibraryCommandsKey: FocusedValueKey {
@@ -20,6 +21,9 @@ struct LibraryMenuCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
+            Button("Open SPICE File…") { library?.openViewer() }
+                .keyboardShortcut("o", modifiers: .command)
+                .disabled(library == nil)
             Button("Quick Connect…") {
                 library?.quickConnect()
             }

@@ -18,6 +18,7 @@ struct OpenScreensIOSApp: App {
     var body: some Scene {
         WindowGroup {
             IOSRootView()
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                 .appLockLifecycle()
                 .nearbyDiscoveryLifecycle()
                 .environment(connections)
@@ -28,6 +29,7 @@ struct OpenScreensIOSApp: App {
                 .preferredColorScheme(settings.settings.appearance.colorScheme)
                 .tint(Theme.Colors.accent)
         }
+        .handlesExternalEvents(matching: ["*"])
 
         WindowGroup(
             NSLocalizedString("Session", comment: "Session window title"),

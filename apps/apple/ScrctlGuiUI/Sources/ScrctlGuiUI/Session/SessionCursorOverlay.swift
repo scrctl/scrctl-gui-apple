@@ -17,7 +17,7 @@ struct SessionCursorOverlay: View {
     var body: some View {
         GeometryReader { proxy in
             #if os(iOS)
-            if model.state.isConnected, !model.isObserving,
+            if model.state.isConnected, !model.isObserving || model.profile.usesSpice,
                let rect = imageRect(proxy.size),
                let image = model.remoteCursorImage, let shape = model.remoteCursorShape {
                 let x = rect.minX + model.remoteCursor.x * rect.width

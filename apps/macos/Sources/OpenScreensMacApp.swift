@@ -22,6 +22,7 @@ struct OpenScreensMacApp: App {
     var body: some Scene {
         Window("Scrctl", id: MacSceneID.library) {
             MacLibraryView(hpRequests: hpRequests)
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                 .nearbyDiscoveryLifecycle()
                 .environment(connections)
                 .environment(settings)
@@ -33,6 +34,7 @@ struct OpenScreensMacApp: App {
                     updater.start(channel: settings.settings.updateChannel)
                 }
         }
+        .handlesExternalEvents(matching: ["*"])
         .defaultSize(width: 1080, height: 700)
         .commands {
             SidebarCommands()

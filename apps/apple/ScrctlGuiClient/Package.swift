@@ -22,7 +22,10 @@ let package = Package(
             ],
             path: "Sources/ScrctlGuiClient"
         ),
-        .testTarget(name: "ScrctlGuiClientTests", dependencies: ["ScrctlGuiClient", "ScrctlGuiUI"]),
+        .testTarget(
+            name: "ScrctlGuiClientTests",
+            dependencies: ["ScrctlGuiClient", "ScrctlGuiUI", "ScrctlGuiCore"]
+        ),
         .executableTarget(
             name: "ClientProbe",
             dependencies: ["ScrctlGuiClient", "ScrctlGuiUI"],

@@ -25,6 +25,8 @@ struct ClientProbe {
                 switch event {
                 case .state(let state):
                     print("state: \(state.label)")
+                case .desktopResizeSupport(let supported):
+                    print("desktop resize support: \(supported)")
                 case .curtainModeSupport(let supported):
                     print("curtain mode support: \(supported)")
                 case .serverFeatures(let appleRemote, let fileUpload, let fileDownload):
@@ -51,6 +53,12 @@ struct ClientProbe {
                     print("clipboard: \(text.count) chars")
                 case .cursor(let shape):
                     print("cursor: \(shape.width)x\(shape.height)")
+                case .spiceAgent(let clipboard, let resize, let upload):
+                    print("SPICE guest agent clipboard: \(clipboard), resize: \(resize), upload: \(upload)")
+                case .spiceAudio(let available, let enabled):
+                    print("SPICE playback available: \(available), enabled: \(enabled)")
+                case .spiceMouseMode(let absolute, _, _):
+                    print(absolute ? "SPICE absolute" : "SPICE relative")
                 case .pointerPosition(let x, let y):
                     print("pointer: \(x), \(y)")
                 case .bell:

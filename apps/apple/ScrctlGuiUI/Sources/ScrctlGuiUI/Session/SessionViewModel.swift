@@ -1,5 +1,8 @@
 import CoreGraphics
 import Foundation
+#if os(iOS)
+import Network
+#endif
 import Observation
 
 /// Screen-edge pointer targets: the four hot corners and the Dock edge.
@@ -59,6 +62,14 @@ public final class SessionViewModel {
     public let profile: ConnectionProfile
     private var qualityOverride: ConnectionQuality?
     private var frameUpdatePolicyOverride: FrameUpdatePolicy?
+    var showResolutionInput = false
+    var resolutionWidth = ""
+    var resolutionHeight = ""
+    private(set) var supportsDesktopResize = false
+    private(set) var followsWindowSize = false
+    private(set) var resizingDesktop = false
+    @ObservationIgnored private var resizeTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingWindowSize: CGSize?
     private(set) var frameUpdateMode: FrameUpdateMode?
     private(set) var liveUpdatesAvailable = false
     private(set) var changingFrameUpdatePolicy = false
@@ -72,6 +83,13 @@ public final class SessionViewModel {
     public private(set) var supportsFileDownload = false
 
     public var supportsFileTransfer: Bool { supportsFileUpload || supportsFileDownload }
+    private(set) var supportsSpiceAudio = false
+    private(set) var spiceAudioEnabled = false
+    private(set) var changingSpiceAudio = false
+    @ObservationIgnored private var spiceAudioTask: Task<Void, Never>?
+    @ObservationIgnored private var spiceUploadTask: Task<Void, Never>?
+    private(set) var spiceUploadContext = UUID()
+    var sendingSpiceFile: Bool { profile.usesSpice && activeUploads > 0 }
 
     var quality: ConnectionQuality {
         qualityOverride ?? (store?.connection(id: profile.id) ?? profile).initialQuality
@@ -80,6 +98,7 @@ public final class SessionViewModel {
 
     public private(set) var state: RemoteSessionState = .idle {
         didSet {
+            if !state.isConnected { cancelKeyboardTyping() }
             updateIdleTimer()
         }
     }
@@ -102,7 +121,26 @@ public final class SessionViewModel {
 
     public var cursorMode: CursorMode
     public private(set) var sharedClipboard: Bool
-    public var isObserving: Bool
+    private var spiceClipboard = false
+    private var spiceResize = false
+    private(set) var spiceLayoutAllowsResize = true
+    var clipboardAvailable: Bool {
+        !profile.usesSpice || (spiceClipboard && state.isConnected && !isObserving)
+    }
+    var canShareClipboard: Bool { clipboardAvailable && !service.usesTemporarySpiceFile }
+    var shouldWatchClipboard: Bool { canShareClipboard && sharedClipboard && state.isConnected && !isObserving }
+    @ObservationIgnored private var clipboardGeneration = 0
+    public private(set) var canToggleObserveMode = true
+    public var isObserving: Bool {
+        didSet {
+            if isObserving {
+                cancelKeyboardTyping()
+                keepDesktopSize()
+            }
+        }
+    }
+    private(set) var typingPreview: KeyboardTypingPreview?
+    private(set) var isTypingPreview = false
     public var scaling: RemoteContentMode
     public var showsChrome = true
     public var zoomEnabled: Bool { profile.controls.zoomEnabled ?? true }
@@ -165,6 +203,27 @@ public final class SessionViewModel {
     @ObservationIgnored private var inputQueue: SessionInputQueue?
     #if os(macOS)
     @ObservationIgnored lazy var mouseInput = RemoteMouseInput(model: self)
+    private(set) var spiceMouseAbsolute: Bool?
+    private(set) var canUseSpiceAbsolute = false
+    private(set) var canUseSpiceRelative = false
+    var mouseReleaseKey: MouseReleaseKey?
+    var mouseCaptured: Bool { mouseReleaseKey != nil }
+    public var mouseReleaseHint: String? { mouseReleaseKey?.hint }
+
+    var usesRelativeMouse: Bool {
+        spiceMouseAbsolute == false && state.isConnected && !isObserving
+    }
+
+    func requestMouseMode(absolute: Bool) {
+        guard state.isConnected, !isObserving, spiceMouseAbsolute != absolute,
+              absolute ? canUseSpiceAbsolute : canUseSpiceRelative else { return }
+        mouseInput.cancel()
+        inputQueue?.events.yield(.spiceMode(absolute))
+    }
+
+    func sendCapturedMotion(mask: UInt8, dx: Int32 = 0, dy: Int32 = 0, wheel: Int32 = 0) {
+        inputQueue?.events.yield(.spiceRelative(mask, dx, dy, wheel))
+    }
     #endif
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var connectTask: Task<Void, Never>?
@@ -181,7 +240,21 @@ public final class SessionViewModel {
     @ObservationIgnored private var lastHoverPixel: CGPoint?
     @ObservationIgnored private var sceneIsActive = true
     @ObservationIgnored private var backgroundedAt: Date?
+    @ObservationIgnored var recoveryTiming = SessionRecoveryTiming.platform
+    @ObservationIgnored private var recovery = SessionRecoveryPolicy()
+    @ObservationIgnored private var recoveryWatchTask: Task<Void, Never>?
+    @ObservationIgnored private var recoveryProbeTask: Task<Void, Never>?
+    @ObservationIgnored private var recoveryWriteTask: Task<Void, Never>?
+    @ObservationIgnored private var pathAvailable: Bool?
+    @ObservationIgnored private var lastTransferProgressAt: TimeInterval?
+    @ObservationIgnored private var lastDownloadProgressBytes: Int64 = 0
+    #if os(iOS)
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var pathMonitorGeneration: UInt64 = 0
+    @ObservationIgnored private var pathMonitorHasUpdate = false
+    #endif
     @ObservationIgnored private var scrollRemainder = CGSize.zero
+    @ObservationIgnored private var viewportDirty = false
     @ObservationIgnored private var viewportTask: Task<Void, Never>?
     @ObservationIgnored private var canvasSize: CGSize = .zero
     @ObservationIgnored private var renderBounds: CGRect = .zero
@@ -206,15 +279,17 @@ public final class SessionViewModel {
         readClipboard: @escaping @MainActor () -> String? = { PlatformClipboard.string },
         writeClipboard: @escaping @MainActor (String) -> Void = { PlatformClipboard.setString($0) }
     ) {
-        self.loginUsername = profile.username
-        self.selectedMacSession = initialMacSessionChoice
+        self.loginUsername = profile.protocolKind == .spice ? "" : profile.username
+        self.selectedMacSession = profile.usesSpice ? nil : initialMacSessionChoice
         self.profile = profile
         self.service = service
         self.store = connectionStore
         self.readClipboardChangeCount = readClipboardChangeCount
         self.readClipboard = readClipboard
         self.writeClipboard = writeClipboard
-        self.sharedClipboard = profile.controls.sharedClipboard
+        self.sharedClipboard = profile.usesSpice
+            ? !service.usesTemporarySpiceFile && profile.controls.spiceSharedClipboard == true
+            : profile.controls.sharedClipboard
         #if os(macOS)
         self.cursorMode = .trackpadAndMouse
         #else
@@ -230,7 +305,7 @@ public final class SessionViewModel {
     // MARK: - Lifecycle
 
     public func start(store: ConnectionStore? = nil) {
-        guard credentialChallenge == nil, eventTask == nil, connectTask == nil else { return }
+        guard !temporarySpiceFileUsed, credentialChallenge == nil, eventTask == nil, connectTask == nil else { return }
         if let store {
             self.store = store
             #if os(iOS)
@@ -242,6 +317,7 @@ public final class SessionViewModel {
         isStopping = false
         reconnectAttempts = 0
         failureMessage = nil
+        startPathMonitoring()
         beginSession(isReconnect: false)
     }
 
@@ -250,11 +326,17 @@ public final class SessionViewModel {
     public func stop() {
         stopRecentering()
         isStopping = true
+        stopPathMonitoring()
         clearCredentials()
         isKeyboardActive = false
         reconnectTask?.cancel()
         reconnectTask = nil
-        endTransport()
+        if temporarySpiceFileUsed, !state.isTerminal {
+            // A scene that reappears with this model must not display a stale live session.
+            endTemporarySpiceFile(.closed, reason: nil)
+        } else {
+            endTransport()
+        }
         PlatformScreen.setIdleTimerDisabled(false, for: idleTimerOwner)
     }
 
@@ -263,7 +345,11 @@ public final class SessionViewModel {
         guard !isStopping else { return false }
         let action: DisconnectAction = state.isConnected && !isObserving ? profile.supportedDisconnectAction : .none
         guard hasActiveTransfers || action != .none || (alwaysConfirm && state.isConnected) else { return false }
-        disconnectRequest = SessionDisconnectRequest(action: action, interruptsTransfers: hasActiveTransfers)
+        disconnectRequest = SessionDisconnectRequest(
+            action: action,
+            interruptsTransfers: hasActiveTransfers,
+            usesTemporarySpiceFile: service.usesTemporarySpiceFile
+        )
         showingDisconnectRequest = true
         return true
     }
@@ -293,12 +379,17 @@ public final class SessionViewModel {
 
     public func disconnect() {
         isStopping = true
+        stopPathMonitoring()
         clearCredentials()
         isKeyboardActive = false
         reconnectTask?.cancel()
         reconnectTask = nil
-        state = .disconnected(reason: NSLocalizedString("Disconnected", comment: "Session state"))
-        endTransport()
+        if temporarySpiceFileUsed {
+            endTemporarySpiceFile(.closed, reason: nil)
+        } else {
+            state = .disconnected(reason: NSLocalizedString("Disconnected", comment: "Session state"))
+            endTransport()
+        }
     }
 
     @ObservationIgnored private var selectedMacSession: MacSessionChoice?
@@ -320,41 +411,170 @@ public final class SessionViewModel {
         beginSession(isReconnect: false)
     }
 
+    // Core takes the viewer endpoint before network I/O. The same request cannot
+    // be reused after any connection attempt, including a failed handshake.
+    private var temporarySpiceFileUsed = false
+
+    public var canReconnect: Bool {
+        !temporarySpiceFileUsed && credentialChallenge == nil && !needsMacSessionChoice && state.isTerminal
+    }
+
     public func reconnect() {
-        guard credentialChallenge == nil, !needsMacSessionChoice, state.isTerminal else { return }
+        guard canReconnect else { return }
         restartTransport()
     }
 
     /// Scene phase hook. A suspended app can return with a socket that never
     /// reports an error, which would leave the last frame on screen forever.
     public func handleScenePhase(_ phase: ScenePhase) {
+        let wasActive = sceneIsActive
         sceneIsActive = phase == .active
-        if !sceneIsActive { cancelClipboardFetch() }
-        if phase == .background { previewRecorder.flush() }
-        #if os(iOS)
-        switch phase {
-        case .background:
-            backgroundedAt = Date()
-        case .active:
-            guard let backgroundedAt else { return }
-            self.backgroundedAt = nil
-            let away = Date().timeIntervalSince(backgroundedAt)
-            let needsRestart: Bool
-            switch state {
-            case .disconnected, .reconnecting:
-                needsRestart = true
-            case .connected:
-                needsRestart = away >= Self.resumeReconnectDelay
-            case .idle, .connecting:
-                needsRestart = false
+        if profile.usesSpice, wasActive != sceneIsActive, followsWindowSize {
+            // The scene can change while debouncing or awaiting the guest's reply.
+            if sceneIsActive {
+                scheduleDesktopResize(canvasSize)
+            } else {
+                invalidateResizeRequest()
             }
-            if needsRestart && credentialChallenge == nil && !needsMacSessionChoice {
-                restartTransport()
-            }
-        default:
-            break
         }
+        if !sceneIsActive {
+            cancelClipboardFetch()
+            cancelKeyboardTyping()
+        }
+        if phase == .background { previewRecorder.flush() }
+        guard recoveryTiming.enabled else { return }
+        if phase == .background { backgroundedAt = Date() }
+        if !sceneIsActive {
+            stopPathMonitoring()
+            cancelRecovery()
+            return
+        }
+        startPathMonitoring()
+        if case .reconnecting = state, session == nil, reconnectTask == nil { scheduleReconnect() }
+        if let backgroundedAt {
+            self.backgroundedAt = nil
+            if Date().timeIntervalSince(backgroundedAt) >= Self.resumeReconnectDelay {
+                probeExistingTransport()
+            }
+        }
+    }
+
+    private func startPathMonitoring() {
+        #if os(iOS)
+        guard recoveryTiming.enabled, pathMonitor == nil, !isStopping, sceneIsActive else { return }
+        pathMonitorGeneration &+= 1
+        let generation = pathMonitorGeneration
+        let monitor = NWPathMonitor()
+        pathMonitor = monitor
+        pathMonitorHasUpdate = false
+        monitor.pathUpdateHandler = { [weak self] path in
+            let available = path.status == .satisfied
+            Task { @MainActor in
+                guard let self, generation == self.pathMonitorGeneration else { return }
+                let isInitial = !self.pathMonitorHasUpdate
+                self.pathMonitorHasUpdate = true
+                self.handleRecoveryPath(available: available, isInitial: isInitial)
+            }
+        }
+        monitor.start(queue: DispatchQueue.global(qos: .utility))
         #endif
+    }
+
+    private func stopPathMonitoring() {
+        #if os(iOS)
+        pathMonitorGeneration &+= 1
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        #endif
+    }
+
+    func handleRecoveryPath(available: Bool, isInitial: Bool = false) {
+        let previous = pathAvailable
+        pathAvailable = available
+        guard recoveryTiming.enabled, !isStopping, sceneIsActive else { return }
+        if !available {
+            cancelRecovery()
+            reconnectTask?.cancel()
+            reconnectTask = nil
+        } else if case .reconnecting = state, session == nil, reconnectTask == nil {
+            scheduleReconnect()
+        } else if previous == false || (!isInitial && previous != nil) {
+            probeExistingTransport()
+        }
+    }
+
+    private var canProbeTransport: Bool {
+        !profile.usesSpice && recoveryTiming.enabled && !isStopping && sceneIsActive && pathAvailable != false
+            && state.isConnected && receivedFrames > 0
+    }
+
+    private func recoveryFrameArrived(sequence: UInt64?) {
+        guard !profile.usesSpice, recoveryTiming.enabled else { return }
+        let now = recoveryTiming.now()
+        if recoveryProbeTask != nil {
+            // Cached geometry and cursor changes are not framebuffer answers.
+            guard recovery.isNewFrame(sequence: sequence) else { return }
+            cancelRecovery()
+            recovery.record(sequence: sequence, at: now, canArm: false)
+            return
+        }
+        recovery.record(sequence: sequence, at: now, canArm: true)
+        guard canProbeTransport, recovery.naturalStreamArmed, recoveryWatchTask == nil else { return }
+        let timing = recoveryTiming
+        recoveryWatchTask = Task { [weak self] in
+            while let duration = self?.recovery.watchDelay(at: timing.now(), quiet: timing.quiet) {
+                if duration <= 0 {
+                    self?.recoveryWatchTask = nil
+                    self?.probeExistingTransport()
+                    return
+                }
+                do { try await timing.sleep(duration) } catch { return }
+                guard !Task.isCancelled else { return }
+            }
+            self?.recoveryWatchTask = nil
+        }
+    }
+
+    private func verifyAfterInput() {
+        guard canProbeTransport, recovery.inputNeedsProbe(at: recoveryTiming.now(), quiet: recoveryTiming.quiet)
+        else { return }
+        probeExistingTransport()
+    }
+
+    private func probeExistingTransport() {
+        guard canProbeTransport, recoveryProbeTask == nil, let session else { return }
+        recoveryWatchTask?.cancel()
+        recoveryWatchTask = nil
+        recovery.disarm()
+        recoveryWriteTask = Task { try? await session.requestRefresh() }
+        let timing = recoveryTiming
+        recoveryProbeTask = Task { [weak self] in
+            var delay = timing.deadline
+            while true {
+                do { try await timing.sleep(delay) } catch { return }
+                guard !Task.isCancelled, let self, self.canProbeTransport else { return }
+                if self.hasActiveTransfers, let progress = self.lastTransferProgressAt {
+                    delay = progress + timing.deadline - timing.now()
+                    if delay > 0 { continue }
+                }
+                self.handleTransportFailure(RemoteSessionFailure(
+                    kind: .network,
+                    reason: NSLocalizedString("The remote computer did not send a picture.",
+                                              comment: "First framebuffer timeout")
+                ), isReconnect: true)
+                return
+            }
+        }
+    }
+
+    private func cancelRecovery() {
+        recoveryWatchTask?.cancel()
+        recoveryWatchTask = nil
+        recoveryProbeTask?.cancel()
+        recoveryProbeTask = nil
+        recoveryWriteTask?.cancel()
+        recoveryWriteTask = nil
+        recovery.disarm()
     }
 
     private func updateIdleTimer() {
@@ -373,7 +593,8 @@ public final class SessionViewModel {
     }
 
     private func beginSession(isReconnect: Bool) {
-        guard !isStopping else { return }
+        guard !isStopping, !temporarySpiceFileUsed, session == nil else { return }
+        temporarySpiceFileUsed = service.usesTemporarySpiceFile
         let session = service.makeSession()
         self.session = session
         resetDisplaySelection()
@@ -385,6 +606,7 @@ public final class SessionViewModel {
         previewRecorder.beginSession()
         renderer.reset()
         receivedFrames = 0
+        recovery = SessionRecoveryPolicy()
         #if DEBUG
         firstSequence = nil
         firstUpdateHasColor = nil
@@ -411,10 +633,14 @@ public final class SessionViewModel {
         profile.quality = qualityOverride ?? saved.quality
         profile.frameUpdatePolicy = frameUpdatePolicyOverride ?? saved.frameUpdatePolicy
         profile.controls.startInObserveMode = isObserving
+        canToggleObserveMode = !(profile.usesSpice && isObserving)
         profile.username = loginUsername
         let password = sessionPassword
+        // Every PVE reconnect uses the in-memory API client and a fresh console ticket.
+        if profile.usesProxmox { sessionPassword = nil }
         let macSessionChoice = selectedMacSession
         profile.controls.sharedClipboard = sharedClipboard
+        if profile.usesSpice { profile.controls.spiceSharedClipboard = sharedClipboard }
         connectionDeadlineTask = Task { [weak self] in
             do {
                 try await Task.sleep(for: .seconds(45))
@@ -442,18 +668,34 @@ public final class SessionViewModel {
     private(set) var supportsCurtainMode = false
 
     private func endTransport() {
+        cancelRecovery()
         stopRecentering()
         previewRecorder.flush()
         previewRecorder.reset()
         cancelDisconnectConfirmation()
         supportsCurtainMode = false
         isAppleRemote = false
+        spiceClipboard = false
+        spiceResize = false
+        supportsDesktopResize = false
+        cancelDesktopResize()
         frameUpdateMode = nil
         liveUpdatesAvailable = false
         supportsFileUpload = false
         supportsFileDownload = false
+        spiceAudioTask?.cancel()
+        spiceAudioTask = nil
+        supportsSpiceAudio = false
+        spiceAudioEnabled = false
+        changingSpiceAudio = false
+        invalidateSpiceUpload()
         releasePointerInput()
-        inputQueue?.events.finish()
+        #if os(macOS)
+        spiceMouseAbsolute = nil
+        canUseSpiceAbsolute = false
+        canUseSpiceRelative = false
+        #endif
+        inputQueue?.close()
         inputQueue = nil
         resetClipboard()
         session = nil
@@ -493,7 +735,7 @@ public final class SessionViewModel {
                     store?.markConnected(id: profile.id)
                     recordedConnection = true
                 }
-                reconnectAttempts = 0
+                if !recoveryTiming.enabled || receivedFrames > 0 { reconnectAttempts = 0 }
                 failureMessage = nil
                 reconcileDisplaySelection()
             }
@@ -505,13 +747,39 @@ public final class SessionViewModel {
             }
 
         case .curtainModeSupport(let supported):
+            guard !profile.usesSpice else { return }
             supportsCurtainMode = supported
         case .serverFeatures(let appleRemote, let fileUpload, let fileDownload):
+            guard !profile.usesSpice else { return }
             isAppleRemote = appleRemote
             supportsFileUpload = fileUpload
             supportsFileDownload = fileDownload
 
+        case .spiceAudio(let available, let enabled):
+            guard profile.usesSpice else { return }
+            supportsSpiceAudio = available
+            spiceAudioEnabled = available && enabled
+
+        case .spiceAgent(let clipboard, let resize, let upload):
+            guard profile.usesSpice else { return }
+            if supportsFileUpload != upload {
+                invalidateSpiceUpload()
+                supportsFileUpload = upload
+            }
+            if spiceClipboard != clipboard {
+                resetClipboard()
+                spiceClipboard = clipboard
+            }
+            spiceResize = resize
+            updateSpiceResizeSupport()
+
+        case .desktopResizeSupport(let supported):
+            guard !profile.usesSpice else { return }
+            supportsDesktopResize = supported
+            if !supported { keepDesktopSize() }
+
         case .frameUpdateMode(let mode, let liveAvailable):
+            guard !profile.usesSpice else { return }
             frameUpdateMode = mode
             liveUpdatesAvailable = liveAvailable
 
@@ -529,8 +797,17 @@ public final class SessionViewModel {
             }
 
         case .displays(let list):
-            if displays != list { previewRecorder.reset() }
+            if displays != list {
+                previewRecorder.reset()
+                lastViewportRect = nil
+                scheduleCurrentViewport()
+            }
             displays = list
+            if profile.usesSpice {
+                // An explicitly empty layout differs from not having received a layout yet.
+                spiceLayoutAllowsResize = list.count == 1 && list.first?.id == 0
+                updateSpiceResizeSupport()
+            }
             // Some transports report a single display before the first frame.
             if serverSize == nil, list.count == 1, let display = list.first {
                 serverSize = CGSize(width: display.width, height: display.height)
@@ -545,6 +822,7 @@ public final class SessionViewModel {
 
         case .frame(let frame):
             if receivedFrames == 0 {
+                reconnectAttempts = 0
                 connectionDeadlineTask?.cancel()
                 connectionDeadlineTask = nil
             }
@@ -557,6 +835,7 @@ public final class SessionViewModel {
             }
             #endif
             receivedFrames += 1
+            recoveryFrameArrived(sequence: frame.sequence)
             frameSize = CGSize(width: frame.width, height: frame.height)
             let revision = renderer.frameRevision
             if let region = frame.region {
@@ -566,11 +845,12 @@ public final class SessionViewModel {
                     height: frame.height,
                     pixels: frame.data
                 )
-            } else {
+            } else if frame.canvasTexture.map({ renderer.updateFullFrame(texture: $0) }) != true {
                 renderer.updateFullFrame(width: frame.width, height: frame.height, pixels: frame.data)
             }
 
             guard renderer.frameRevision != revision else { return }
+            renderer.recordFrameUpdate(frame.presentationSequence)
             if viewport != frame.viewport {
                 viewport = frame.viewport
                 renderer.textureCrop = frame.viewport.map {
@@ -597,39 +877,58 @@ public final class SessionViewModel {
                 remoteCursorImage = makeCursorImage(shape)
             }
 
-        case .pointerPosition(let x, let y):
+        case .spiceMouseMode(let absolute, let canAbsolute, let canRelative):
             #if os(macOS)
+            guard profile.usesSpice else { return }
+            if spiceMouseAbsolute != absolute { mouseInput.cancel() }
+            spiceMouseAbsolute = absolute
+            canUseSpiceAbsolute = canAbsolute
+            canUseSpiceRelative = canRelative
+            #else
+            break
+            #endif
+        case .pointerPosition(let x, let y):
+            #if os(iOS)
+            // Interactive mobile sessions predict their local pointer. In
+            // observe-only SPICE sessions the server owns its position.
+            guard profile.usesSpice && isObserving else { return }
+            #endif
             remoteCursor = CGPoint(
                 x: min(max(x, 0), 1),
                 y: min(max(y, 0), 1)
             )
-            #else
-            _ = (x, y)
-            #endif
 
         case .clipboard(let text):
-            guard state.isConnected else { return }
-            latestRemoteText = text
+            guard clipboardAvailable, state.isConnected else { return }
+            // VNC may only provide push updates. SPICE requires a fresh reply.
+            if !profile.usesSpice { latestRemoteText = text }
             guard sceneIsActive, sharedClipboard || fetchTask != nil else { return }
             cancelClipboardFetch()
             writeClipboard(text)
             if sharedClipboard { clipboardChangeCount = readClipboardChangeCount() }
 
         case .clipboardRequest:
+            guard !profile.usesSpice else { return }
             shareLocalClipboardIfNeeded()
 
         case .bell:
             PlatformFeedback.selection()
 
         case .transferProgress(let name, let fraction):
+            guard !profile.usesSpice || sendingSpiceFile else { return }
             if let name, !name.isEmpty {
                 uploadFileName = name
             }
             if let fraction {
-                uploadFraction = min(max(fraction, 0), 1)
+                let progress = min(max(fraction, 0), 1)
+                if recoveryTiming.enabled, progress > (uploadFraction ?? 0) {
+                    lastTransferProgressAt = recoveryTiming.now()
+                }
+                uploadFraction = progress
             }
 
         case .transferFinished(let names, let destination):
+            guard !profile.usesSpice else { return }
             activeUploads = max(0, activeUploads - 1)
             if activeUploads == 0 { clearUploadState() }
             sentFiles.insert(contentsOf: names.map {
@@ -637,14 +936,20 @@ public final class SessionViewModel {
             }, at: 0)
 
         case .downloadProgress(let name, let received, let total):
-            if let name, !name.isEmpty {
+            if let name, !name.isEmpty, downloadFileName != name {
                 downloadFileName = name
+                lastDownloadProgressBytes = 0
+            }
+            if recoveryTiming.enabled, received > lastDownloadProgressBytes {
+                lastDownloadProgressBytes = received
+                lastTransferProgressAt = recoveryTiming.now()
             }
             if total > 0 {
                 downloadFraction = min(max(Double(received) / Double(total), 0), 1)
             }
 
         case .downloadComplete(let items, let error):
+            lastDownloadProgressBytes = 0
             activeDownloads = max(0, activeDownloads - 1)
             clearDownloadProgressIfIdle()
             if error == nil, !items.isEmpty {
@@ -686,25 +991,51 @@ public final class SessionViewModel {
                 try await Task.sleep(for: .seconds(5))
                 guard !Task.isCancelled, self?.receivedFrames == 0 else { return }
                 // Keep the deadline independent of a stalled transport write.
-                let refresh = Task { try? await session.requestRefresh() }
+                let refresh = Task { [weak self] in
+                    guard self?.profile.usesSpice == false else { return }
+                    try? await session.requestRefresh()
+                }
                 defer { refresh.cancel() }
                 try await Task.sleep(for: .seconds(40))
                 guard !Task.isCancelled, let self, self.receivedFrames == 0 else { return }
+                let retrying = self.recoveryTiming.enabled && self.reconnectAttempts > 0
                 self.handleTransportFailure(RemoteSessionFailure(
-                    kind: .unknown,
+                    kind: retrying ? .network : .unknown,
                     reason: NSLocalizedString(
                         "The remote computer did not send a picture.",
                         comment: "First framebuffer timeout"
                     )
-                ), isReconnect: false)
+                ), isReconnect: retrying)
             } catch {
                 // The first frame arrived, or the session ended before the deadline.
             }
         }
     }
 
+    private func endTemporarySpiceFile(_ kind: RemoteFailureKind, reason: String?) {
+        let message: String
+        switch kind {
+        case .authenticationFailed, .missingPassword, .missingUsername:
+            message = NSLocalizedString(
+                "The SPICE ticket may have expired. Download a fresh .vv file and open it again.",
+                comment: "Temporary SPICE authentication failed"
+            )
+        default:
+            let detail = SessionFailureText.localized(kind, reason: reason ?? "")
+            let reopen = NSLocalizedString("To reconnect, open a fresh .vv file.", comment: "Temporary SPICE session ended")
+            message = detail.isEmpty ? reopen : detail + "\n" + reopen
+        }
+        failureMessage = message
+        state = .disconnected(reason: message, kind: kind)
+        endTransport()
+    }
+
     private func handleRemoteClose(reason: String?, kind: RemoteFailureKind) {
         guard !isStopping else { return }
+        if temporarySpiceFileUsed {
+            endTemporarySpiceFile(kind, reason: reason)
+            return
+        }
         if challengeIfNeeded(kind) { return }
         endTransport()
         if let reason, !reason.isEmpty {
@@ -714,20 +1045,31 @@ public final class SessionViewModel {
     }
 
     private func scheduleReconnect() {
-        guard !isStopping, selectedMacSession != .guest, profile.controls.autoReconnect, reconnectAttempts < 3 else { return }
-        reconnectAttempts += 1
-        state = .reconnecting(attempt: reconnectAttempts)
+        guard !isStopping, !temporarySpiceFileUsed, session == nil, selectedMacSession != .guest,
+              profile.controls.autoReconnect, reconnectAttempts < 3 else { return }
+        let attempt = reconnectAttempts + 1
+        state = .reconnecting(attempt: attempt)
         reconnectTask?.cancel()
+        reconnectTask = nil
+        guard !recoveryTiming.enabled || (sceneIsActive && pathAvailable != false) else { return }
+        let sleep = recoveryTiming.sleep
         reconnectTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, let self else { return }
+            do { try await sleep(2) } catch { return }
+            guard !Task.isCancelled, let self, !self.isStopping else { return }
             self.reconnectTask = nil
+            guard !self.recoveryTiming.enabled || (self.sceneIsActive && self.pathAvailable != false)
+            else { return }
+            self.reconnectAttempts = attempt
             self.beginSession(isReconnect: true)
         }
     }
 
     private func handleTransportFailure(_ error: Error, isReconnect: Bool) {
         let failure = error as? RemoteSessionFailure
+        if temporarySpiceFileUsed {
+            endTemporarySpiceFile(failure?.kind ?? .unknown, reason: failure?.reason ?? error.localizedDescription)
+            return
+        }
         if let failure, challengeIfNeeded(failure.kind) { return }
         let localized = failure.map {
             SessionFailureText.localized($0.kind, reason: $0.reason)
@@ -757,9 +1099,9 @@ public final class SessionViewModel {
               !credentialChallenge.requiresMacAccount || !username.isEmpty else { return }
         if selectedMacSession == .guest { selectedMacSession = nil }
         self.credentialChallenge = nil
-        loginUsername = username
+        loginUsername = profile.usesProxmox ? profile.username : username
         sessionPassword = password
-        rememberLogin = remember
+        rememberLogin = !profile.usesProxmox && remember
         restartTransport()
     }
 
@@ -1030,6 +1372,7 @@ public final class SessionViewModel {
         scrollRemainder.width -= CGFloat(stepsX) * Self.scrollStepPoints
         scrollRemainder.height -= CGFloat(stepsY) * Self.scrollStepPoints
         inputQueue?.events.yield(.scroll(remoteCursor, Int32(stepsX), Int32(stepsY)))
+        verifyAfterInput()
     }
 
     private var touchScrollMultiplier: CGFloat {
@@ -1059,9 +1402,12 @@ public final class SessionViewModel {
         } else if let desktopSize {
             shortEdge = min(desktopSize.width, desktopSize.height)
         } else {
-            return 1
+            shortEdge = 1080
         }
-        return min(max(shortEdge / 1080, 1), 4)
+        // Screen Sharing delivers wheel ticks as roughly one point of
+        // precise scrolling. Use more ticks for the same touch travel.
+        let displayGain = max(shortEdge / 1080, 1)
+        return min(displayGain * 10, 24)
     }
 
     /// Moves the zoomed image while two fingers drag it.
@@ -1198,7 +1544,10 @@ public final class SessionViewModel {
     public func scheduleViewportUpdate(
         in size: CGSize, screenPixelWidth: CGFloat, renderBounds: CGRect? = nil
     ) {
-        if canvasSize != size { stopRecentering() }
+        if canvasSize != size {
+            stopRecentering()
+            if followsWindowSize { scheduleDesktopResize(size) }
+        }
         constrainViewZoom(in: size)
         recenterTrackpad(in: size)
         canvasSize = size
@@ -1219,11 +1568,22 @@ public final class SessionViewModel {
 
     func scheduleCurrentViewport() {
         guard state.isConnected, serverSize != nil, canvasSize.width > 0, canvasSize.height > 0 else { return }
-        viewportTask?.cancel()
+        // Coalesce motion without waiting for the gesture to end. Only
+        // one request may be in progress, and the last position always wins.
+        viewportDirty = true
+        guard viewportTask == nil else { return }
         viewportTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled else { return }
-            await self?.updateViewport()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(120))
+                guard let self, !Task.isCancelled else { return }
+                viewportDirty = false
+                await updateViewport()
+                guard !Task.isCancelled else { return }
+                if !viewportDirty {
+                    viewportTask = nil
+                    return
+                }
+            }
         }
     }
 
@@ -1267,6 +1627,7 @@ public final class SessionViewModel {
 
     private func queuePointer(_ events: [PointerEvent]) {
         for event in events { inputQueue?.events.yield(.pointer(event)) }
+        if !events.isEmpty { verifyAfterInput() }
     }
 
     #if os(macOS)
@@ -1375,8 +1736,21 @@ public final class SessionViewModel {
 
     // MARK: - Keyboard input
 
+    private func acceptsKeyboardText(_ text: String) -> Bool {
+        // Reject the entire IME commit before queuing any modifiers or ASCII
+        // fragments. Sending to the clipboard requires a separate user action.
+        guard profile.usesSpice, !text.unicodeScalars.allSatisfy(\.isASCII) else { return true }
+        clearStickyModifiers()
+        let message = clipboardAvailable
+            ? NSLocalizedString("SPICE cannot type this text. Use Send Local Clipboard instead.", comment: "SPICE keyboard")
+            : NSLocalizedString("SPICE cannot type this text. Clipboard transfer requires a SPICE guest agent.", comment: "SPICE keyboard")
+        showMessage(message)
+        return false
+    }
+
     public func type(_ text: String) {
-        guard !text.isEmpty, state.isConnected, !isObserving else { return }
+        guard typingPreview == nil, !text.isEmpty, state.isConnected, !isObserving, acceptsKeyboardText(text) else { return }
+        verifyAfterInput()
         if !keyboardModifiers.isEmpty, let first = text.unicodeScalars.first {
             // The accessory modifiers apply to one remote key, even when an
             // input method commits multiple characters in the same callback.
@@ -1391,7 +1765,9 @@ public final class SessionViewModel {
     }
 
     public func sendKey(_ key: RemoteKey, extraModifiers: RemoteModifiers = []) {
-        guard state.isConnected, !isObserving else { return }
+        guard typingPreview == nil, state.isConnected, !isObserving else { return }
+        if case .text(let text) = key, !acceptsKeyboardText(text) { return }
+        verifyAfterInput()
         let modifiers = keyboardModifiers.union(extraModifiers)
         keyboardModifiers = []
         inputQueue?.events.yield(.key(RemoteKeyEvent(key: key, modifiers: modifiers)))
@@ -1400,6 +1776,7 @@ public final class SessionViewModel {
     /// A menu command has an exact chord, independent of the accessory row's sticky modifiers.
     func sendCommand(_ command: RemoteDesktopCommand) {
         guard state.isConnected, !isObserving else { return }
+        verifyAfterInput()
         inputQueue?.events.yield(.key(command.event))
     }
 
@@ -1428,41 +1805,93 @@ public final class SessionViewModel {
 
     // MARK: - Clipboard
 
+    private var canTypePreview: Bool {
+        sceneIsActive && state.isConnected && !isStopping && !isObserving && inputQueue != nil
+    }
+
+    func previewKeyboardTyping() {
+        guard !profile.usesSpice else { return }
+        guard canTypePreview, typingPreview == nil else { return }
+        isKeyboardActive = false
+        clearStickyModifiers()
+        let text = readClipboard() ?? ""
+        guard canTypePreview else { return }
+        typingPreview = KeyboardTypingPreview(text: text)
+    }
+
+    func cancelKeyboardTyping() {
+        typingPreview = nil
+        isTypingPreview = false
+    }
+
+    func confirmKeyboardTyping(id: UUID, text: String) {
+        guard canTypePreview, typingPreview?.id == id, !isTypingPreview, let inputQueue,
+              let plan = try? KeyboardTypingPlan(text) else { return }
+        clearStickyModifiers()
+        verifyAfterInput()
+        isTypingPreview = true
+        let batch = RemoteTypingBatch(plan: plan, isCurrent: { [weak self] in
+            guard let self else { return false }
+            return self.canTypePreview && self.typingPreview?.id == id && self.isTypingPreview
+        }, finish: { [weak self] sent in
+            guard let self, self.typingPreview?.id == id else { return }
+            self.cancelKeyboardTyping()
+            if !sent { self.showMessage(NSLocalizedString("Keyboard input stopped.", comment: "Typing failed")) }
+        })
+        guard case .enqueued = inputQueue.events.yield(.typing(batch)) else {
+            batch.finish(false)
+            return
+        }
+    }
+
     private func cancelClipboardFetch() {
         fetchTask?.cancel()
         fetchTask = nil
     }
 
     private func resetClipboard() {
+        clipboardGeneration &+= 1
+        cancelKeyboardTyping()
         cancelClipboardFetch()
         latestRemoteText = nil
         clipboardChangeCount = nil
     }
 
     public func setClipboardSharing(_ enabled: Bool) {
+        guard canShareClipboard else { return }
+        clipboardGeneration &+= 1
+        let generation = clipboardGeneration
         sharedClipboard = enabled
         clipboardChangeCount = enabled ? readClipboardChangeCount() : nil
         guard let session else { return }
         Task {
+            // Losing agent capabilities cancels queued text, but a pending
+            // preference change must still reach this transport on reattach.
+            guard sharedClipboard == enabled else { return }
             do {
                 try await session.setClipboardSharing(enabled)
             } catch {
+                guard generation == clipboardGeneration else { return }
+                if profile.usesSpice { sharedClipboard = false }
                 showMessage(NSLocalizedString("Could not update clipboard sharing.", comment: "Clipboard toast"))
             }
         }
     }
 
     private func shareLocalClipboardIfNeeded() {
-        guard sharedClipboard, sceneIsActive, state.isConnected, !isObserving, let session,
+        guard shouldWatchClipboard, sceneIsActive, let session,
               let text = readClipboard(), !text.isEmpty else { return }
-        Task { try? await session.sendClipboard(text, automatic: true) }
+        let generation = clipboardGeneration
+        Task {
+            guard generation == clipboardGeneration, shouldWatchClipboard, sceneIsActive else { return }
+            try? await session.sendClipboard(text, automatic: true)
+        }
     }
 
     /// Poll the change counter only while the session scene is active. Starting
     /// a new session skips existing text. Resuming detects changes since it was active.
     func watchLocalClipboard() async {
-        guard state.isConnected, sharedClipboard, !isObserving else { return }
-        while !Task.isCancelled {
+        while !Task.isCancelled, shouldWatchClipboard, sceneIsActive {
             let current = readClipboardChangeCount()
             if let previous = clipboardChangeCount, current != previous {
                 shareLocalClipboardIfNeeded()
@@ -1473,16 +1902,21 @@ public final class SessionViewModel {
     }
 
     public func sendLocalClipboard() {
-        guard state.isConnected, !isObserving, let session else { return }
+        guard clipboardAvailable, sceneIsActive, state.isConnected, !isObserving, let session else { return }
         guard let text = readClipboard(), !text.isEmpty else {
             showMessage(NSLocalizedString("The local clipboard has no readable text, or clipboard access is unavailable.", comment: "Clipboard toast"))
             return
         }
+        let generation = clipboardGeneration
         Task {
+            guard generation == clipboardGeneration, clipboardAvailable, sceneIsActive, !isObserving else { return }
             do {
                 try await session.sendClipboard(text, automatic: false)
             } catch let error as RemoteSessionFailure where error.kind == .invalidInput {
-                showMessage(NSLocalizedString("This server’s clipboard supports only Latin-1 text.", comment: "Legacy RFB clipboard"))
+                let message = profile.usesSpice
+                    ? NSLocalizedString("The SPICE guest agent rejected the text. Check its size and encoding.", comment: "Clipboard text rejected")
+                    : NSLocalizedString("Check the text size and encoding. Classic VNC clipboards only support Latin-1.", comment: "Clipboard text rejected")
+                showMessage(message)
             } catch {
                 showMessage(NSLocalizedString("Could not send clipboard text.", comment: "Clipboard toast"))
             }
@@ -1490,7 +1924,7 @@ public final class SessionViewModel {
     }
 
     public func fetchRemoteClipboard() {
-        guard sceneIsActive, state.isConnected, let session else { return }
+        guard clipboardAvailable, sceneIsActive, state.isConnected, let session else { return }
         fetchTask?.cancel()
         fetchTask = Task {
             defer { if !Task.isCancelled { fetchTask = nil } }
@@ -1515,12 +1949,80 @@ public final class SessionViewModel {
         }
     }
 
+    // MARK: - SPICE playback and guest-agent upload
+
+    func setSpiceAudio(_ enabled: Bool) {
+        guard state.isConnected, supportsSpiceAudio, !changingSpiceAudio,
+              spiceAudioEnabled != enabled, let session else { return }
+        changingSpiceAudio = true
+        spiceAudioTask = Task { [weak self] in
+            do {
+                try Task.checkCancellation()
+                try await session.setSpiceAudio(enabled)
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                spiceAudioEnabled = false
+                showMessage(NSLocalizedString("Could not change SPICE audio playback.", comment: "Playback failure"))
+            }
+            guard !Task.isCancelled, let self else { return }
+            changingSpiceAudio = false
+            spiceAudioTask = nil
+        }
+    }
+
+    func sendSelectedSpiceFile(_ urls: [URL], context: UUID?) {
+        guard profile.usesSpice, context == spiceUploadContext, urls.count == 1, let file = urls.first,
+              file.isFileURL, state.isConnected, supportsFileUpload, !isObserving,
+              !sendingSpiceFile, let session else { return }
+        let name = file.lastPathComponent
+        uploadFileName = name
+        uploadFraction = nil
+        activeUploads = 1
+        spiceUploadTask = Task { [weak self] in
+            let accepted: Bool
+            do {
+                try Task.checkCancellation()
+                try await session.sendSpiceFile(file)
+                accepted = true
+            } catch {
+                accepted = false
+            }
+            guard let self, context == self.spiceUploadContext else { return }
+            spiceUploadTask = nil
+            activeUploads = 0
+            clearUploadState()
+            if Task.isCancelled {
+                showMessage(NSLocalizedString("Upload canceled.", comment: "SPICE file transfer"))
+            } else if accepted {
+                sentFiles.insert(SessionTransferItem(
+                    name: name, folder: NSLocalizedString("SPICE guest", comment: "Transfer destination")
+                ), at: 0)
+                showMessage(NSLocalizedString("File sent to the SPICE guest.", comment: "SPICE file transfer"))
+            } else {
+                showMessage(NSLocalizedString("The SPICE upload failed. Choose a regular file and check the guest agent.", comment: "SPICE file transfer"))
+            }
+        }
+    }
+
+    func cancelSpiceUpload() {
+        spiceUploadTask?.cancel()
+    }
+
+    private func invalidateSpiceUpload() {
+        guard profile.usesSpice else { return }
+        spiceUploadContext = UUID()
+        cancelSpiceUpload()
+        spiceUploadTask = nil
+        activeUploads = 0
+        clearUploadState()
+    }
+
     // MARK: - File transfer
 
     /// Sends files dropped onto the remote screen. The transport announces the
     /// drag first and uploads once the server answers with a destination.
     public func uploadFiles(_ urls: [URL]) {
-        guard state.isConnected, supportsFileUpload, !isObserving, !urls.isEmpty, let session else { return }
+        guard !profile.usesSpice, state.isConnected, supportsFileUpload, !isObserving, !urls.isEmpty, let session else { return }
         if urls.count == 1 {
             let name = urls[0].lastPathComponent
             uploadFileName = name.isEmpty
@@ -1567,6 +2069,8 @@ public final class SessionViewModel {
     }
 
     private func resetTransferProgress() {
+        lastTransferProgressAt = nil
+        lastDownloadProgressBytes = 0
         activeUploads = 0
         activeDownloads = 0
         promiseDownloads.removeAll()
@@ -1614,12 +2118,17 @@ public final class SessionViewModel {
     // MARK: - Session controls
 
     public func toggleObserveMode() {
+        guard canToggleObserveMode else { return }
         cancelDisconnectConfirmation()
         if !isObserving {
             releasePointerInput()
             clearStickyModifiers()
         }
         isObserving.toggle()
+        if profile.usesSpice {
+            resetClipboard()
+            invalidateSpiceUpload()
+        }
         if isObserving {
             stopRecentering()
         } else {
@@ -1661,7 +2170,90 @@ public final class SessionViewModel {
         }
     }
 
+    private func updateSpiceResizeSupport() {
+        supportsDesktopResize = spiceResize && spiceLayoutAllowsResize
+        if !supportsDesktopResize { cancelDesktopResize() }
+    }
+
+    private func invalidateResizeRequest() {
+        resizeTask?.cancel()
+        resizeTask = nil
+        resizingDesktop = false
+        pendingWindowSize = nil
+    }
+
+    private func cancelDesktopResize() {
+        showResolutionInput = false
+        followsWindowSize = false
+        invalidateResizeRequest()
+    }
+
+    func keepDesktopSize() {
+        // VNC must drain an outstanding SetDesktopSize reply. SPICE can cancel
+        // its waiter, independently of any already sent guest configuration.
+        if !profile.usesSpice && resizingDesktop {
+            showResolutionInput = false
+            followsWindowSize = false
+            pendingWindowSize = nil
+            return
+        }
+        cancelDesktopResize()
+    }
+
+    func followWindowSize() {
+        guard state.isConnected, !isObserving, supportsDesktopResize, !resizingDesktop else { return }
+        followsWindowSize = true
+        scheduleDesktopResize(canvasSize)
+    }
+
+    private func scheduleDesktopResize(_ size: CGSize) {
+        if !resizingDesktop {
+            resizeTask?.cancel()
+            resizeTask = nil
+        }
+        guard (!profile.usesSpice || sceneIsActive), size.width.isFinite, size.height.isFinite,
+              size.width > 0, size.height > 0 else {
+            pendingWindowSize = nil
+            return
+        }
+        // Use logical points, independent of local pinch zoom and screen pixel density.
+        pendingWindowSize = CGSize(width: min(4096, max(320, size.width.rounded())),
+                                   height: min(4096, max(200, size.height.rounded())))
+        guard !resizingDesktop else { return }
+        resizeTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            guard let self, !Task.isCancelled, self.followsWindowSize, let target = self.pendingWindowSize else { return }
+            pendingWindowSize = nil
+            resizeDesktop(width: Int(target.width), height: Int(target.height), automatic: true)
+        }
+    }
+
+    func resizeDesktop(width: Int, height: Int, automatic: Bool = false) {
+        guard state.isConnected, !isObserving, supportsDesktopResize, !resizingDesktop,
+              !profile.usesSpice || sceneIsActive,
+              let session, DesktopResolution.valid(width, height) else { return }
+        if !automatic { keepDesktopSize() }
+        guard serverSize != CGSize(width: width, height: height) else { return }
+        resizingDesktop = true
+        resizeTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            let accepted = try? await session.setDesktopSize(width: UInt16(width), height: UInt16(height))
+            guard !Task.isCancelled, let self else { return }
+            self.resizingDesktop = false
+            resizeTask = nil
+            let target = pendingWindowSize
+            pendingWindowSize = nil
+            if accepted != true {
+                keepDesktopSize()
+                showMessage(NSLocalizedString("The server did not confirm the requested resolution.", comment: "VNC"))
+            } else if followsWindowSize, let target, target != CGSize(width: width, height: height) {
+                scheduleDesktopResize(target)
+            }
+        }
+    }
+
     func setQuality(_ quality: ConnectionQuality) {
+        guard !profile.usesSpice else { return }
         guard state.isConnected, let session, self.quality != quality, !changingQuality else { return }
         changingQuality = true
         Task {
@@ -1700,6 +2292,7 @@ public final class SessionViewModel {
         pendingDisplayRestore = nil
         selectedDisplayID = nil
         displays = []
+        spiceLayoutAllowsResize = true
     }
 
     private func reconcileDisplaySelection() {
@@ -1729,6 +2322,8 @@ public final class SessionViewModel {
                 try await session.selectDisplay(id)
                 guard let self, !Task.isCancelled else { return }
                 selectedDisplayID = id
+                lastViewportRect = nil
+                scheduleCurrentViewport()
                 if userInitiated {
                     store?.setPreferredDisplay(id, for: profile.id)
                 }
@@ -1813,8 +2408,6 @@ public final class SessionViewModel {
     }
 }
 
-#if os(iOS)
 extension SessionViewModel {
-    var diagnosticsSession: (any RemoteSessionProtocol)? { session }
+    var diagnosticsSession: (any RemoteSessionProtocol)? { profile.usesSpice ? nil : session }
 }
-#endif

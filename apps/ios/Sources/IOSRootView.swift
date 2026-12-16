@@ -8,20 +8,25 @@ struct IOSRootView: View {
     @Environment(ConnectionStore.self) private var store
     @Environment(\.openWindow) private var openWindow
 
+    @State private var selectingViewer = false
+    @State private var viewer: SpiceFileRequest?
     @State private var linkProfile: ConnectionProfile?
 
     var body: some View {
         Group {
             if horizontalSizeClass == .regular {
-                IPadLibraryView()
+                IPadLibraryView(selectingViewer: $selectingViewer)
             } else {
-                PhoneLibraryView()
+                PhoneLibraryView(selectingViewer: $selectingViewer)
             }
         }
         .fullScreenCover(item: $linkProfile) { profile in
-            IOSSessionPresenter(profile: profile, store: store)
+            IOSSessionPresenter(profile: profile, store: store, settings: settings)
         }
-        .onOpenURL(perform: openLink)
+        .fullScreenCover(item: $viewer) { request in
+            IOSSessionPresenter(profile: request.profile, store: store, settings: settings, viewer: request)
+        }
+        .modifier(SpiceFileImport(selecting: $selectingViewer, open: { viewer = $0 }, openLink: openLink))
     }
 
     private func openLink(_ url: URL) {
@@ -46,11 +51,11 @@ struct IOSSessionPresenter: View {
     private let profile: ConnectionProfile
     @State private var model: SessionViewModel
 
-    init(profile: ConnectionProfile, store: ConnectionStore, asGuest: Bool = false) {
+    init(profile: ConnectionProfile, store: ConnectionStore, settings: SettingsStore, asGuest: Bool = false, viewer: SpiceFileRequest? = nil) {
         self.profile = profile
         _model = State(initialValue: SessionViewModel(
             profile: profile,
-            service: UniFfiSessionService(),
+            service: UniFfiSessionService(viewer: viewer) { settings.settings.videoDecoding },
             connectionStore: store,
             initialMacSessionChoice: asGuest ? .guest : nil
         ))
@@ -72,6 +77,7 @@ struct IOSSessionWindow: View {
     @Environment(\.dismissWindow) private var dismissWindow
 
     @Environment(ConnectionStore.self) private var store
+    @Environment(SettingsStore.self) private var settings
     let profile: ConnectionProfile?
     @State private var model: SessionViewModel?
 
@@ -92,7 +98,11 @@ struct IOSSessionWindow: View {
         .onChange(of: profile?.id, initial: true) {
             // A Bonjour advertisement can disappear without ending the session.
             if let profile, model?.profile.id != profile.id {
-                model = SessionViewModel(profile: profile, service: UniFfiSessionService(), connectionStore: store)
+                model = SessionViewModel(
+                    profile: profile,
+                    service: UniFfiSessionService { [settings] in settings.settings.videoDecoding },
+                    connectionStore: store
+                )
             }
         }
     }

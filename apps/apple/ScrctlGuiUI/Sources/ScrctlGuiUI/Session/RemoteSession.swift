@@ -109,18 +109,44 @@ public struct RemoteFrame: Sendable {
     public var width: Int
     public var height: Int
     public var region: RemoteRegion?
-    public var data: Data
+    private enum Pixels: Sendable {
+        case bytes(Data)
+        case texture(RemoteCanvasTexture)
+    }
+    private var pixels: Pixels
+    public var canvasTexture: RemoteCanvasTexture? {
+        if case .texture(let texture) = pixels { return texture }
+        return nil
+    }
+    public var data: Data {
+        get {
+            switch pixels {
+            case .bytes(let bytes): return bytes
+            case .texture(let texture): return texture.pixels()
+            }
+        }
+        set { pixels = .bytes(newValue) }
+    }
     /// All rectangles from one engine framebuffer update share this sequence.
     public var sequence: UInt64?
     public var viewport: RemoteViewport?
+    /// Consecutive UI-bound updates while presentation diagnostics are enabled.
+    public var presentationSequence: UInt64?
 
     public init(width: Int, height: Int, region: RemoteRegion? = nil, data: Data, sequence: UInt64? = nil, viewport: RemoteViewport? = nil) {
         self.width = width
         self.height = height
         self.region = region
-        self.data = data
+        self.pixels = .bytes(data)
         self.sequence = sequence
         self.viewport = viewport
+    }
+
+    public init(texture: RemoteCanvasTexture, sequence: UInt64) {
+        self.width = texture.texture.width
+        self.height = texture.texture.height
+        self.pixels = .texture(texture)
+        self.sequence = sequence
     }
 }
 
@@ -144,9 +170,21 @@ public final class RemoteFrameBatch: @unchecked Sendable {
                   first.viewport == frame.viewport
             else { return false }
 
-            if frame.region == nil {
+            guard let latest = frame.region else {
                 frames = [frame]
-            } else if frames.count >= Self.maxPatches {
+                return true
+            }
+            // Only pending patches can be superseded. Preserve the baseline
+            // and every partial overlap; the renderer still needs those pixels.
+            if latest.isContained(inWidth: frame.width, height: frame.height) {
+                frames.removeAll { old in
+                    guard let r = old.region else { return false }
+                    return r.x >= latest.x && r.y >= latest.y &&
+                        r.x + r.width <= latest.x + latest.width &&
+                        r.y + r.height <= latest.y + latest.height
+                }
+            }
+            if frames.count >= Self.maxPatches {
                 // A current full snapshot includes pixels from every skipped patch,
                 // including damage outside the newest update rectangle.
                 guard let fresh = snapshot() else { return false }
@@ -268,10 +306,14 @@ public enum RemoteSessionEvent: Sendable {
     case serverFeatures(appleRemote: Bool, fileUpload: Bool, fileDownload: Bool)
     case frameUpdateMode(FrameUpdateMode, liveAvailable: Bool)
     case framebufferSize(width: Int, height: Int)
+    case desktopResizeSupport(Bool)
     case displays([RemoteDisplay])
     case frame(RemoteFrame)
     case frameBatch(RemoteFrameBatch)
     case cursor(RemoteCursorShape)
+    case spiceMouseMode(absolute: Bool, canAbsolute: Bool, canRelative: Bool)
+    case spiceAgent(clipboard: Bool, resize: Bool, upload: Bool)
+    case spiceAudio(available: Bool, enabled: Bool)
     /// Pointer position reported by the server, normalized to 0...1.
     case pointerPosition(x: Double, y: Double)
     case clipboard(String)
@@ -384,11 +426,22 @@ public struct FrameDiagnosticsSnapshot: Sendable {
     public let received: UInt64
     public let published: UInt64
     public let pendingTcpBytes: UInt64?
-
-    public init(received: UInt64, published: UInt64, pendingTcpBytes: UInt64?) {
+    public let receivedBytes: UInt64
+    public let coalescedUpdates: UInt64
+    public let livePauseCount: UInt64
+    public let livePaused: Bool?
+    public let recentPixelEncodings: [String]
+    public init(received: UInt64, published: UInt64, pendingTcpBytes: UInt64?, receivedBytes: UInt64,
+                coalescedUpdates: UInt64, livePauseCount: UInt64, livePaused: Bool?,
+                recentPixelEncodings: [String]) {
         self.received = received
         self.published = published
         self.pendingTcpBytes = pendingTcpBytes
+        self.receivedBytes = receivedBytes
+        self.coalescedUpdates = coalescedUpdates
+        self.livePauseCount = livePauseCount
+        self.livePaused = livePaused
+        self.recentPixelEncodings = recentPixelEncodings
     }
 }
 
@@ -398,11 +451,16 @@ public protocol RemoteSessionProtocol: Sendable {
     var events: AsyncStream<RemoteSessionEvent> { get }
     func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?) async throws
     func disconnect() async
+    func setSpiceAudio(_ enabled: Bool) async throws
+    func sendSpiceFile(_ file: URL) async throws
+    func requestSpiceMouseMode(absolute: Bool) async
+    func sendSpiceRelative(mask: UInt8, dx: Int32, dy: Int32, wheel: Int32) async
     func sendPointer(_ event: PointerEvent) async
     /// Sends wheel clicks at a normalized remote position. Positive Y scrolls
     /// the remote content down; positive X scrolls it right.
     func sendScroll(at point: CGPoint, stepsX: Int32, stepsY: Int32) async
     func sendKey(_ event: RemoteKeyEvent) async
+    func sendTyping(_ batch: RemoteTypingBatch) async
     func sendClipboard(_ text: String, automatic: Bool) async throws
     func setClipboardSharing(_ enabled: Bool) async throws
     /// True when a request was sent. Push-only sessions return false.
@@ -413,8 +471,9 @@ public protocol RemoteSessionProtocol: Sendable {
     func requestCurtainMode(_ enabled: Bool) async
     func setQuality(_ quality: ConnectionQuality) async throws
     func setFrameUpdatePolicy(_ policy: FrameUpdatePolicy) async throws -> FrameUpdateMode
-    /// Requests a complete frame when initial pixels have not arrived.
+    /// Requests a complete framebuffer update, including when the desktop is idle.
     func requestRefresh() async throws
+    func setDesktopSize(width: UInt16, height: UInt16) async throws -> Bool
     func selectDisplay(_ id: Int?) async throws
     /// Sets the visible crop in normalized framebuffer coordinates (0...1)
     /// and supplies the screen width for sampling. `nil` restores the full
@@ -436,6 +495,15 @@ public protocol RemoteSessionProtocol: Sendable {
 }
 
 public extension RemoteSessionProtocol {
+    func setSpiceAudio(_ enabled: Bool) async throws { throw RemoteTransferError.unsupported }
+    func sendSpiceFile(_ file: URL) async throws { throw RemoteTransferError.unsupported }
+    func requestSpiceMouseMode(absolute: Bool) async {}
+    func sendSpiceRelative(mask: UInt8, dx: Int32, dy: Int32, wheel: Int32) async {}
+
+    func sendTyping(_ batch: RemoteTypingBatch) async {
+        await batch.perform { key in await self.sendKey(key) }
+    }
+
     func setFrameDiagnosticsEnabled(_ enabled: Bool) async {}
     func frameDiagnostics() async -> FrameDiagnosticsSnapshot? { nil }
 
@@ -453,6 +521,7 @@ public extension RemoteSessionProtocol {
     func setQuality(_ quality: ConnectionQuality) async throws {
         throw RemoteSessionFailure(kind: .invalidInput, reason: "This session cannot change picture quality.")
     }
+    func setDesktopSize(width: UInt16, height: UInt16) async throws -> Bool { false }
     func requestRefresh() async throws {}
     /// Transports without viewport cropping ignore the request.
     func setViewport(_ normalizedRect: CGRect?, screenPixelWidth: Int) async {}
@@ -469,5 +538,10 @@ public extension RemoteSessionProtocol {
 }
 
 public protocol RemoteSessionService: Sendable {
-    func makeSession() -> any RemoteSessionProtocol
+    var usesTemporarySpiceFile: Bool { get }
+    @MainActor func makeSession() -> any RemoteSessionProtocol
+}
+
+public extension RemoteSessionService {
+    var usesTemporarySpiceFile: Bool { false }
 }

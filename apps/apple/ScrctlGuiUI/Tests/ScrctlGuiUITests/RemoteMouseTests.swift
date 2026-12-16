@@ -9,6 +9,8 @@ private actor InputRecorder: RemoteSessionProtocol, RemoteSessionService {
         case scroll(CGPoint, Int32, Int32)
         case key(RemoteKey, RemoteModifiers)
         case observe(Bool)
+        case mode(Bool)
+        case relative(UInt8, Int32, Int32, Int32)
     }
 
     let (events, continuation) = AsyncStream<RemoteSessionEvent>.makeStream()
@@ -23,6 +25,10 @@ private actor InputRecorder: RemoteSessionProtocol, RemoteSessionService {
     func disconnect() {
         continuation.finish()
         disconnectSignal.finish()
+    }
+    func requestSpiceMouseMode(absolute: Bool) async { recorded.append(.mode(absolute)) }
+    func sendSpiceRelative(mask: UInt8, dx: Int32, dy: Int32, wheel: Int32) async {
+        recorded.append(.relative(mask, dx, dy, wheel))
     }
     func sendPointer(_ event: PointerEvent) {
         recorded.append(.pointer(event.action, event.button, CGPoint(x: event.x, y: event.y)))
@@ -56,6 +62,67 @@ final class RemoteMouseTests: XCTestCase {
         for await _ in recorder.disconnected {}
         let recorded = await recorder.recorded
         XCTAssertEqual(recorded, expected)
+    }
+
+    func testSpiceMouseReleaseKey() {
+        XCTAssertEqual(MouseReleaseKey.fallback, .rightOption)
+        for key in [MouseReleaseKey.rightOption, .rightCommand, .rightControl] {
+            var gesture = MouseReleaseGesture(key)
+            XCTAssertFalse(gesture.matches(.flagsChanged, code: key.code, flags: key.flag))
+            XCTAssertFalse(gesture.matches(.keyDown, code: 0, flags: key.flag))
+            XCTAssertFalse(gesture.matches(.flagsChanged, code: key.code, flags: []))
+            XCTAssertFalse(gesture.matches(.flagsChanged, code: key.code, flags: key.flag))
+            XCTAssertTrue(gesture.matches(.flagsChanged, code: key.code, flags: []))
+        }
+        var option = MouseReleaseGesture(.rightOption)
+        XCTAssertFalse(option.matches(.flagsChanged, code: 58, flags: .option))
+        XCTAssertFalse(option.matches(.flagsChanged, code: 58, flags: []))
+        XCTAssertFalse(option.matches(.keyDown, code: 53, flags: []))
+        var escape = MouseReleaseGesture(.escape)
+        XCTAssertTrue(escape.matches(.keyDown, code: 53, flags: []))
+    }
+
+    func testSpiceMouseCaptureAndRenegotiation() async throws {
+        let profile = ConnectionProfile(name: "spice", host: "desktop.test", protocolKind: .spice)
+        let (model, recorder) = try await connected(profile: profile)
+        let mouse = model.mouseInput
+        var captures = [Bool]()
+        mouse.setSystemCapture = { captures.append($0); return true }
+        func acknowledge(_ absolute: Bool) async {
+            recorder.continuation.yield(.spiceMouseMode(absolute: absolute, canAbsolute: true, canRelative: true))
+            let deadline = ContinuousClock.now + .seconds(2)
+            while model.spiceMouseAbsolute != absolute && ContinuousClock.now < deadline { await Task.yield() }
+            XCTAssertEqual(model.spiceMouseAbsolute, absolute)
+        }
+        let center = CGPoint(x: 50, y: 50)
+        await acknowledge(true)
+        model.requestMouseMode(absolute: false)
+        mouse.capture()
+        XCTAssertFalse(model.mouseCaptured)
+        await acknowledge(false)
+        mouse.delta(25, 20)
+        mouse.capture()
+        XCTAssertTrue(model.mouseCaptured)
+        mouse.up(0, at: center, size: size)
+        mouse.delta(0.5, -0.5)
+        mouse.delta(0.5, -0.5)
+        mouse.down(0, control: false, at: center, size: size)
+        mouse.delta(200, -300)
+        mouse.cancel()
+        mouse.cancel()
+        mouse.delta(10, 10)
+        mouse.capture()
+        mouse.down(1, control: false, at: center, size: size)
+        model.requestMouseMode(absolute: true)
+        XCTAssertFalse(model.mouseCaptured)
+        XCTAssertTrue(model.usesRelativeMouse)
+        await acknowledge(true)
+        mouse.move(at: center, size: size)
+        XCTAssertEqual(captures, [true, false, true, false])
+        await verify([.mode(false), .relative(0, 1, -1, 0), .relative(1, 0, 0, 0),
+                      .relative(1, 200, -300, 0), .relative(0, 0, 0, 0),
+                      .relative(4, 0, 0, 0), .relative(0, 0, 0, 0), .mode(true),
+                      .pointer(.move, .left, CGPoint(x: 0.5, y: 0.5))], model: model, recorder: recorder)
     }
 
     func testTypedShortcutConsumesModifiersBeforeTheNextCharacter() async throws {

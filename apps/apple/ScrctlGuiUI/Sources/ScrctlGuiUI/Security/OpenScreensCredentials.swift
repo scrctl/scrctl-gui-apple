@@ -5,6 +5,8 @@ import os
 /// Keychain-backed storage for per-connection passwords. Passwords never enter
 /// the JSON connection library.
 public enum OpenScreensCredentials {
+    /// The same library ID can change protocols. Never reuse a VNC password as a ticket.
+    public static let spiceTicketKind = "spice-ticket"
     private static let service = "app.openscreens.credentials"
     private static let logger = Logger(subsystem: "app.openscreens", category: "Credentials")
 

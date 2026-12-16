@@ -5,25 +5,59 @@ import Foundation
 struct SessionInputQueue {
     enum Input: Sendable {
         case pointer(PointerEvent)
+        case spiceMode(Bool)
+        case spiceRelative(UInt8, Int32, Int32, Int32)
         case scroll(CGPoint, Int32, Int32)
         case key(RemoteKeyEvent)
+        case typing(RemoteTypingBatch)
         case observe(Bool)
     }
 
     let events: AsyncStream<Input>.Continuation
+    private let closeGate: CloseGate
 
     init(session: any RemoteSessionProtocol) {
         let (stream, continuation) = AsyncStream.makeStream(of: Input.self)
         events = continuation
+        let closeGate = CloseGate(session: session)
+        self.closeGate = closeGate
         Task {
             for await event in stream {
                 switch event {
+                case .spiceMode(let absolute): await session.requestSpiceMouseMode(absolute: absolute)
+                case .spiceRelative(let mask, let dx, let dy, let wheel):
+                    await session.sendSpiceRelative(mask: mask, dx: dx, dy: dy, wheel: wheel)
                 case .pointer(let pointer): await session.sendPointer(pointer)
                 case .scroll(let point, let x, let y): await session.sendScroll(at: point, stepsX: x, stepsY: y)
                 case .key(let key): await session.sendKey(key)
+                case .typing(let batch): await session.sendTyping(batch)
                 case .observe(let enabled): await session.setObserveMode(enabled)
                 }
             }
+            await closeGate.disconnect()
+        }
+    }
+
+    func close() {
+        events.finish()
+        // A release normally drains before disconnect. A wedged input write
+        // must not keep the old native session alive during a retry.
+        Task { [closeGate] in
+            try? await Task.sleep(for: .seconds(1))
+            await closeGate.disconnect()
+        }
+    }
+
+    private actor CloseGate {
+        private var session: (any RemoteSessionProtocol)?
+
+        init(session: any RemoteSessionProtocol) {
+            self.session = session
+        }
+
+        func disconnect() async {
+            guard let session else { return }
+            self.session = nil
             await session.disconnect()
         }
     }

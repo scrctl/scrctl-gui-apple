@@ -21,6 +21,8 @@ struct SessionToolbar: View {
     var onToggleFullscreen: () -> Void = {}
     var showsDiagnostics = false
     var onToggleDiagnostics: () -> Void = {}
+    @Binding var detailedDiagnostics: Bool
+    @Binding var diagnosticsPosition: DiagnosticsPanelLayout.Position
 
     #if os(iOS)
     private let buttonSize: CGFloat = 44
@@ -31,10 +33,14 @@ struct SessionToolbar: View {
     private var availableItems: [SessionToolbarItem] {
         SessionToolbarItem.allCases.filter { item in
             switch item {
+            case .clipboard:
+                model.clipboardAvailable
+            case .observe:
+                model.canToggleObserveMode
             case .displays:
                 model.displays.count > 1 || model.selectedDisplayID != nil
             case .hotCorners:
-                !model.isObserving && (model.isAppleRemote || model.profile.platform == .macos)
+                !model.profile.usesSpice && !model.isObserving && (model.isAppleRemote || model.profile.platform == .macos)
             case .download:
                 model.supportsFileTransfer
             case .commands:
@@ -109,7 +115,11 @@ struct SessionToolbar: View {
                               onDisplaySettings: { showingDisplaySettings = true })
         #else
         SessionToolbarControl(model: model, item: item, buttonSize: buttonSize, inMenu: inMenu,
-                              onUpload: onUpload, onDownload: onDownload, onDisconnect: onDisconnect)
+                              onUpload: onUpload, onDownload: onDownload, onDisconnect: onDisconnect,
+                              diagnosticsEnabled: Binding(
+                                  get: { showsDiagnostics },
+                                  set: { if $0 != showsDiagnostics { onToggleDiagnostics() } }
+                              ))
         #endif
     }
 
@@ -130,20 +140,55 @@ struct SessionToolbar: View {
                     showingDisplaySettings = false
                     onToggleFullscreen()
                 }
-                displayRow("Debug information", selected: showsDiagnostics, action: onToggleDiagnostics)
+                if model.diagnosticsSession != nil {
+                    displayRow("Debug information", selected: showsDiagnostics, action: onToggleDiagnostics)
+                    if showsDiagnostics {
+                        Picker("Debug panel detail", selection: $detailedDiagnostics) {
+                            Text("Summary").tag(false)
+                            Text("Detailed").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .accessibilityLabel("Debug panel detail")
+                        .padding(.vertical, 4)
+                        LabeledContent("Panel position") {
+                            Picker("Panel position", selection: $diagnosticsPosition) {
+                                Text("Automatic").tag(DiagnosticsPanelLayout.Position.automatic)
+                                Text("Top Left").tag(DiagnosticsPanelLayout.Position.topLeft)
+                                Text("Top Right").tag(DiagnosticsPanelLayout.Position.topRight)
+                                Text("Bottom Left").tag(DiagnosticsPanelLayout.Position.bottomLeft)
+                                Text("Bottom Right").tag(DiagnosticsPanelLayout.Position.bottomRight)
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .accessibilityLabel("Panel position")
+                        }
+                        .font(.subheadline)
+                        .frame(minHeight: 44)
+                    }
+                }
+                if model.supportsSpiceAudio {
+                    SpiceAudioToggle(model: model)
+                        .font(.subheadline)
+                        .frame(minHeight: 44)
+                }
+                DesktopResolutionMenu(model: model)
+                    .font(.subheadline)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 displayHeading("Scaling")
                 displayRow("Scale to Fit", icon: "arrow.down.right.and.arrow.up.left") { model.zoomToFit() }
                 displayRow("Scale to Fill", icon: "arrow.up.left.and.arrow.down.right") { model.zoomToFill() }
                 displayRow("Actual Size (1:1)", icon: "1.magnifyingglass") { model.zoomToActualSize() }
 
-                displayHeading("Picture Quality")
-                ForEach(ConnectionQuality.allCases) { quality in
-                    displayRow(LocalizedStringKey(quality.title), selected: quality == model.quality) {
-                        model.setQuality(quality)
+                if !model.profile.usesSpice {
+                    displayHeading("Picture Quality")
+                    ForEach(ConnectionQuality.allCases) { quality in
+                        displayRow(LocalizedStringKey(quality.title), selected: quality == model.quality) {
+                            model.setQuality(quality)
+                        }
+                        .disabled(model.changingQuality)
                     }
-                    .disabled(model.changingQuality)
                 }
-
                 if let mode = model.frameUpdateMode {
                     displayHeading("Frame Update Mode")
                     ForEach(FrameUpdatePolicy.allCases) { policy in
@@ -164,7 +209,8 @@ struct SessionToolbar: View {
             }
             .padding(14)
         }
-        .frame(width: 246, height: model.frameUpdateMode == nil ? 398 : 550)
+        .modifier(DesktopResolutionPrompt(model: model))
+        .frame(width: 246, height: model.profile.usesSpice ? 225 : (model.frameUpdateMode == nil ? 398 : 550))
     }
 
     private func displayHeading(_ title: LocalizedStringKey) -> some View {
@@ -236,6 +282,18 @@ struct SessionToolbar: View {
     }
 }
 
+private struct SpiceAudioToggle: View {
+    let model: SessionViewModel
+
+    var body: some View {
+        Toggle("Play Guest Audio", isOn: Binding(
+            get: { model.spiceAudioEnabled },
+            set: { model.setSpiceAudio($0) }
+        ))
+        .disabled(!model.state.isConnected || model.changingSpiceAudio)
+    }
+}
+
 private struct SessionToolbarControl: View {
     let model: SessionViewModel
     let item: SessionToolbarItem
@@ -246,6 +304,8 @@ private struct SessionToolbarControl: View {
     let onDisconnect: () -> Void
     #if os(iOS)
     let onDisplaySettings: () -> Void
+    #else
+    let diagnosticsEnabled: Binding<Bool>
     #endif
 
     @ViewBuilder
@@ -269,9 +329,18 @@ private struct SessionToolbarControl: View {
             clipboardMenu
         case .download:
             Menu {
-                if model.supportsFileUpload {
-                    Button("Send Files…", systemImage: "arrow.up.doc", action: onUpload)
-                        .disabled(model.isObserving)
+                if model.sendingSpiceFile {
+                    Button("Cancel Upload", systemImage: "xmark.circle", role: .destructive) {
+                        model.cancelSpiceUpload()
+                    }
+                } else if model.supportsFileUpload {
+                    if model.profile.usesSpice {
+                        Button("Send File to Guest…", systemImage: "arrow.up.doc", action: onUpload)
+                            .disabled(model.isObserving)
+                    } else {
+                        Button("Send Files…", systemImage: "arrow.up.doc", action: onUpload)
+                            .disabled(model.isObserving)
+                    }
                 }
                 if model.supportsFileDownload {
                     Button("Download Remote File", systemImage: "arrow.down.doc", action: onDownload)
@@ -434,16 +503,27 @@ private struct SessionToolbarControl: View {
             }
             .disabled(model.isObserving)
 
+            if !model.profile.usesSpice {
+                Button {
+                    model.previewKeyboardTyping()
+                } label: {
+                    Label("Simulate Keyboard Input", systemImage: "keyboard")
+                }
+                .disabled(model.isObserving || model.typingPreview != nil)
+            }
+
             Button {
                 model.fetchRemoteClipboard()
             } label: {
                 Label("Copy Remote Clipboard", systemImage: "arrow.down.doc")
             }
-            Divider()
-            Toggle("Use Shared Clipboard", isOn: Binding(
-                get: { model.sharedClipboard },
-                set: { model.setClipboardSharing($0) }
-            ))
+            if model.canShareClipboard {
+                Divider()
+                Toggle("Use Shared Clipboard", isOn: Binding(
+                    get: { model.sharedClipboard },
+                    set: { model.setClipboardSharing($0) }
+                ))
+            }
         } label: {
             menuIcon("doc.on.clipboard", title: "Clipboard")
         }
@@ -452,7 +532,9 @@ private struct SessionToolbarControl: View {
         .buttonStyle(.plain)
         .disabled(!model.state.isConnected)
         .accessibilityLabel("Clipboard")
-        .accessibilityHint(Text("Send or fetch clipboard text"))
+        .accessibilityHint(model.profile.usesSpice
+            ? Text("Send or fetch clipboard text")
+            : Text("Send, type or fetch clipboard text"))
     }
 
     /// Parks the remote pointer on a screen edge, so the host's hot corners
@@ -489,27 +571,46 @@ private struct SessionToolbarControl: View {
     #if os(macOS)
     private var displayMenu: some View {
         Menu {
+            if let absolute = model.spiceMouseAbsolute, model.state.isConnected, !model.isObserving {
+                Section("SPICE Mouse") {
+                    Toggle("Absolute Position", isOn: Binding(
+                        get: { absolute },
+                        set: { if $0 { model.requestMouseMode(absolute: true) } }
+                    )).disabled(!model.canUseSpiceAbsolute)
+                    Toggle("Relative Motion", isOn: Binding(
+                        get: { !absolute },
+                        set: { if $0 { model.requestMouseMode(absolute: false) } }
+                    )).disabled(!model.canUseSpiceRelative)
+                }
+            }
             if model.state.isConnected && !model.isObserving && model.supportsCurtainMode {
                 Section("Curtain Mode") {
                     Button("Enable Curtain Mode") { model.requestCurtainMode(true) }
                     Button("Disable Curtain Mode") { model.requestCurtainMode(false) }
                 }
             }
+            if model.state.isConnected, model.diagnosticsSession != nil {
+                Section {
+                    Toggle("Debug information", isOn: diagnosticsEnabled)
+                }
+            }
+            if model.supportsSpiceAudio { SpiceAudioToggle(model: model) }
+            DesktopResolutionMenu(model: model)
             Section("Scaling") {
                 Button("Scale to Fit", systemImage: "arrow.down.right.and.arrow.up.left") { model.setScaling(.fit) }
                 Button("Scale to Fill", systemImage: "arrow.up.left.and.arrow.down.right") { model.setScaling(.fill) }
                 Button("Actual Size (1:1)", systemImage: "1.magnifyingglass") { model.zoomToActualSize() }
             }
-            Section("Picture Quality") {
-                Picker("Picture Quality", selection: Binding(
-                    get: { model.quality },
-                    set: { model.setQuality($0) }
-                )) {
+            if !model.profile.usesSpice {
+                Section("Picture Quality") {
                     ForEach(ConnectionQuality.allCases) { quality in
-                        Text(quality.title).tag(quality)
+                        Toggle(quality.title, isOn: Binding(
+                            get: { model.quality == quality },
+                            set: { if $0 { model.setQuality(quality) } }
+                        ))
+                        .disabled(model.changingQuality)
                     }
                 }
-                .disabled(model.changingQuality)
             }
             if let mode = model.frameUpdateMode, model.state.isConnected {
                 Section("Frame Update Mode") {
@@ -534,6 +635,7 @@ private struct SessionToolbarControl: View {
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .accessibilityLabel("Display Settings")
+        .help("Display Settings")
     }
 
     #endif

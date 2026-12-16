@@ -2,9 +2,7 @@ import CoreGraphics
 #if os(macOS)
 import CoreVideo
 #endif
-#if os(iOS)
 import CryptoKit
-#endif
 import Foundation
 import Metal
 import MetalKit
@@ -24,6 +22,27 @@ public final class CanvasPresentation {
 }
 #endif
 
+/// One group per software texture. Completions run off the main actor and may
+/// arrive out of order when mirrors and the main canvas both read the texture.
+final class FramebufferGPUAccess: Sendable {
+    private let uses = DispatchGroup()
+
+    var isIdle: Bool { uses.wait(timeout: .now()) == .success }
+
+    func begin() -> @Sendable () -> Void {
+        uses.enter()
+        return { [uses] in uses.leave() }
+    }
+
+    func track(_ command: any MTLCommandBuffer) {
+        let finish = begin()
+        command.addCompletedHandler { _ in finish() }
+    }
+
+    // Only used if staging or allocating a replacement texture fails.
+    func waitForRecovery() { uses.wait() }
+}
+
 /// Renders a remote framebuffer into any `MTKView` and owns the BGRA8 texture that
 /// stores the latest frame.
 ///
@@ -38,16 +57,31 @@ public final class RemoteCanvasRenderer {
     #if DEBUG
     public let presentation = CanvasPresentation.isEnabled ? CanvasPresentation() : nil
     #endif
-    #if os(iOS)
     private var frameDiagnostics: FramePresentationMeter?
 
-    public func enableFrameDiagnostics(_ enabled: Bool) {
-        frameDiagnostics = enabled ? FramePresentationMeter() : nil
-        if enabled { requestRedraw() }
+    public func startFrameDiagnostics() -> UUID {
+        let meter = FramePresentationMeter()
+        frameDiagnostics = meter
+        requestRedraw()
+        return meter.id
+    }
+
+    public func stopFrameDiagnostics(_ id: UUID) -> Bool {
+        guard frameDiagnostics?.id == id else { return false }
+        frameDiagnostics = nil
+        return true
     }
 
     public var distinctPresentedUpdates: UInt64? { frameDiagnostics?.count }
-    #endif
+    public var replacedFrameUpdates: UInt64? { frameDiagnostics?.replaced }
+
+    public func takePresentationIntervals() -> PresentationIntervals? {
+        frameDiagnostics?.takeIntervals()
+    }
+
+    public func recordFrameUpdate(_ sequence: UInt64?) {
+        frameDiagnostics?.sequence = sequence
+    }
 
     private static let logger = Logger(subsystem: "app.openscreens.canvas", category: "RemoteCanvas")
     /// Conservative 2D texture limit (the simulator aborts above 8192).
@@ -56,6 +90,19 @@ public final class RemoteCanvasRenderer {
     private let device: (any MTLDevice)?
     private let commandQueue: (any MTLCommandQueue)?
     private let pipeline: (any MTLRenderPipelineState)?
+    private let fingerprintPipeline: (any MTLComputePipelineState)?
+    private var recordedDirectPresentation = false
+    private var directFrame: RemoteCanvasTexture?
+    // A GPU-owned copy of a leased baseline. Patch blits and host/mirror draws
+    // are ordered on the same queue. The CPU only waits for explicit readback.
+    // Only GPU commands write this cache. Committed draws retain resources,
+    // and every subsequent overwrite is submitted on the same Metal queue.
+    private(set) var compositeTarget: (any MTLTexture)?
+    private var compositeCommand: (any MTLCommandBuffer)?
+    private var compositeReadbackRevision: UInt64?
+    // Non-nil only for software framebuffers. The decoder lease and its
+    // composite cache are never CPU write targets.
+    private var softwareAccess: FramebufferGPUAccess?
     private var texture: (any MTLTexture)?
     public private(set) var frameRevision: UInt64 = 0
     private(set) var frameWidth = 0
@@ -117,6 +164,7 @@ public final class RemoteCanvasRenderer {
             Self.logger.error("Metal is unavailable; remote canvas will not draw")
             commandQueue = nil
             pipeline = nil
+            fingerprintPipeline = nil
             return
         }
 
@@ -130,10 +178,35 @@ public final class RemoteCanvasRenderer {
             descriptor.fragmentFunction = library.makeFunction(name: "canvasFragment")
             descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
             pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+            fingerprintPipeline = library.makeFunction(name: "canvasFingerprint").flatMap {
+                try? device.makeComputePipelineState(function: $0)
+            }
         } catch {
             Self.logger.error("Unable to build the remote canvas pipeline: \(error.localizedDescription, privacy: .public)")
             pipeline = nil
+            fingerprintPipeline = nil
         }
+    }
+
+    /// Bind a completed desktop without uploading pixels. The lease also travels
+    /// with every submitted command buffer, including draws on mirror views.
+    public func updateFullFrame(texture frame: RemoteCanvasTexture) -> Bool {
+        let source = frame.texture
+        guard let device, source.device.registryID == device.registryID,
+              source.pixelFormat == .bgra8Unorm,
+              source.width <= Self.maxTextureDimension, source.height <= Self.maxTextureDimension
+        else { return false }
+        discardCompositeTargetIfResized(width: source.width, height: source.height)
+        directFrame = frame
+        compositeCommand = nil
+        compositeReadbackRevision = nil
+        softwareAccess = nil
+        texture = source
+        frameWidth = source.width
+        frameHeight = source.height
+        framePixelSize = CGSize(width: source.width, height: source.height)
+        didUpload()
+        return true
     }
 
     /// Uploads a complete BGRA8 frame. `pixels` must contain at least
@@ -214,6 +287,25 @@ public final class RemoteCanvasRenderer {
               pixels.count >= bytesPerRow * region.height
         else { return }
 
+        if width == frameWidth, height == frameHeight, texture != nil, !canPatchOnCPU {
+            // The last draw may still be sampling these texels. A staging
+            // texture lets the existing queue order the blit after the draw.
+            if composePatch(region: region, width: width, height: height,
+                            bytesPerRow: bytesPerRow, pixels: pixels) { return }
+
+            if let softwareAccess {
+                softwareAccess.waitForRecovery()
+                guard waitForCompositeReadback() else { return }
+            } else {
+                // A decoder lease cannot be modified, even after its draw ends.
+                guard let texture, waitForCompositeReadback(),
+                      let image = Self.image(from: texture, opaque: false),
+                      let baseline = image.dataProvider?.data
+                else { return }
+                updateFullFrame(width: width, height: height, pixels: baseline as Data)
+                guard softwareAccess != nil else { return }
+            }
+        }
         let needsInitialization = texture == nil || frameWidth != width || frameHeight != height
         guard let texture = makeTextureIfNeeded(width: width, height: height) else { return }
 
@@ -238,6 +330,110 @@ public final class RemoteCanvasRenderer {
         didUpload()
     }
 
+    private var canPatchOnCPU: Bool {
+        guard softwareAccess?.isIdle == true else { return false }
+        guard let compositeCommand else { return true }
+        // Managed CPU storage is stale after a GPU patch. Continue blitting
+        // there until a full upload or explicit readback synchronizes it.
+        return compositeCommand.status == .completed &&
+            (texture?.storageMode == .shared || compositeReadbackRevision == frameRevision)
+    }
+
+    private func composePatch(
+        region: RemoteRegion, width: Int, height: Int, bytesPerRow: Int, pixels: Data
+    ) -> Bool {
+        guard let device, let commandQueue, let current = texture else { return false }
+        let leasedBaseline = directFrame
+        let destination: any MTLTexture
+        if leasedBaseline != nil {
+            if let compositeTarget {
+                destination = compositeTarget
+            } else {
+                guard let target = allocateFramebufferTexture(
+                    device: device, width: width, height: height
+                ) else { return false }
+                destination = target
+            }
+        } else {
+            destination = current
+        }
+
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm, width: region.width, height: region.height, mipmapped: false)
+        descriptor.storageMode = destination.storageMode
+        guard let patch = device.makeTexture(descriptor: descriptor),
+              let command = commandQueue.makeCommandBuffer()
+        else { return false }
+        patch.label = "RemoteCanvasPatch"
+        pixels.withUnsafeBytes { buffer in
+            patch.replace(region: MTLRegionMake2D(0, 0, region.width, region.height), mipmapLevel: 0,
+                          withBytes: buffer.baseAddress!, bytesPerRow: bytesPerRow)
+        }
+
+        command.label = "RemoteCanvasComposite"
+        if let leasedBaseline {
+            guard encodeCompositeBaseline(leasedBaseline.texture, into: destination, command: command)
+            else { return false }
+            command.addCompletedHandler { _ in withExtendedLifetime(leasedBaseline) {} }
+        }
+        guard encodeCompositePatch(patch, into: destination, region: region, command: command)
+        else { return false }
+
+        softwareAccess?.track(command)
+        command.commit()
+        if leasedBaseline != nil { compositeTarget = destination }
+        texture = destination
+        directFrame = nil
+        compositeCommand = command
+        compositeReadbackRevision = nil
+        didUpload()
+        return true
+    }
+
+    private func encodeCompositeBaseline(
+        _ source: any MTLTexture, into destination: any MTLTexture, command: any MTLCommandBuffer
+    ) -> Bool {
+        guard let blit = command.makeBlitCommandEncoder() else { return false }
+        blit.label = "RemoteCanvasCompositeBaseline"
+        blit.copy(from: source, to: destination)
+        blit.endEncoding()
+        return true
+    }
+
+    private func encodeCompositePatch(
+        _ source: any MTLTexture, into destination: any MTLTexture,
+        region: RemoteRegion, command: any MTLCommandBuffer
+    ) -> Bool {
+        guard let blit = command.makeBlitCommandEncoder() else { return false }
+        blit.label = "RemoteCanvasCompositePatch"
+        blit.copy(from: source, sourceSlice: 0, sourceLevel: 0, sourceOrigin: .init(),
+                  sourceSize: MTLSize(width: region.width, height: region.height, depth: 1),
+                  to: destination, destinationSlice: 0, destinationLevel: 0,
+                  destinationOrigin: MTLOrigin(x: region.x, y: region.y, z: 0))
+        blit.endEncoding()
+        return true
+    }
+
+    private func waitForCompositeReadback() -> Bool {
+        guard let command = compositeCommand else { return true }
+        if compositeReadbackRevision == frameRevision { return true }
+        command.waitUntilCompleted()
+        guard command.status == .completed else { return false }
+        #if os(macOS)
+        if let texture, texture.storageMode == .managed {
+            guard let sync = commandQueue?.makeCommandBuffer(),
+                  let blit = sync.makeBlitCommandEncoder() else { return false }
+            blit.synchronize(resource: texture)
+            blit.endEncoding()
+            sync.commit()
+            sync.waitUntilCompleted()
+            guard sync.status == .completed else { return false }
+        }
+        #endif
+        compositeReadbackRevision = frameRevision
+        return true
+    }
+
     private func didUpload() {
         frameRevision &+= 1
         #if DEBUG
@@ -260,11 +456,18 @@ public final class RemoteCanvasRenderer {
         afterNextPresentation(nil)
         #endif
         textureCrop = nil
+        frameDiagnostics?.resetFrame()
         #if DEBUG
         presentation?.generation += 1
         presentation?.stage = .waiting
         #endif
         texture = nil
+        softwareAccess = nil
+        compositeTarget = nil
+        recordedDirectPresentation = false
+        directFrame = nil
+        compositeCommand = nil
+        compositeReadbackRevision = nil
         frameWidth = 0
         frameHeight = 0
         framePixelSize = nil
@@ -274,7 +477,7 @@ public final class RemoteCanvasRenderer {
     /// Copies the latest frame into an immutable image, or returns nil when no
     /// frame has arrived yet.
     public func snapshot() -> CGImage? {
-        guard let texture, frameWidth > 0, frameHeight > 0 else { return nil }
+        guard let texture, frameWidth > 0, frameHeight > 0, waitForCompositeReadback() else { return nil }
 
         return Self.image(from: texture, opaque: false)
     }
@@ -283,7 +486,10 @@ public final class RemoteCanvasRenderer {
     public func thumbnail(maxDimension: Int) -> CGImage? {
         guard let texture, let device, let commandQueue, maxDimension > 0 else { return nil }
         let longest = max(frameWidth, frameHeight)
-        if longest <= maxDimension { return Self.image(from: texture, opaque: true) }
+        if longest <= maxDimension {
+            guard waitForCompositeReadback() else { return nil }
+            return Self.image(from: texture, opaque: true)
+        }
         let width = max(1, frameWidth * maxDimension / longest)
         let height = max(1, frameHeight * maxDimension / longest)
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
@@ -383,7 +589,7 @@ public final class RemoteCanvasRenderer {
             #endif
         }
         #endif
-        #if os(iOS) && !targetEnvironment(simulator)
+        #if !targetEnvironment(simulator)
         if !asMirror, let meter = frameDiagnostics, uniforms.size.x > 0, uniforms.size.y > 0 {
             let origin = uniforms.origin
             let size = uniforms.size
@@ -393,13 +599,8 @@ public final class RemoteCanvasRenderer {
             let v1 = min(1, max(0, (1 - origin.y) / size.y))
             let visible = CGRect(x: CGFloat(u0) * CGFloat(frameWidth), y: CGFloat(v0) * CGFloat(frameHeight),
                                  width: CGFloat(u1 - u0) * CGFloat(frameWidth), height: CGFloat(v1 - v0) * CGFloat(frameHeight))
-            if let fingerprint = meter.fingerprint(texture, visible: visible, revision: frameRevision) {
-                drawable.addPresentedHandler { [weak meter] drawable in
-                    let time = drawable.presentedTime
-                    guard time > 0 else { return }
-                    Task { @MainActor in meter?.presented(fingerprint, at: time) }
-                }
-            }
+            measurePresentation(of: texture, visible: visible, meter: meter,
+                                command: commandBuffer, drawable: drawable)
         }
         #endif
         #if os(macOS)
@@ -415,9 +616,66 @@ public final class RemoteCanvasRenderer {
             }
         }
         #endif
+        if let directFrame {
+            #if !targetEnvironment(simulator)
+            if !asMirror, !recordedDirectPresentation {
+                recordedDirectPresentation = true
+                let logger = Self.logger
+                drawable.addPresentedHandler { drawable in
+                    if drawable.presentedTime > 0 {
+                        logger.notice("Presented Metal decoder texture directly")
+                    }
+                }
+            }
+            #endif
+            commandBuffer.addCompletedHandler { _ in withExtendedLifetime(directFrame) {} }
+        }
+        softwareAccess?.track(commandBuffer)
         commandBuffer.present(drawable)
         commandBuffer.commit()
     }
+
+    #if !targetEnvironment(simulator)
+    private func measurePresentation(
+        of texture: any MTLTexture, visible: CGRect, meter: FramePresentationMeter,
+        command: any MTLCommandBuffer, drawable: any CAMetalDrawable
+    ) {
+        let bounds = visible.integral.intersection(CGRect(x: 0, y: 0, width: texture.width, height: texture.height))
+        guard !bounds.isNull, !bounds.isEmpty,
+              let sample = meter.beginSample(revision: frameRevision, bounds: bounds)
+        else { return }
+        drawable.addPresentedHandler { [weak meter] drawable in
+            let time = drawable.presentedTime
+            guard time > 0 else { return }
+            Task { @MainActor in meter?.finishPresentation(sample.token, at: time) }
+        }
+        guard sample.needsHash else { return }
+        guard let device, let fingerprintPipeline, let buffer = device.makeBuffer(length: FrameFingerprintReadback.byteCount, options: .storageModeShared),
+              let encoder = command.makeComputeCommandEncoder()
+        else {
+            meter.finishHash(sample.token, fingerprint: nil)
+            return
+        }
+        let readback = FrameFingerprintReadback(buffer: buffer)
+        let width = Int(bounds.width), height = Int(bounds.height)
+        var region = SIMD4(UInt32(bounds.minX), UInt32(bounds.minY), UInt32(width), UInt32(height))
+        encoder.label = "RemoteCanvasFingerprint"
+        encoder.setComputePipelineState(fingerprintPipeline)
+        encoder.setTexture(texture, index: 0)
+        encoder.setBuffer(buffer, offset: 0, index: 0)
+        encoder.setBytes(&region, length: MemoryLayout.size(ofValue: region), index: 1)
+        encoder.dispatchThreadgroups(MTLSize(width: FrameFingerprintReadback.blockCount, height: 1, depth: 1),
+                                     threadsPerThreadgroup: MTLSize(width: fingerprintPipeline.threadExecutionWidth,
+                                                                    height: 1, depth: 1))
+        encoder.endEncoding()
+
+        command.addCompletedHandler { [weak meter] command in
+            let fingerprint = command.status == .completed
+                ? readback.fingerprint(width: width, height: height) : nil
+            Task { @MainActor in meter?.finishHash(sample.token, fingerprint: fingerprint) }
+        }
+    }
+    #endif
 
     /// Device exposed to the hosting view. Internal on purpose.
     var metalDevice: (any MTLDevice)? { device }
@@ -466,10 +724,45 @@ public final class RemoteCanvasRenderer {
             )
             return nil
         }
-        if let texture, frameWidth == width, frameHeight == height {
-            return texture
+        if let softwareAccess, texture != nil, frameWidth == width, frameHeight == height {
+            if !softwareAccess.isIdle {
+                // A full upload needs no old pixels. Rotate instead of waiting
+                // for the GPU; submitted commands retain the previous texture.
+                if let replacement = allocateFramebufferTexture(device: device, width: width, height: height) {
+                    self.texture = replacement
+                    self.softwareAccess = FramebufferGPUAccess()
+                } else {
+                    softwareAccess.waitForRecovery()
+                }
+            }
+            compositeCommand = nil
+            compositeReadbackRevision = nil
+            return self.texture
         }
 
+        guard let newTexture = allocateFramebufferTexture(device: device, width: width, height: height)
+        else { return nil }
+        discardCompositeTargetIfResized(width: width, height: height)
+        directFrame = nil
+        compositeCommand = nil
+        compositeReadbackRevision = nil
+        softwareAccess = FramebufferGPUAccess()
+        texture = newTexture
+        frameWidth = width
+        frameHeight = height
+        framePixelSize = CGSize(width: width, height: height)
+        return newTexture
+    }
+
+    private func discardCompositeTargetIfResized(width: Int, height: Int) {
+        if let compositeTarget, compositeTarget.width != width || compositeTarget.height != height {
+            self.compositeTarget = nil
+        }
+    }
+
+    private func allocateFramebufferTexture(
+        device: any MTLDevice, width: Int, height: Int
+    ) -> (any MTLTexture)? {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm,
             width: width,
@@ -478,7 +771,7 @@ public final class RemoteCanvasRenderer {
         )
         descriptor.usage = [.shaderRead]
         #if os(macOS)
-        descriptor.storageMode = .managed
+        descriptor.storageMode = device.hasUnifiedMemory ? .shared : .managed
         #else
         descriptor.storageMode = .shared
         #endif
@@ -488,10 +781,6 @@ public final class RemoteCanvasRenderer {
             return nil
         }
         newTexture.label = "RemoteFramebuffer"
-        texture = newTexture
-        frameWidth = width
-        frameHeight = height
-        framePixelSize = CGSize(width: width, height: height)
         return newTexture
     }
 
@@ -565,50 +854,212 @@ public final class RemoteCanvasRenderer {
                                         filter::linear);
         return remoteTexture.sample(remoteSampler, in.texCoord);
     }
+
+    // One SIMD group per hash. Adjacent lanes read adjacent texels, and
+    // only the 4 KB of reduced results returns to the CPU.
+    kernel void canvasFingerprint(texture2d<float, access::read> texture [[texture(0)]],
+                                  device uint *result [[buffer(0)]],
+                                  constant uint4 &region [[buffer(1)]],
+                                  uint block [[threadgroup_position_in_grid]],
+                                  uint lane [[thread_index_in_simdgroup]],
+                                  uint simdWidth [[threads_per_simdgroup]]) {
+        const uint blockCount = 1024;
+        uint count = region.z * region.w;
+        uint hash = 2166136261u ^ lane;
+        for (uint index = block * simdWidth + lane; index < count; index += blockCount * simdWidth) {
+            uint2 coordinate = region.xy + uint2(index % region.z, index / region.z);
+            uint4 pixel = uint4(round(texture.read(coordinate) * 255.0f));
+            uint packed = pixel.x | (pixel.y << 8) | (pixel.z << 16) | (pixel.w << 24);
+            hash = (hash ^ packed) * 16777619u;
+        }
+        hash = simd_xor(hash);
+        if (lane == 0) result[block] = hash;
+    }
     """
 }
 
-#if os(iOS)
+private struct FrameFingerprintReadback: @unchecked Sendable {
+    static let blockCount = 1024
+    static let byteCount = blockCount * MemoryLayout<UInt32>.stride
+    let buffer: any MTLBuffer
+
+    func fingerprint(width: Int, height: Int) -> FramePresentationMeter.Fingerprint {
+        // Only called after completion of the sole GPU writer to this buffer.
+        let bytes = UnsafeRawBufferPointer(start: buffer.contents(), count: Self.byteCount)
+        var hash = SHA256()
+        hash.update(bufferPointer: bytes)
+        return .init(width: width, height: height, digest: hash.finalize())
+    }
+}
+
+/// Intervals between distinct visible frames ending in this sample window.
+/// A longer pause may reflect an idle desktop, so exclude it from both metrics.
+public struct PresentationIntervals: Sendable {
+    public private(set) var longCount = 0
+    public private(set) var maximumMilliseconds: Double?
+
+    fileprivate mutating func record(_ seconds: CFTimeInterval) {
+        // Round away floating-point noise at the 100 and 500 ms boundaries.
+        let microseconds = (seconds * 1_000_000).rounded()
+        guard microseconds > 0, microseconds <= 500_000 else { return }
+        if microseconds > 100_000 { longCount += 1 }
+        maximumMilliseconds = max(maximumMilliseconds ?? 0, microseconds / 1_000)
+    }
+}
+
 @MainActor
-private final class FramePresentationMeter {
-    private var storage: [UInt8] = []
-    private var cached: (revision: UInt64, bounds: CGRect, value: SHA256.Digest)?
-    private var lastPresented: SHA256.Digest?
-    private var lastTime: CFTimeInterval = 0
-    private var seen: UInt64 = 0
-    private var available = false
-
-    var count: UInt64? { available && lastPresented != nil ? seen : nil }
-
-    func fingerprint(_ texture: any MTLTexture, visible: CGRect, revision: UInt64) -> SHA256.Digest? {
-        let bounds = visible.integral.intersection(CGRect(x: 0, y: 0, width: texture.width, height: texture.height))
-        guard !bounds.isNull, !bounds.isEmpty else { available = false; return nil }
-        let width = Int(bounds.width), height = Int(bounds.height)
-        let bytesPerRow = width * 4
-        let byteCount = bytesPerRow * height
-        // Bound the extra readback during diagnostics on very large viewports.
-        guard byteCount <= 8 * 1024 * 1024 else { available = false; return nil }
-        available = true
-        if let cached, cached.revision == revision, cached.bounds == bounds {
-            return cached.value
-        }
-        if storage.count != byteCount { storage = [UInt8](repeating: 0, count: byteCount) }
-        let region = MTLRegionMake2D(Int(bounds.minX), Int(bounds.minY), width, height)
-        let value = storage.withUnsafeMutableBytes { bytes in
-            texture.getBytes(bytes.baseAddress!, bytesPerRow: bytesPerRow, from: region, mipmapLevel: 0)
-            return SHA256.hash(data: Data(bytesNoCopy: bytes.baseAddress!, count: byteCount, deallocator: .none))
-        }
-        cached = (revision, bounds, value)
-        return value
+final class FramePresentationMeter {
+    struct Fingerprint: Equatable, Sendable {
+        let width: Int
+        let height: Int
+        let digest: SHA256.Digest
     }
 
-    func presented(_ fingerprint: SHA256.Digest, at time: CFTimeInterval) {
-        guard time > lastTime else { return }
-        lastTime = time
-        if lastPresented != fingerprint {
+    struct SampleToken: Hashable, Sendable {
+        let generation: UInt64
+        let id: UInt64
+    }
+
+    private struct Sample {
+        let token: SampleToken
+        let sequence: UInt64?
+        let revision: UInt64
+        let bounds: CGRect
+        var awaitsHash: Bool
+        var fingerprint: Fingerprint?
+        var presentedTime: CFTimeInterval?
+        var expired = false
+    }
+
+    private static let maximumDraws = 32
+    private static let maximumHashes = 4
+    let id = UUID()
+    private var generation: UInt64 = 0
+    private var nextID: UInt64 = 0
+    private var pending: [Sample] = []
+    private var activeHashes: Set<SampleToken> = []
+    private var cached: (id: UInt64, revision: UInt64, bounds: CGRect, fingerprint: Fingerprint)?
+    private var replacementGap = false
+    private var distinctGap = false
+    private var distinctUnknownUntil: CFTimeInterval = 0
+    private var replacementsUnknownUntil: CFTimeInterval = 0
+    private var lastSequence: UInt64?
+    var sequence: UInt64?
+    private var lastPresented: Fingerprint?
+    private var lastDistinctTime: CFTimeInterval?
+    private var intervals = PresentationIntervals()
+    private var lastTime: CFTimeInterval = 0
+    private var seen: UInt64 = 0
+    private var skipped: UInt64 = 0
+
+    var count: UInt64? { lastPresented != nil && CACurrentMediaTime() >= distinctUnknownUntil ? seen : nil }
+    var replaced: UInt64? { lastSequence != nil && CACurrentMediaTime() >= replacementsUnknownUntil ? skipped : nil }
+
+    func takeIntervals() -> PresentationIntervals? {
+        // Keep the previous distinct timestamp across window boundaries.
+        defer { intervals = PresentationIntervals() }
+        return count == nil ? nil : intervals
+    }
+
+    func resetFrame() {
+        generation &+= 1
+        sequence = nil
+        lastSequence = nil
+        lastPresented = nil
+        lastDistinctTime = nil
+        intervals = PresentationIntervals()
+        lastTime = 0
+        pending.removeAll(keepingCapacity: true)
+        cached = nil
+        replacementGap = false
+        distinctGap = false
+        distinctUnknownUntil = 0
+        replacementsUnknownUntil = 0
+    }
+
+    func beginSample(revision: UInt64, bounds: CGRect) -> (token: SampleToken, needsHash: Bool)? {
+        guard pending.count < Self.maximumDraws else {
+            // Ignore this group of samples until an ordered baseline can resume.
+            generation &+= 1
+            pending.removeAll(keepingCapacity: true)
+            replacementGap = true
+            distinctGap = true
+            replacementsUnknownUntil = CACurrentMediaTime() + 1.1
+            distinctUnknownUntil = replacementsUnknownUntil
+            return nil
+        }
+        nextID &+= 1
+        let token = SampleToken(generation: generation, id: nextID)
+        let fingerprint = cached.flatMap { $0.revision == revision && $0.bounds == bounds ? $0.fingerprint : nil }
+        let needsHash = fingerprint == nil && activeHashes.count < Self.maximumHashes
+        if needsHash { activeHashes.insert(token) }
+        pending.append(Sample(token: token, sequence: sequence, revision: revision, bounds: bounds,
+                              awaitsHash: needsHash, fingerprint: fingerprint))
+        Task { @MainActor [weak self] in
+            // A submitted drawable can be discarded without a presentation callback.
+            try? await Task.sleep(for: .milliseconds(500))
+            self?.expire(token)
+        }
+        return (token, needsHash)
+    }
+
+    func finishHash(_ token: SampleToken, fingerprint: Fingerprint?) {
+        guard activeHashes.remove(token) != nil,
+              let index = pending.firstIndex(where: { $0.token == token }) else { return }
+        pending[index].awaitsHash = false
+        pending[index].fingerprint = fingerprint
+        if let fingerprint, token.id > (cached?.id ?? 0) {
+            cached = (token.id, pending[index].revision, pending[index].bounds, fingerprint)
+        }
+        drain()
+    }
+
+    func finishPresentation(_ token: SampleToken, at time: CFTimeInterval) {
+        guard let index = pending.firstIndex(where: { $0.token == token }) else { return }
+        pending[index].presentedTime = time
+        drain()
+    }
+
+    func expire(_ token: SampleToken) {
+        guard let index = pending.firstIndex(where: { $0.token == token }) else { return }
+        pending[index].expired = true
+        drain()
+    }
+
+    private func drain() {
+        while let first = pending.first {
+            guard first.expired || (first.presentedTime != nil && !first.awaitsHash) else { return }
+            pending.removeFirst()
+            guard let time = first.presentedTime else {
+                // An unpresented drawable normally has no callback. Its sequence
+                // may be counted as replaced once a later drawable presents.
+                continue
+            }
+            guard time > lastTime else { continue }
+            lastTime = time
+            if replacementGap {
+                lastSequence = first.sequence
+                replacementGap = false
+            } else if let sequence = first.sequence, sequence > (lastSequence ?? 0) {
+                if let lastSequence { skipped += sequence - lastSequence - 1 }
+                lastSequence = sequence
+            }
+            guard let fingerprint = first.fingerprint else {
+                distinctGap = true
+                distinctUnknownUntil = CACurrentMediaTime() + 1.1
+                continue
+            }
+            if distinctGap {
+                // A missed fingerprint breaks the interval, even if the next
+                // observed frame matches the last one before the gap.
+                lastDistinctTime = time
+            } else if lastPresented != fingerprint {
+                seen += 1
+                if let lastDistinctTime { intervals.record(time - lastDistinctTime) }
+                lastDistinctTime = time
+            }
             lastPresented = fingerprint
-            seen += 1
+            distinctGap = false
         }
     }
 }
-#endif

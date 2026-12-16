@@ -150,6 +150,18 @@ final class RemoteHotCornerTests: XCTestCase {
 }
 
 final class AppSettingsTests: XCTestCase {
+    func testVideoDecodingPersistsAndDefaultsToSoftwareForLegacySettings() throws {
+        let hardware = AppSettings(videoDecoding: .hardware)
+        let encoded = try JSONEncoder().encode(hardware)
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: encoded).videoDecoding, .hardware)
+
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacy.removeValue(forKey: "videoDecoding")
+        let legacyData = try JSONSerialization.data(withJSONObject: legacy)
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: legacyData).videoDecoding, .software)
+        XCTAssertEqual(AppSettings().videoDecoding, .software)
+    }
+
     func testToolbarDockRoundTripsAndDefaultsToBottom() throws {
         let encoded = try JSONEncoder().encode(AppSettings(toolbarDock: .left))
         var object = try XCTUnwrap(

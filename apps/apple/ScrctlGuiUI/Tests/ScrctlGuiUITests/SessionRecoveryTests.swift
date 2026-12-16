@@ -1,0 +1,286 @@
+import Foundation
+@testable import ScrctlGuiUI
+import XCTest
+
+final class SessionRecoveryTests: XCTestCase {
+    func testOnlyNewFramesArmOneProbeForAQuietBurst() {
+        var policy = SessionRecoveryPolicy()
+        policy.record(sequence: 1, at: 0, canArm: true)
+        policy.record(sequence: 1, at: 1, canArm: true)
+        XCTAssertNil(policy.watchDelay(at: 10, quiet: 8))
+        XCTAssertTrue(policy.inputNeedsProbe(at: 10, quiet: 8))
+
+        policy.record(sequence: 2, at: 2, canArm: true)
+        XCTAssertEqual(policy.watchDelay(at: 7, quiet: 8), 3)
+        XCTAssertEqual(policy.watchDelay(at: 10, quiet: 8), 0)
+        policy.disarm()
+        policy.record(sequence: 3, at: 11, canArm: false)
+        XCTAssertNil(policy.watchDelay(at: 50, quiet: 8))
+        XCTAssertFalse(policy.isNewFrame(sequence: 3))
+
+        policy.record(sequence: 4, at: 12, canArm: true)
+        XCTAssertEqual(policy.watchDelay(at: 14, quiet: 8), 6)
+    }
+
+    @MainActor
+    func testRecoveredPathProbesOnceAndAnIdleReplyDoesNotRearm() async {
+        let service = RecoveryService()
+        let clock = RecoveryTestClock()
+        let model = makeModel(service: service, clock: clock)
+        defer { model.stop() }
+        model.start()
+        await drain()
+        service.sessions[0].frame(1)
+        await drain()
+        model.handleRecoveryPath(available: false)
+        model.handleRecoveryPath(available: true)
+        model.handleRecoveryPath(available: true)
+        await drain()
+        let requests = await service.sessions[0].refreshCount
+        XCTAssertEqual(requests, 1)
+        service.sessions[0].frame(2)
+        await drain()
+        await clock.advance(60)
+        XCTAssertTrue(model.state.isConnected)
+        XCTAssertEqual(service.sessions.count, 1)
+        let finalRequests = await service.sessions[0].refreshCount
+        XCTAssertEqual(finalRequests, 1)
+    }
+
+    @MainActor
+    func testSilentProbeClosesOldTransportAndRetryWaitsForPath() async {
+        let service = RecoveryService()
+        let clock = RecoveryTestClock()
+        let model = makeModel(service: service, clock: clock)
+        defer { model.stop() }
+        model.start()
+        await drain()
+        let first = service.sessions[0]
+        first.frame(1)
+        await drain()
+        model.handleRecoveryPath(available: true)
+        await clock.advance(9)
+        model.sendKey(.text("probe"))
+        await drain()
+        let requests = await first.refreshCount
+        XCTAssertEqual(requests, 1)
+
+        await clock.advance(30)
+        XCTAssertEqual(model.state, .reconnecting(attempt: 1))
+        let disconnects = await first.disconnectCount
+        XCTAssertEqual(disconnects, 1)
+        model.handleRecoveryPath(available: false)
+        await clock.advance(15)
+        XCTAssertEqual(service.sessions.count, 1)
+        model.handleRecoveryPath(available: true)
+        await drain()
+        await clock.advance(2)
+        XCTAssertEqual(service.sessions.count, 2)
+        XCTAssertTrue(model.state.isConnected)
+    }
+
+    @MainActor
+    func testRepeatedPathChangesAndForegroundDoNotReplaceHandshakeInFlight() async {
+        let service = RecoveryService()
+        let clock = RecoveryTestClock()
+        let model = makeModel(service: service, clock: clock)
+        defer { model.stop() }
+        model.start()
+        await drain()
+        service.sessions[0].frame(1)
+        await drain()
+        model.handleRecoveryPath(available: false)
+        model.handleRecoveryPath(available: true)
+        await drain()
+        await clock.advance(30)
+        service.holdNextConnection = true
+        await clock.advance(2)
+        XCTAssertEqual(model.state, .reconnecting(attempt: 1))
+        XCTAssertEqual(service.sessions.count, 2)
+
+        model.handleRecoveryPath(available: true)
+        model.handleScenePhase(.inactive)
+        model.handleScenePhase(.active)
+        model.handleRecoveryPath(available: true)
+        await drain()
+        await clock.advance(10)
+        XCTAssertEqual(service.sessions.count, 2)
+        let disconnects = await service.sessions[1].disconnectCount
+        XCTAssertEqual(disconnects, 0)
+    }
+
+    @MainActor
+    func testOfflineRetryDoesNotConsumeTheThreeAttemptBudget() async {
+        let service = RecoveryService()
+        let clock = RecoveryTestClock()
+        let model = makeModel(service: service, clock: clock)
+        defer { model.stop() }
+        model.start()
+        await drain()
+        service.sessions[0].frame(1)
+        await drain()
+        model.handleRecoveryPath(available: false)
+        model.handleRecoveryPath(available: true)
+        await drain()
+        await clock.advance(30)
+        model.handleRecoveryPath(available: false)
+        await clock.advance(100)
+        XCTAssertEqual(service.sessions.count, 1)
+
+        service.failNewConnections = true
+        model.handleRecoveryPath(available: true)
+        await drain()
+        for attempt in 1...3 {
+            XCTAssertEqual(model.state, .reconnecting(attempt: attempt))
+            await clock.advance(2)
+            XCTAssertEqual(service.sessions.count, attempt + 1)
+        }
+        await clock.advance(100)
+        XCTAssertEqual(service.sessions.count, 4)
+        XCTAssertTrue(model.state.isTerminal)
+    }
+
+    @MainActor
+    func testMovingDownloadDefersProbeFailureUntilProgressStops() async {
+        let service = RecoveryService()
+        let clock = RecoveryTestClock()
+        let model = makeModel(service: service, clock: clock)
+        defer { model.stop() }
+        model.start()
+        await drain()
+        let transport = service.sessions[0]
+        transport.frame(1)
+        await drain()
+        model.download(remotePath: "/fixture.bin")
+        XCTAssertTrue(model.hasActiveTransfers)
+        model.handleRecoveryPath(available: false)
+        model.handleRecoveryPath(available: true)
+        await drain()
+
+        await clock.advance(20)
+        transport.downloadProgress(20)
+        await drain()
+        await clock.advance(10)
+        XCTAssertTrue(model.state.isConnected)
+        transport.downloadProgress(20)
+        await drain()
+        await clock.advance(20)
+        XCTAssertEqual(model.state, .reconnecting(attempt: 1))
+    }
+
+    @MainActor
+    func testGuestIsNotAutomaticallyReinvitedAfterProbeTimesOut() async {
+        let service = RecoveryService()
+        let clock = RecoveryTestClock()
+        let model = makeModel(service: service, clock: clock, choice: .guest)
+        defer { model.stop() }
+        model.start()
+        await drain()
+        service.sessions[0].frame(1)
+        await drain()
+        model.handleRecoveryPath(available: false)
+        model.handleRecoveryPath(available: true)
+        await drain()
+        await clock.advance(30)
+        await clock.advance(25)
+        XCTAssertEqual(service.sessions.count, 1)
+        XCTAssertTrue(model.state.isTerminal)
+    }
+
+    @MainActor
+    private func makeModel(service: RecoveryService, clock: RecoveryTestClock,
+                           choice: MacSessionChoice? = nil) -> SessionViewModel {
+        var profile = ConnectionProfile(name: "Recovery fixture", host: "127.0.0.1")
+        profile.controls.autoReconnect = true
+        let model = SessionViewModel(profile: profile, service: service, initialMacSessionChoice: choice)
+        model.recoveryTiming = SessionRecoveryTiming(enabled: true, now: { clock.now }, sleep: clock.sleep)
+        return model
+    }
+}
+
+@MainActor
+private func drain() async {
+    for _ in 0..<40 { await Task.yield() }
+}
+
+@MainActor
+private final class RecoveryTestClock {
+    private var waiters: [(time: TimeInterval, reply: CheckedContinuation<Void, Never>)] = []
+    private(set) var now: TimeInterval = 0
+
+    func sleep(_ delay: TimeInterval) async throws {
+        try Task.checkCancellation()
+        await withCheckedContinuation { waiters.append((now + delay, $0)) }
+        try Task.checkCancellation()
+    }
+
+    func advance(_ seconds: TimeInterval) async {
+        now += seconds
+        let ready = waiters.filter { $0.time <= now }
+        waiters.removeAll { $0.time <= now }
+        ready.forEach { $0.reply.resume() }
+        await drain()
+    }
+
+    deinit {
+        waiters.forEach { $0.reply.resume() }
+    }
+}
+
+@MainActor
+private final class RecoveryService: RemoteSessionService {
+    private(set) var sessions: [RecoveryTransport] = []
+    var holdNextConnection = false
+    var failNewConnections = false
+
+    func makeSession() -> any RemoteSessionProtocol {
+        let session = RecoveryTransport(holdHandshake: holdNextConnection, shouldFail: failNewConnections)
+        holdNextConnection = false
+        sessions.append(session)
+        return session
+    }
+}
+
+private actor RecoveryTransport: RemoteSessionProtocol {
+    nonisolated let events: AsyncStream<RemoteSessionEvent>
+    private nonisolated let stream: AsyncStream<RemoteSessionEvent>.Continuation
+    private(set) var refreshCount = 0
+    private(set) var disconnectCount = 0
+    private let holdHandshake: Bool
+    private let shouldFail: Bool
+
+    init(holdHandshake: Bool, shouldFail: Bool) {
+        self.holdHandshake = holdHandshake
+        self.shouldFail = shouldFail
+        (events, stream) = AsyncStream.makeStream(of: RemoteSessionEvent.self)
+    }
+
+    func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?) async throws {
+        if holdHandshake { try await Task.sleep(for: .seconds(45)) }
+        if shouldFail { throw RemoteSessionFailure(kind: .network, reason: "Offline fixture") }
+        stream.yield(.serverFeatures(appleRemote: true, fileUpload: false, fileDownload: true))
+        stream.yield(.state(.connected))
+    }
+
+    nonisolated func downloadProgress(_ bytes: Int64) {
+        stream.yield(.downloadProgress(name: "fixture.bin", received: bytes, total: 100))
+    }
+
+    nonisolated func frame(_ sequence: UInt64) {
+        stream.yield(.frame(RemoteFrame(width: 1, height: 1, data: Data([0, 0, 0, 255]), sequence: sequence)))
+    }
+
+    func disconnect() async {
+        disconnectCount += 1
+        stream.finish()
+    }
+
+    func requestRefresh() async throws { refreshCount += 1 }
+    func sendPointer(_ event: PointerEvent) async {}
+    func sendKey(_ event: RemoteKeyEvent) async {}
+    func sendClipboard(_ text: String, automatic: Bool) async throws {}
+    func setClipboardSharing(_ enabled: Bool) async throws {}
+    func requestClipboard() async throws -> Bool { false }
+    func setObserveMode(_ observing: Bool) async {}
+    func selectDisplay(_ id: Int?) async throws {}
+}

@@ -2,6 +2,11 @@
 
 Open-source remote desktop client for macOS, iOS and iPadOS, built on a shared Rust core.
 
+## Downloads
+
+- **macOS** — [GitHub Releases](https://github.com/scrctl/scrctl-gui-apple/releases).
+- **iOS and iPadOS** — [Join the TestFlight beta](https://testflight.apple.com/join/xsCBXjPM).
+
 ## Status
 
 Implemented:
@@ -22,6 +27,56 @@ Implemented:
 Planned:
 
 - [ ] macOS Screen Sharing guest requests. Offer a request option in the connection authentication prompt without requiring a remote Mac username or password. The remote Mac must allow screen control requests, and its user must approve before the session starts. Verify approval, denial, cancellation, and the message shown when guest requests are disabled on a real Mac.
+
+## Metal presentation on iPhone
+
+Build 387 on iPhone 13 mini (Core `67f4e1a`) connected to an M2 Max as the only client. Both modes received Adaptive DCT on the same 3008 × 1692 external display at High quality with manual live streaming. The Mac played the same 60 Hz numbered animation. A temporary instrumented build read one marker row from each drawable and matched its presentation timestamp to the source draw. Each mode ran once, with seconds 5–37 used for comparison.
+
+| Metric | Software | Metal |
+|---|---:|---:|
+| Visible marker changes per second | 37.0 | 42.0 |
+| First presentation of changed marker, P50 | 191–196 ms | 177–183 ms |
+| First presentation of changed marker, P90 | 241–247 ms | 227–233 ms |
+| Interval between changes, P90 | 50 ms | 33 ms |
+| Holds over 100 ms | 29 | 32 |
+
+Of 1,345 changed markers in the Metal run, 348 first appeared on a drawable sampling the decoder texture directly. The others used the pixel upload path. The ordinary signed build was also checked separately using its diagnostics panel. Typical latency was lower in this comparison, while long holds persisted. The software sample includes one backward marker transition. Software decoding remains the default.
+
+A subsequent attribution run on Core `94461b9` joined presented drawable IDs to Core frame sequences and rectangle types. In the 32-second baseline, 313 of 974 first presentations of distinct markers sampled a decoder texture directly. Fallbacks comprised 603 partial DCT base updates, 54 refinements and four full base updates without a usable surface. All 661 requested sequences were newer than the last published native surface. Build 387 lacked these per-frame records.
+
+A temporary prototype accepted tile-aligned partial base rectangles of at least 65,536 pixels. In its 32-second window, all 326 direct presentations out of 459 distinct marker transitions came from full base rectangles. The other transitions comprised 115 partial base rectangles below the cutoff and 18 refinements. The new path accounted for zero transitions in that window. Visible marker changes measured 14.3/s versus 30.4/s at baseline, with a different mix of incoming updates. These runs do not justify integrating the prototype.
+
+### GPU patch composition experiment
+
+An iPhone 13 mini used Metal decoding with baseline build 392 (A) and patch composition build 393 (B), both on Core `94461b9`. Runs in B1, A1, A2, B2 order used the same M2 Max, 3008 × 1692 display, High quality, manual live mode and 60 Hz numbered animation. Connections were checked before, during and after each run. With the diagnostics panel off, drawable presentations were matched to source markers over seconds 5–37. Visible-image age was sampled every 100 ms. Copy rates use complete counter intervals within the window and decimal MB/s.
+
+| Run | CPU full | CPU patch | GPU full copy | Visible changes/s | Visible age P90 (ms) | Holds >100 ms | Longest hold (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A1 | 144.9 | 13.1 | 0.0 | 31.8 | 248–248 | 45 | 317 |
+| A2 | 100.9 | 3.7 | 0.0 | 25.0 | 239–239 | 47 | 683 |
+| B1 | 0.0 | 23.8 | 798.1 | 40.0 | 212–212 | 16 | 183 |
+| B2 | 4.2 | 51.3 | 892.3 | 42.0 | 188–188 | 12 | 133 |
+
+A native-resolution desktop seed occupies 20.36 MB. Counters measure logical pixel bytes. Physical memory traffic was unmeasured and server rectangle mixes could vary between runs. With diagnostics enabled in separate 32-second runs, the baseline showed 42.8 visible changes/s and the candidate showed 21.3 and 20.0. The candidate waits for outstanding GPU work before its diagnostic fingerprint readback.
+
+### Asynchronous diagnostics fingerprints
+
+QA build 395 used experimental commit `0ce45dd` and recorded drawable presentation times and animation markers on the iPhone 13 mini. The same Apple Adaptive DCT connection replayed the animation four times with diagnostics on, off, off, then on. All four runs had direct clock calibration over seconds 5–32. The last run lacked direct calibration after the planned 37-second endpoint, so the table uses the same 27-second window throughout. All 271 visible-age samples per run had identifiable markers. The widest clock-offset interval was 6.9 ms. The rate counts visible marker transitions. Visible age includes the time a picture remains displayed after presentation.
+
+| Panel | Visible changes/s | Visible age P50 (ms) | Visible age P90 (ms) | Holds >100 ms | Longest hold (ms) |
+|---|---:|---:|---:|---:|---:|
+| On | 39.0 | 143–159 | 226–243 | 35 | 167 |
+| Off | 38.8 | 151–168 | 234–251 | 38 | 183 |
+| Off | 37.8 | 175 | 259 | 47 | 200 |
+| On | 38.7 | 182 | 249 | 39 | 217 |
+
+The panel reported live values in both enabled runs. The drop to roughly 20–21 visible changes/s previously observed with diagnostics enabled on build 393 did not recur. Long holds remained. Preliminary runs that fell back to ZRLE or overlapped movement of the phone, wireless debugging loss and retransmissions on the old VNC connection were excluded. Server output and network conditions can still vary within one connection.
+
+## Foreground connection recovery on iPhone
+
+An iPhone 13 mini displayed numbered color markers from a temporary standard RFB server. After two frames about 320 ms apart, the server left the old TCP connection open and silent in both directions while continuing to accept new connections. Build 389 still showed the old marker after more than 60 seconds of silence. Build 396 (Apple GUI `b007613`, same Core) established a second connection after 38.2 seconds of silence. The phone displayed its new color and marker. With the new desktop held still, the server answered one full refresh with identical pixels and the connection remained healthy for the following 41 seconds of observation. In a separate healthy session, confirming a manual disconnect produced EOF and no new connection during the next 12 seconds.
+
+This device test covered an unresponsive foreground session with a reachable server. A physical handoff between Wi-Fi access points was not reproduced under controlled conditions.
 
 ## Layout
 
@@ -89,6 +144,6 @@ The `Snapshot` workflow (manual dispatch) builds and publishes:
 
 - `ScrctlGui-snapshot-macos.zip` — unsigned until notarization credentials are configured
 
-Stable releases attach a macOS archive. iOS is distributed through the App Store.
+Stable releases attach a macOS archive. iOS and iPadOS beta builds are distributed through TestFlight.
 
 The `Build` environment holds the macOS Apple ID notarization secrets (`NOTARY_APPLE_ID`, `NOTARY_APP_PASSWORD`), the variables `SIGNING_IDENTITY` / `SIGNING_TEAM_ID`, and the `APPLE_CERTIFICATE_P12_BASE64` / `APPLE_CERTIFICATE_PASSWORD` secrets. Without the certificate secrets the snapshot macOS build is packaged unsigned.

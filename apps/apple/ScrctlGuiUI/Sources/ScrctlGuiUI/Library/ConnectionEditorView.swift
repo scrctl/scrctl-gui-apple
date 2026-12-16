@@ -25,6 +25,8 @@ public struct ConnectionEditorView: View {
 
     @State private var draft: ConnectionProfile
     @State private var password: String = ""
+    @State private var spiceTicket = ""
+    @State private var proxmox = ProxmoxLookup()
     @State private var sshEnabled = false
     @State private var sshHost = ""
     @State private var sshPort = "22"
@@ -87,8 +89,12 @@ public struct ConnectionEditorView: View {
         }
         .onAppear {
             applySettingsDefaults()
-            if !isCreating {
-                password = OpenScreensCredentials.password(for: draft.id) ?? ""
+            if !isCreating && !draft.usesProxmox {
+                if draft.usesSpice {
+                    spiceTicket = OpenScreensCredentials.secret(kind: OpenScreensCredentials.spiceTicketKind, for: draft.id) ?? ""
+                } else {
+                    password = OpenScreensCredentials.password(for: draft.id) ?? ""
+                }
                 sshPassword = OpenScreensCredentials.secret(kind: "ssh-password", for: draft.id) ?? ""
                 sshKeyPassphrase = OpenScreensCredentials.secret(kind: "ssh-passphrase", for: draft.id) ?? ""
             }
@@ -109,6 +115,7 @@ public struct ConnectionEditorView: View {
             sshKeyFiles = SSHKeyCatalog.available()
             #endif
         }
+        .onDisappear { proxmox.clear() }
         .alert(
             "Cannot Save Connection",
             isPresented: Binding(
@@ -270,37 +277,87 @@ public struct ConnectionEditorView: View {
     @ViewBuilder
     private var connectionSection: some View {
         Section {
-            TextField("Name", text: $draft.name, prompt: Text("Studio Mac"))
-            Picker("System", selection: $draft.platform) {
-                ForEach(RemoteOS.allCases) { platform in
-                    Text(platform.title).tag(platform)
+            Picker("Protocol", selection: Binding(
+                get: { draft.protocolKind ?? .vnc },
+                set: selectProtocol
+            )) {
+                Text("VNC").tag(DesktopProtocol.vnc)
+                Text("SPICE TLS (Experimental)").tag(DesktopProtocol.spice)
+                Text("Proxmox VE").tag(DesktopProtocol.proxmox)
+            }
+            TextField("Hostname", text: Binding(
+                get: { draft.host },
+                set: { value in
+                    guard value != draft.host else { return }
+                    if draft.usesProxmox { resetProxmoxOrigin() }
+                    draft.host = value
                 }
-            }
-            .onChange(of: draft.platform) { _, _ in
-                if draft.supportedDisconnectAction == .none { draft.disconnectAction = nil }
-            }
-
-            if !draft.isValid {
-                Label(
-                    missingFieldsMessage,
-                    systemImage: "exclamationmark.circle.fill"
-                )
-                .font(.footnote)
-                .foregroundStyle(Theme.Colors.danger)
-            }
-        } header: {
-            Text("Details")
-        }
-
-        Section {
-            TextField("Hostname", text: $draft.host, prompt: Text("hostname or IP address"))
+            ), prompt: Text("hostname or IP address"))
                 .modifier(HostInputStyle())
-            TextField("Port", value: $draft.port, format: .number)
+            if draft.usesProxmox {
+                TextField("HTTPS Port", text: Binding(
+                    get: { draft.connectionPort == 0 ? "" : String(draft.connectionPort) },
+                    set: { text in
+                        let port = Int(text) ?? 0
+                        guard port != draft.connectionPort else { return }
+                        resetProxmoxOrigin()
+                        draft.proxmoxPort = port
+                    }
+                ))
                 .monospacedDigit()
+                #if os(iOS)
+                .keyboardType(.numberPad)
+                #endif
+            } else if draft.usesSpice {
+                TextField("TLS Port", value: Binding(
+                    get: { draft.connectionPort }, set: { draft.spiceTLSPort = $0 }
+                ), format: .number.grouping(.never))
+                .monospacedDigit()
+            } else {
+                TextField("Port", value: $draft.port, format: .number)
+                    .monospacedDigit()
+            }
+            if spiceTunnelConflict {
+                Label("SPICE requires a direct connection. Switch back to VNC and remove the tunnel first.",
+                      systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Theme.Colors.danger)
+            }
         } header: {
             Text("Address")
         } footer: {
             Text(addressFooter)
+            if case .edit(let old) = mode, (old.protocolKind ?? .vnc) != (draft.protocolKind ?? .vnc) {
+                Text("Saving a different protocol removes the previous protocol’s saved password or ticket.")
+            }
+        }
+
+        if draft.usesProxmox && !spiceTunnelConflict {
+            ProxmoxChooser(draft: $draft, lookup: proxmox)
+        }
+
+        if !draft.usesProxmox || draft.proxmoxVMID != nil {
+            Section {
+                TextField("Name", text: $draft.name, prompt: Text("Studio Mac"))
+                Picker("System", selection: $draft.platform) {
+                    ForEach(RemoteOS.allCases) { platform in
+                        Text(platform.title).tag(platform)
+                    }
+                }
+                .onChange(of: draft.platform) { _, _ in
+                    if draft.supportedDisconnectAction == .none { draft.disconnectAction = nil }
+                }
+
+                if !draft.isValid && !spiceTunnelConflict {
+                    Label(
+                        missingFieldsMessage,
+                        systemImage: "exclamationmark.circle.fill"
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(Theme.Colors.danger)
+                }
+            } header: {
+                Text("Details")
+            }
         }
 
         Section {
@@ -331,6 +388,66 @@ public struct ConnectionEditorView: View {
 
     @ViewBuilder
     private var securitySection: some View {
+        if draft.usesProxmox {
+            Section {
+                if let pin = draft.proxmoxFingerprint {
+                    Text("Trusted SHA-256 Fingerprint")
+                    Text(verbatim: pin)
+                        .font(.caption.monospaced())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    Button("Forget Certificate") { resetProxmoxOrigin() }
+                }
+                if let account = ProxmoxAccount(draft), ProxmoxSessions.shared.signedIn(account) {
+                    Button("Sign Out of Proxmox VE") {
+                        proxmox.clear()
+                        ProxmoxSessions.shared.forget(account)
+                    }
+                } else {
+                    Text("Your password is not saved. The login lasts until it expires or you quit Scrctl.")
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Security")
+            }
+        } else if draft.usesSpice {
+            Section {
+                SecureField("SPICE Ticket", text: $spiceTicket, prompt: Text("Optional"))
+                    .modifier(PlainInputStyle())
+            } header: {
+                Text("Authentication")
+            } footer: {
+                Text("The ticket is stored separately from your VNC password in Keychain.")
+            }
+
+            Section {
+                TextEditor(text: Binding(
+                    get: { draft.spiceCAPEM ?? "" }, set: { draft.spiceCAPEM = $0 }
+                ))
+                .font(.caption.monospaced())
+                .frame(minHeight: 120)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .accessibilityLabel("CA Certificate (PEM)")
+                if !draft.spiceCAIsValid {
+                    Label("Paste only PEM certificates, up to 256 KiB. Do not include private keys.",
+                          systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Theme.Colors.danger)
+                }
+            } header: {
+                Text("CA Certificate (PEM)")
+            } footer: {
+                Text("Leave empty for public CAs. For a private or self-signed CA, paste its certificate here.")
+            }
+        } else {
+            vncSecuritySection
+        }
+    }
+
+    @ViewBuilder
+    private var vncSecuritySection: some View {
         Section {
             Picker("Authentication", selection: Binding(
                 get: { draft.authentication == .macOSAccountSharing ? .macOSAccount : draft.authentication },
@@ -363,6 +480,7 @@ public struct ConnectionEditorView: View {
 
         Section {
             Toggle("Tunnel through SSH", isOn: $sshEnabled)
+                .onChange(of: sshEnabled) { _, enabled in draft.ssh?.enabled = enabled }
 
             if sshEnabled {
                 TextField("SSH host", text: $sshHost, prompt: Text("Same as hostname"))
@@ -741,7 +859,14 @@ public struct ConnectionEditorView: View {
                 }
             }
             Toggle("Start in Observe Mode", isOn: $draft.controls.startInObserveMode)
-            Toggle("Use Shared Clipboard", isOn: $draft.controls.sharedClipboard)
+            if draft.usesSpice {
+                Toggle("Use Shared Clipboard", isOn: Binding(
+                    get: { draft.controls.spiceSharedClipboard == true },
+                    set: { draft.controls.spiceSharedClipboard = $0 }
+                ))
+            } else {
+                Toggle("Use Shared Clipboard", isOn: $draft.controls.sharedClipboard)
+            }
             Toggle("Remember Selected Display", isOn: Binding(
                 get: { draft.remembersSelectedDisplay },
                 set: { draft.rememberSelectedDisplay = $0 }
@@ -749,32 +874,39 @@ public struct ConnectionEditorView: View {
         } header: {
             Text("Session")
         } footer: {
-            Text("Observe mode disables remote input. Shared Clipboard automatically exchanges text. You can also send or get text manually.")
+            if draft.usesSpice {
+                Text("A SPICE session started in observe mode stays read-only until you reconnect with control enabled.")
+                Text("Shared Clipboard automatically exchanges text with the SPICE guest agent while you have control.")
+            } else {
+                Text("Observe mode disables remote input. Shared Clipboard automatically exchanges text. You can also send or get text manually.")
+            }
         }
     }
 
     @ViewBuilder
     private var advancedSection: some View {
         Section {
-            Picker("JPEG Quality", selection: Binding(
-                get: { draft.initialQuality },
-                set: { draft.quality = $0 }
-            )) {
-                ForEach(ConnectionQuality.allCases) { quality in
-                    Text(quality.title).tag(quality)
+            if !draft.usesSpice {
+                Picker("JPEG Quality", selection: Binding(
+                    get: { draft.initialQuality },
+                    set: { draft.quality = $0 }
+                )) {
+                    ForEach(ConnectionQuality.allCases) { quality in
+                        Text(quality.title).tag(quality)
+                    }
                 }
-            }
-            Picker("Frame Update Mode", selection: Binding(
-                get: { draft.initialFrameUpdatePolicy },
-                set: { draft.frameUpdatePolicy = $0 }
-            )) {
-                ForEach(FrameUpdatePolicy.allCases) { policy in
-                    Text(policy.title).tag(policy)
+                Picker("Frame Update Mode", selection: Binding(
+                    get: { draft.initialFrameUpdatePolicy },
+                    set: { draft.frameUpdatePolicy = $0 }
+                )) {
+                    ForEach(FrameUpdatePolicy.allCases) { policy in
+                        Text(policy.title).tag(policy)
+                    }
                 }
+                #if os(macOS)
+                .help("Live streaming requires server support. Other servers use on-demand updates.")
+                #endif
             }
-            #if os(macOS)
-            .help("Live streaming requires server support. Other servers use on-demand updates.")
-            #endif
             Picker("Display Scaling", selection: $draft.controls.scaling) {
                 ForEach([RemoteContentMode.fit, .fill]) { mode in
                     Text(mode.title).tag(mode)
@@ -842,19 +974,49 @@ public struct ConnectionEditorView: View {
         return nil
     }
 
+    private var spiceTunnelConflict: Bool {
+        draft.usesSpice && (sshEnabled || draft.hasWireGuardConfig || draft.hasOpenVpnConfig)
+    }
+
     private var passwordRequiredError: String? {
+        guard !draft.usesSpice else { return nil }
         guard draft.authentication != .none, password.isEmpty else { return nil }
         return NSLocalizedString("Enter a password to continue.", comment: "Missing password")
     }
 
     private var canSave: Bool {
         draft.isValid
+            && !proxmox.loading && proxmox.pendingFingerprint == nil
             && sshValidationError == nil
             && passwordRequiredError == nil
-            && !tunnelConflict
+            && !tunnelConflict && !spiceTunnelConflict
     }
 
     // MARK: - Actions
+
+    private func resetProxmoxOrigin() {
+        proxmox.clear()
+        draft.proxmoxVMID = nil
+        draft.proxmoxFingerprint = nil
+    }
+
+    private func selectProtocol(_ kind: DesktopProtocol) {
+        guard kind != (draft.protocolKind ?? .vnc) else { return }
+        if draft.usesProxmox || kind == .proxmox {
+            proxmox.clear()
+            draft.clearProxmoxTarget()
+            draft.username = ""
+            draft.spiceCAPEM = nil
+            password = ""
+            spiceTicket = ""
+            draft.authentication = .vncPassword
+            if kind == .proxmox {
+                draft.platform = .generic
+                draft.disconnectAction = nil
+            }
+        }
+        draft.protocolKind = kind == .vnc ? nil : kind
+    }
 
     private func applySettingsDefaults() {
         guard isCreating, !appliedSettingsDefaults else { return }
@@ -887,7 +1049,17 @@ public struct ConnectionEditorView: View {
         // Write credentials before touching the library so a rejected Keychain
         // write keeps the editor open instead of leaving a connection that
         // silently lacks its password.
-        if profile.authentication == .none {
+        if profile.usesProxmox {
+            proxmox.clear()
+        } else if profile.usesSpice {
+            let kind = OpenScreensCredentials.spiceTicketKind
+            if spiceTicket.isEmpty {
+                if !isCreating { OpenScreensCredentials.deleteSecret(kind: kind, for: profile.id) }
+            } else if !OpenScreensCredentials.setSecret(spiceTicket, kind: kind, for: profile.id) {
+                saveError = NSLocalizedString("The SPICE ticket could not be saved to Keychain.", comment: "SPICE ticket")
+                return
+            }
+        } else if profile.authentication == .none {
             if !isCreating || storedNewVNCPassword {
                 OpenScreensCredentials.deletePassword(for: profile.id)
                 storedNewVNCPassword = false
@@ -948,6 +1120,15 @@ public struct ConnectionEditorView: View {
             OpenScreensCredentials.deleteSecret(kind: "ssh-passphrase", for: profile.id)
         }
 
+        if case .edit(let old) = mode, (old.protocolKind ?? .vnc) != (profile.protocolKind ?? .vnc) {
+            // A later edit can also change the host. Do not retain credentials
+            // for a protocol that is no longer attached to this profile.
+            if old.protocolKind == .spice {
+                OpenScreensCredentials.deleteSecret(kind: OpenScreensCredentials.spiceTicketKind, for: old.id)
+            } else if !old.usesProxmox {
+                OpenScreensCredentials.deletePassword(for: old.id)
+            }
+        }
         if isCreating {
             store.add(profile)
         } else {
@@ -975,6 +1156,15 @@ public struct ConnectionEditorView: View {
     }
 
     private var addressFooter: String {
+        if draft.usesProxmox {
+            return String(localized: "Enter the Proxmox VE server address. Scrctl requests a new SPICE console on each connection.")
+        }
+        if draft.usesSpice {
+            return NSLocalizedString(
+                "Use the server’s TLS port. Experimental support covers basic uncompressed drawing on one display channel.",
+                comment: "SPICE address"
+            )
+        }
         guard !draft.trimmedHost.isEmpty else {
             return NSLocalizedString(
                 "The server's hostname or IP address. VNC uses port 5900 by default.",
@@ -994,6 +1184,14 @@ public struct ConnectionEditorView: View {
     }
 
     private var missingFieldsMessage: String {
+        if draft.usesSpice {
+            if !(1...65535).contains(draft.connectionPort) {
+                return NSLocalizedString("TLS port must be between 1 and 65535.", comment: "SPICE TLS port")
+            }
+            if !draft.spiceCAIsValid {
+                return NSLocalizedString("Check the CA certificate in Security.", comment: "SPICE CA")
+            }
+        }
         if draft.trimmedName.isEmpty && draft.trimmedHost.isEmpty {
             return NSLocalizedString("Enter a name and a hostname to continue.", comment: "Missing fields")
         }

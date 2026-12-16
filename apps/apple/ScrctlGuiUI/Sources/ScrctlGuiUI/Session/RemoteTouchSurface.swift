@@ -44,6 +44,9 @@ struct RemoteTouchSurface: UIViewRepresentable {
 final class TouchGestureView: UIView, UIGestureRecognizerDelegate {
     var handlers: RemoteTouchSurface?
 
+    // Reserve three-finger gestures on the remote canvas for remote input.
+    override var editingInteractionConfiguration: UIEditingInteractionConfiguration { .none }
+
     private var twoPanTranslation = CGPoint.zero
     private var pinchActive = false
     private var pressActive = false
@@ -85,6 +88,7 @@ final class TouchGestureView: UIView, UIGestureRecognizerDelegate {
         let threeTap = UITapGestureRecognizer(target: self, action: #selector(handleThreeTap))
         threeTap.numberOfTouchesRequired = 3
         addGestureRecognizer(threeTap)
+        twoDoubleTap.require(toFail: threeTap)
 
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch))
         pinch.delegate = self
@@ -97,6 +101,7 @@ final class TouchGestureView: UIView, UIGestureRecognizerDelegate {
 
         let held = HeldDragGestureRecognizer(target: self, action: #selector(handleHeldDrag))
         addGestureRecognizer(held)
+        held.require(toFail: threeTap)
 
         let heldRight = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress))
         heldRight.numberOfTouchesRequired = 2

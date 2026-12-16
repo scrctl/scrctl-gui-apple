@@ -4,6 +4,8 @@ import SwiftUI
 struct CredentialPrompt: View {
     let endpoint: String
     let challenge: RemoteFailureKind
+    let isSpice: Bool
+    let isProxmox: Bool
     let isConnecting: Bool
     let isAwaitingMacPermission: Bool
     @State var username: String
@@ -78,7 +80,9 @@ struct CredentialPrompt: View {
     private var credentialFields: some View {
         Section {
             Group {
-                if showUsername || requiresUsername {
+                if isProxmox {
+                    LabeledContent("User Name") { Text(verbatim: username) }
+                } else if !isSpice && (showUsername || requiresUsername) {
                     TextField("User Name", text: $username)
                         .textContentType(.username)
                         .autocorrectionDisabled()
@@ -88,18 +92,18 @@ struct CredentialPrompt: View {
                         .focused($focused, equals: .username)
                         .submitLabel(.next)
                         .onSubmit { focused = .password }
-                } else {
+                } else if !isSpice {
                     Button("Use a Mac account") {
                         showUsername = true
                         focused = .username
                     }
                 }
-                SecureField("Password", text: $password)
+                SecureField(LocalizedStringKey(isSpice && !isProxmox ? "SPICE Ticket" : "Password"), text: $password)
                     .textContentType(.password)
                     .focused($focused, equals: .password)
                     .submitLabel(.go)
                     .onSubmit(submit)
-                Toggle("Remember Credentials", isOn: $remember)
+                if !isProxmox { Toggle("Remember Credentials", isOn: $remember) }
             }
             .disabled(isConnecting)
         } header: {
@@ -110,12 +114,21 @@ struct CredentialPrompt: View {
             } else if challenge == .macGuestRequestFailed {
                 Text("The Mac did not grant screen sharing permission.")
                     .foregroundStyle(.red)
+            } else if isProxmox {
+                if challenge == .authenticationFailed {
+                    Text("Proxmox VE rejected the login or the session expired. Sign in again.")
+                        .foregroundStyle(.red)
+                }
+                Text("Your password is not saved. The login lasts until it expires or you quit Scrctl.")
+            } else if isSpice && challenge == .authenticationFailed {
+                Text("The SPICE ticket was rejected or may have expired. Enter a new ticket.")
+                    .foregroundStyle(.red)
             } else if challenge == .authenticationFailed {
                 Text("Authentication failed. Try again.")
                     .foregroundStyle(.red)
             }
         }
-        if challenge.offersMacGuestAccess {
+        if !isSpice && challenge.offersMacGuestAccess {
             Section {
                 Button(action: onRequestPermission) {
                     Text("Ask for Permission")
@@ -146,6 +159,6 @@ struct CredentialPrompt: View {
         guard canConnect else { return }
         let entered = password
         password = ""
-        onConnect(username, entered, remember)
+        onConnect(isSpice && !isProxmox ? "" : username, entered, !isProxmox && remember)
     }
 }
