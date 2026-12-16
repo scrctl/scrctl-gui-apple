@@ -67,81 +67,7 @@ public struct SessionScreen: View {
 
     public var body: some View {
         @Bindable var model = model
-        ZStack {
-            Theme.Colors.canvas
-                .ignoresSafeArea()
-
-            #if os(iOS)
-            remoteCanvas
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            #endif
-
-            ZStack {
-                #if os(macOS)
-                remoteCanvas.accessibilityHidden(true)
-                #endif
-                cursorOverlay
-                if let native = model.nativeCanvas {
-                    GeometryReader { proxy in
-                        if model.state.isConnected, let rect = model.displayedImageRect(in: proxy.size) {
-                            native.inputOverlay(imageRect: rect)
-                        }
-                    }
-                    .clipped()
-                } else {
-                    pointerSurface
-                        .allowsHitTesting(model.state.isConnected && model.frameSize != nil)
-                }
-                if let indicator = pressIndicator {
-                    GeometryReader { geometry in
-                        let size = geometry.size
-                        Circle()
-                            .fill(indicator.color.opacity(0.9))
-                            .frame(width: 22, height: 22)
-                            .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 2))
-                            .shadow(color: indicator.color.opacity(0.55), radius: 8)
-                            .position(pressIndicatorPoint(finger: indicator.point, in: size))
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-            }
-            #if os(iOS)
-            .clipped()
-            .padding(toolbarInsets)
-            #endif
-            #if os(macOS)
-            if model.state.isConnected && model.supportsFileDownload {
-                RemoteDragOutHandle(model: model)
-                    .frame(width: 112, height: 38)
-                    .padding(.leading, 14)
-                    .padding(.bottom, 16)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            }
-            #endif
-            if model.state.isConnected && model.nativeCanvas == nil { hardwareKeyboardLayer }
-
-            if model.state.isTerminal && model.credentialChallenge == nil {
-                connectionClosedOverlay
-            } else if (!model.state.isConnected || model.frameSize == nil) && presentedChallenge == nil && model.credentialChallenge == nil {
-                connectingOverlay
-            }
-
-            if model.state.isConnected && model.frameSize != nil {
-                #if os(iOS)
-                if !softwareKeyboardVisible { chrome }
-                #else
-                chrome
-                #endif
-                toast
-                transferStatus
-            }
-
-            if isDropTargeted {
-                dropTargetOverlay
-            }
-        }
+        sessionLayers
         .background(Theme.Colors.canvas)
         .overlay(alignment: .topLeading) {
             if showsDiagnostics, let session = model.diagnosticsSession, model.state.isConnected {
@@ -221,23 +147,7 @@ public struct SessionScreen: View {
             get: { presentedChallenge != nil },
             set: { if !$0 { presentedChallenge = nil } }
         )) {
-            if let challenge = presentedChallenge {
-                CredentialPrompt(
-                    endpoint: model.profile.endpoint, challenge: challenge, isSpice: model.profile.usesSpice,
-                    isProxmox: model.profile.usesProxmox, isConnecting: model.credentialChallenge == nil,
-                    isAwaitingMacPermission: model.isAwaitingMacPermission,
-                    username: model.loginUsername, remember: model.rememberLogin,
-                    onConnect: model.submitCredentials,
-                    onRequestPermission: model.requestMacGuestAccess,
-                    onCancel: {
-                        presentedChallenge = nil
-                        closeSession()
-                    },
-                    highPerformanceValidator: model.profile.usesMacHighPerformance ? ConnectionProfile.validHPPassword : nil,
-                    hpCanRemember: model.nativeService?.canRemember == true
-                )
-                .interactiveDismissDisabled()
-            }
+            authenticationSheet
         }
         .alert(
             "Disconnect from “\(model.profile.name)”?",
@@ -283,6 +193,110 @@ public struct SessionScreen: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Enter the POSIX path of a file on the remote computer. You can find its save location in File Transfers.")
+        }
+    }
+
+    @ViewBuilder
+    private var authenticationSheet: some View {
+        if let challenge = presentedChallenge {
+            CredentialPrompt(
+                endpoint: model.profile.endpoint, challenge: challenge, isSpice: model.profile.usesSpice,
+                isProxmox: model.profile.usesProxmox, isConnecting: model.credentialChallenge == nil,
+                isAwaitingMacPermission: model.isAwaitingMacPermission,
+                username: model.loginUsername, remember: model.rememberLogin,
+                onConnect: model.submitCredentials,
+                onRequestPermission: model.requestMacGuestAccess,
+                onCancel: {
+                    presentedChallenge = nil
+                    closeSession()
+                },
+                isHighPerformance: model.profile.usesMacHighPerformance,
+                hpCanRemember: model.nativeService?.canRemember == true
+            )
+            .interactiveDismissDisabled()
+        }
+    }
+
+    @ViewBuilder
+    private var sessionInput: some View {
+        if let native = model.nativeCanvas {
+            GeometryReader { proxy in
+                if model.state.isConnected, let rect = model.displayedImageRect(in: proxy.size) {
+                    native.inputOverlay(imageRect: rect)
+                }
+            }
+            .clipped()
+        } else {
+            pointerSurface
+                .allowsHitTesting(model.state.isConnected && model.frameSize != nil)
+        }
+    }
+
+    private var sessionLayers: some View {
+        ZStack {
+            Theme.Colors.canvas
+                .ignoresSafeArea()
+
+            #if os(iOS)
+            remoteCanvas
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            #endif
+
+            ZStack {
+                #if os(macOS)
+                remoteCanvas.accessibilityHidden(true)
+                #endif
+                cursorOverlay
+                sessionInput
+                if let indicator = pressIndicator {
+                    GeometryReader { geometry in
+                        let size = geometry.size
+                        Circle()
+                            .fill(indicator.color.opacity(0.9))
+                            .frame(width: 22, height: 22)
+                            .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 2))
+                            .shadow(color: indicator.color.opacity(0.55), radius: 8)
+                            .position(pressIndicatorPoint(finger: indicator.point, in: size))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            #if os(iOS)
+            .clipped()
+            .padding(toolbarInsets)
+            #endif
+            #if os(macOS)
+            if model.state.isConnected && model.supportsFileDownload {
+                RemoteDragOutHandle(model: model)
+                    .frame(width: 112, height: 38)
+                    .padding(.leading, 14)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            }
+            #endif
+            if model.state.isConnected && model.nativeCanvas == nil { hardwareKeyboardLayer }
+
+            if model.state.isTerminal && model.credentialChallenge == nil {
+                connectionClosedOverlay
+            } else if (!model.state.isConnected || model.frameSize == nil) && presentedChallenge == nil && model.credentialChallenge == nil {
+                connectingOverlay
+            }
+
+            if model.state.isConnected && model.frameSize != nil {
+                #if os(iOS)
+                if !softwareKeyboardVisible { chrome }
+                #else
+                chrome
+                #endif
+                toast
+                transferStatus
+            }
+
+            if isDropTargeted {
+                dropTargetOverlay
+            }
         }
     }
 

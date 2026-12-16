@@ -16,12 +16,12 @@ public struct CredentialPrompt: View {
 
     // A saved Mac High Performance account is fixed for this connection.
     // Keep the protocol's byte limit in the caller, shared with Quick Connect.
-    var highPerformanceValidator: ((String) -> Bool)? = nil
+    var isHighPerformance = false
 
     var hpCanRemember = false
 
     private var showsProgress: Bool {
-        isConnecting && (isProxmox || highPerformanceValidator != nil)
+        isConnecting && (isProxmox || isHighPerformance)
     }
 
     @State private var password = ""
@@ -32,7 +32,7 @@ public struct CredentialPrompt: View {
     private var requiresUsername: Bool { challenge.requiresMacAccount }
     private var canConnect: Bool {
         !isConnecting && !password.isEmpty
-            && (highPerformanceValidator?(password) ?? true)
+            && (!isHighPerformance || ConnectionProfile.validHPPassword(password))
             && (!requiresUsername || !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
@@ -92,7 +92,7 @@ public struct CredentialPrompt: View {
     private var credentialFields: some View {
         Section {
             Group {
-                if isProxmox || highPerformanceValidator != nil {
+                if isProxmox || isHighPerformance {
                     LabeledContent("User Name") { Text(verbatim: username) }
                 } else if !isSpice && (showUsername || requiresUsername) {
                     TextField("User Name", text: $username)
@@ -120,9 +120,9 @@ public struct CredentialPrompt: View {
         } header: {
             Text(verbatim: endpoint)
         } footer: {
-            if let validate = highPerformanceValidator {
+            if isHighPerformance {
                 VStack(alignment: .leading, spacing: 6) {
-                    if !password.isEmpty && !validate(password) {
+                    if !password.isEmpty && !ConnectionProfile.validHPPassword(password) {
                         Text("Use up to 63 UTF-8 bytes without null characters.")
                             .foregroundStyle(.red)
                     }
@@ -186,7 +186,7 @@ public struct CredentialPrompt: View {
             .focused($focused, equals: .password)
             .submitLabel(.go)
             .onSubmit(submit)
-        if highPerformanceValidator == nil || hpCanRemember {
+        if !isHighPerformance || hpCanRemember {
             Toggle("Remember Credentials", isOn: $remember)
         }
     }
