@@ -25,28 +25,14 @@ cargo build --locked --release --target aarch64-apple-darwin -p xdb-ffi --featur
 DYLD_LIBRARY_PATH="$XDB_LIB_DIR" cargo run --locked -p rfb-ffi-bindgen -- generate \
   --library target/aarch64-apple-darwin/release/libxdb_ffi.dylib \
   --language swift --out-dir "$stage" --no-format
-framework="$stage/xdb_ffiFFI.framework"
-mkdir -p "$framework/Versions/A/"{Headers,Modules,Resources}
-ln -s A "$framework/Versions/Current"
-for component in Headers Modules Resources xdb_ffiFFI; do
-  ln -s "Versions/Current/$component" "$framework/$component"
-done
-cp "$stage/xdb_ffiFFI.h" "$framework/Headers/"
-# A framework keeps this module map separate from the existing RFB headers.
-sed 's/^module /framework module /' "$stage/xdb_ffiFFI.modulemap" > "$framework/Modules/module.modulemap"
-cp target/aarch64-apple-darwin/release/libxdb_ffi.a "$framework/xdb_ffiFFI"
-cat > "$framework/Resources/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>org.scrctl.xdb-ffi</string>
-<key>CFBundleExecutable</key><string>xdb_ffiFFI</string>
-<key>CFBundlePackageType</key><string>FMWK</string>
-<key>CFBundleVersion</key><string>1</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
-</dict></plist>
-PLIST
-xcodebuild -create-xcframework -framework "$framework" -output "$stage/XdbCore.xcframework"
+# Package the archive as a library slice like rfb-ffi. With a framework
+# slice Xcode embeds a resource-only shell after stripping the static binary.
+mkdir -p "$stage/headers"
+cp "$stage/xdb_ffiFFI.h" "$stage/headers/"
+cp "$stage/xdb_ffiFFI.modulemap" "$stage/headers/module.modulemap"
+xcodebuild -create-xcframework \
+  -library target/aarch64-apple-darwin/release/libxdb_ffi.a -headers "$stage/headers" \
+  -output "$stage/XdbCore.xcframework"
 
 mkdir -p "$OUT/Sources/ScrctlGuiXdb" "$OUT/runtime"
 cp "$stage/xdb_ffi.swift" "$OUT/Sources/ScrctlGuiXdb/"

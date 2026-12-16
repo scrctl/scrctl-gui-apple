@@ -2,6 +2,7 @@
 set -euo pipefail
 app="$(cd "$1" && pwd)"
 lib="$app/Contents/Frameworks"
+test ! -e "$lib/xdb_ffiFFI.framework"
 test -s "$app/Contents/Resources/XDB-Licenses/LICENSE"
 for name in xdb_client.1 xdb_server.1 avformat.63 avcodec.63 avutil.61 swresample.7 swscale.10; do
   lipo "$lib/lib$name.dylib" -verify_arch arm64
