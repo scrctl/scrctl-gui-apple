@@ -14,6 +14,7 @@ public struct SettingsView: View {
     @State private var confirmingRestore = false
     #endif
 
+    @State private var managingTunnels = false
     @State private var editingToolbar = false
     #if os(macOS)
     @State private var managingSshKeys = false
@@ -135,6 +136,11 @@ public struct SettingsView: View {
             }
             #endif
 
+            Section {
+                Button { managingTunnels = true } label: {
+                    Label("Tunnels", systemImage: "network")
+                }
+            }
             #if os(iOS)
             Section {
                 if AppLock.isAvailable {
@@ -187,6 +193,7 @@ public struct SettingsView: View {
         }
         .modifier(SettingsFormStyle())
         .navigationTitle("Settings")
+        .sheet(isPresented: $managingTunnels) { TunnelManager() }
         .sheet(isPresented: $editingToolbar) {
             NavigationStack {
                 SessionToolbarSettings()

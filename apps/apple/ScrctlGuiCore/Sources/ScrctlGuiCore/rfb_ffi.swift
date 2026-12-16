@@ -666,6 +666,8 @@ public protocol ConnectionAttemptProtocol: AnyObject, Sendable {
 
     func connectSpiceFile(file: SpiceViewerFile, viewOnly: Bool) async throws  -> RemoteSession
 
+    func connectSpiceVia(route: NetworkRoute, host: String, port: UInt16, ticket: String, caPem: String?, viewOnly: Bool) async throws  -> RemoteSession
+
 }
 /**
  * Cancels the transport even before authentication yields a RemoteSession.
@@ -819,6 +821,22 @@ open func connectSpiceFile(file: SpiceViewerFile, viewOnly: Bool)async throws  -
         )
 }
 
+open func connectSpiceVia(route: NetworkRoute, host: String, port: UInt16, ticket: String, caPem: String?, viewOnly: Bool)async throws  -> RemoteSession  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_connectionattempt_connect_spice_via(
+                        self.uniffiCloneHandle(),FfiConverterTypeNetworkRoute_lower(route),FfiConverterString.lower(host),FfiConverterUInt16.lower(port),FfiConverterString.lower(ticket),FfiConverterOptionString.lower(caPem),FfiConverterBool.lower(viewOnly)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_u64,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_u64,
+            freeFunc: ffi_rfb_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeRemoteSession_lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
 
 
 }
@@ -862,6 +880,148 @@ public func FfiConverterTypeConnectionAttempt_lift(_ handle: UInt64) throws -> C
 #endif
 public func FfiConverterTypeConnectionAttempt_lower(_ value: ConnectionAttempt) -> UInt64 {
     return FfiConverterTypeConnectionAttempt.lower(value)
+}
+
+
+
+
+
+
+public protocol NetworkRouteProtocol: AnyObject, Sendable {
+
+    func certificate(host: String, port: UInt16) async throws  -> String
+
+    func login(host: String, port: UInt16, username: String, password: String, fingerprint: String?) async throws  -> ProxmoxClient
+
+}
+open class NetworkRoute: NetworkRouteProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_rfb_ffi_fn_clone_networkroute(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_rfb_ffi_fn_free_networkroute(handle, $0) }
+    }
+
+
+
+
+open func certificate(host: String, port: UInt16)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_networkroute_certificate(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(host),FfiConverterUInt16.lower(port)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_rfb_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
+open func login(host: String, port: UInt16, username: String, password: String, fingerprint: String?)async throws  -> ProxmoxClient  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_networkroute_login(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(host),FfiConverterUInt16.lower(port),FfiConverterString.lower(username),FfiConverterString.lower(password),FfiConverterOptionString.lower(fingerprint)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_u64,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_u64,
+            freeFunc: ffi_rfb_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeProxmoxClient_lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNetworkRoute: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = NetworkRoute
+
+    public static func lift(_ handle: UInt64) throws -> NetworkRoute {
+        return NetworkRoute(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: NetworkRoute) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NetworkRoute {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: NetworkRoute, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNetworkRoute_lift(_ handle: UInt64) throws -> NetworkRoute {
+    return try FfiConverterTypeNetworkRoute.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNetworkRoute_lower(_ value: NetworkRoute) -> UInt64 {
+    return FfiConverterTypeNetworkRoute.lower(value)
 }
 
 
@@ -3109,6 +3269,145 @@ public func FfiConverterTypeMacSessionTarget_lower(_ value: MacSessionTarget) ->
 
 
 
+
+public enum NetworkCapability: Equatable, Hashable {
+
+    case tcpStream
+    case udpDatagrams
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NetworkCapability: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNetworkCapability: FfiConverterRustBuffer {
+    typealias SwiftType = NetworkCapability
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NetworkCapability {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .tcpStream
+
+        case 2: return .udpDatagrams
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NetworkCapability, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .tcpStream:
+            writeInt(&buf, Int32(1))
+
+
+        case .udpDatagrams:
+            writeInt(&buf, Int32(2))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNetworkCapability_lift(_ buf: RustBuffer) throws -> NetworkCapability {
+    return try FfiConverterTypeNetworkCapability.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNetworkCapability_lower(_ value: NetworkCapability) -> RustBuffer {
+    return FfiConverterTypeNetworkCapability.lower(value)
+}
+
+
+
+
+public enum NetworkTunnelKind: Equatable, Hashable {
+
+    case ssh
+    case wireGuard
+    case openVpn
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NetworkTunnelKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNetworkTunnelKind: FfiConverterRustBuffer {
+    typealias SwiftType = NetworkTunnelKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NetworkTunnelKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .ssh
+
+        case 2: return .wireGuard
+
+        case 3: return .openVpn
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NetworkTunnelKind, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .ssh:
+            writeInt(&buf, Int32(1))
+
+
+        case .wireGuard:
+            writeInt(&buf, Int32(2))
+
+
+        case .openVpn:
+            writeInt(&buf, Int32(3))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNetworkTunnelKind_lift(_ buf: RustBuffer) throws -> NetworkTunnelKind {
+    return try FfiConverterTypeNetworkTunnelKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNetworkTunnelKind_lower(_ value: NetworkTunnelKind) -> RustBuffer {
+    return FfiConverterTypeNetworkTunnelKind.lower(value)
+}
+
+
+
 public 
 enum OpenVpnProfileError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -3912,6 +4211,92 @@ public func FfiConverterTypeTransferProgress_lower(_ value: TransferProgress) ->
 }
 
 
+
+
+public enum TunnelSpec: Equatable, Hashable {
+
+    case wireGuard(profile: String
+    )
+    case openVpn(profile: String
+    )
+    case ssh(host: String, port: UInt16, username: String, auth: SshAuthConfig, fingerprint: String?
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TunnelSpec: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTunnelSpec: FfiConverterRustBuffer {
+    typealias SwiftType = TunnelSpec
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TunnelSpec {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .wireGuard(profile: try FfiConverterString.read(from: &buf)
+        )
+
+        case 2: return .openVpn(profile: try FfiConverterString.read(from: &buf)
+        )
+
+        case 3: return .ssh(host: try FfiConverterString.read(from: &buf), port: try FfiConverterUInt16.read(from: &buf), username: try FfiConverterString.read(from: &buf), auth: try FfiConverterTypeSshAuthConfig.read(from: &buf), fingerprint: try FfiConverterOptionString.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TunnelSpec, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .wireGuard(profile):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(profile, into: &buf)
+
+
+        case let .openVpn(profile):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(profile, into: &buf)
+
+
+        case let .ssh(host,port,username,auth,fingerprint):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(host, into: &buf)
+            FfiConverterUInt16.write(port, into: &buf)
+            FfiConverterString.write(username, into: &buf)
+            FfiConverterTypeSshAuthConfig.write(auth, into: &buf)
+            FfiConverterOptionString.write(fingerprint, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTunnelSpec_lift(_ buf: RustBuffer) throws -> TunnelSpec {
+    return try FfiConverterTypeTunnelSpec.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTunnelSpec_lower(_ value: TunnelSpec) -> RustBuffer {
+    return FfiConverterTypeTunnelSpec.lower(value)
+}
+
+
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
@@ -4348,6 +4733,31 @@ fileprivate struct FfiConverterSequenceTypeRemoteFileInfo: FfiConverterRustBuffe
         return seq
     }
 }
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNetworkCapability: FfiConverterRustBuffer {
+    typealias SwiftType = [NetworkCapability]
+
+    public static func write(_ value: [NetworkCapability], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNetworkCapability.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NetworkCapability] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NetworkCapability]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNetworkCapability.read(from: &buf))
+        }
+        return seq
+    }
+}
 private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
 private let UNIFFI_RUST_FUTURE_POLL_WAKE: Int8 = 1
 
@@ -4505,6 +4915,28 @@ public func proxmoxLogin(host: String, port: UInt16, username: String, password:
             errorHandler: FfiConverterTypeSessionFailure_lift
         )
 }
+public func networkTunnelCapabilities(kind: NetworkTunnelKind) -> [NetworkCapability]  {
+    return try!  FfiConverterSequenceTypeNetworkCapability.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_func_network_tunnel_capabilities(
+        FfiConverterTypeNetworkTunnelKind_lower(kind),uniffiCallStatus
+    )
+})
+}
+public func openNetworkTunnel(spec: TunnelSpec)async throws  -> NetworkRoute  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_func_open_network_tunnel(FfiConverterTypeTunnelSpec_lower(spec)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_u64,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_u64,
+            freeFunc: ffi_rfb_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeNetworkRoute_lift,
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
+}
 
 private enum InitializationResult {
     case ok
@@ -4551,6 +4983,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_func_proxmox_login() != 51994) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_func_network_tunnel_capabilities() != 61377) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_func_open_network_tunnel() != 43328) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_connectionattempt_cancel() != 54453) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4561,6 +4999,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_connectionattempt_connect_spice_file() != 60888) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_connectionattempt_connect_spice_via() != 33098) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_announce_upload() != 54961) {
@@ -4726,6 +5167,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_proxmoxclient_open_console() != 23415) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_networkroute_certificate() != 48309) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_networkroute_login() != 57813) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_constructor_connectionattempt_new() != 58578) {

@@ -450,6 +450,8 @@ public protocol RemoteSessionProtocol: Sendable {
     func frameDiagnostics() async -> FrameDiagnosticsSnapshot?
     var events: AsyncStream<RemoteSessionEvent> { get }
     func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?) async throws
+    func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?,
+                 tunnel: TunnelConfiguration?) async throws
     func disconnect() async
     func setSpiceAudio(_ enabled: Bool) async throws
     func sendSpiceFile(_ file: URL) async throws
@@ -506,6 +508,12 @@ public extension RemoteSessionProtocol {
 
     func setFrameDiagnosticsEnabled(_ enabled: Bool) async {}
     func frameDiagnostics() async -> FrameDiagnosticsSnapshot? { nil }
+
+    func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?,
+                 tunnel: TunnelConfiguration?) async throws {
+        guard tunnel == nil, profile.tunnelID == nil else { throw TunnelFailure.unsupported }
+        try await connect(profile: profile, password: password, macSessionChoice: macSessionChoice)
+    }
 
     func connect(profile: ConnectionProfile) async throws {
         try await connect(profile: profile, password: nil, macSessionChoice: nil)

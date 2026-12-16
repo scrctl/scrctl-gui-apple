@@ -174,14 +174,15 @@ final class SpiceClientTests: XCTestCase {
                                         surfaceWidth: 1024, surfaceHeight: 768))
     }
 
-    func testSpiceTunnelIsRejectedBeforeTransportSetup() async {
+    func testLegacyInlineTunnelCannotBypassSpiceRouting() async {
         let profile = ConnectionProfile(name: "spice", host: "desktop.invalid", protocolKind: .spice,
                                         ssh: SSHProfile(enabled: true, username: "example"))
         do {
             try await UniFfiRemoteSession().connect(profile: profile, password: nil, macSessionChoice: nil)
             XCTFail("A configured tunnel must not be bypassed")
         } catch {
-            XCTAssertTrue(error.localizedDescription.contains("SPICE"))
+            XCTAssertEqual(error.localizedDescription,
+                           NSLocalizedString("Choose a shared tunnel for SPICE in the connection editor.", comment: ""))
         }
     }
 }

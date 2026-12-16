@@ -11,6 +11,8 @@ public final class ConnectionStore {
     private static let logger = Logger(subsystem: "app.openscreens", category: "ConnectionStore")
 
     public private(set) var connections: [ConnectionProfile]
+    @ObservationIgnored var tunnelSecrets = TunnelSecrets.keychain
+    private(set) var tunnels: [NamedTunnel] = []
     public private(set) var groups: [LibraryGroup]
 
     @ObservationIgnored private let fileURL: URL
@@ -31,6 +33,7 @@ public final class ConnectionStore {
 
         if let stored = Self.load(from: self.fileURL, decoder: decoder) {
             self.connections = stored.connections.filter { !$0.isDiscovered }
+            self.tunnels = stored.tunnels ?? []
             self.groups = stored.groups ?? []
             self.nearbyCursorModes = stored.nearbyCursorModes ?? [:]
             if self.connections != stored.connections {
@@ -162,6 +165,9 @@ public final class ConnectionStore {
         guard let profile = connections.first(where: { $0.id == id }) else { return }
         connections.removeAll { $0.id == id }
         previews.remove(id)
+        if let account = ProxmoxAccount(profile) {
+            OpenScreensCredentials.deleteSecret(kind: account.passwordKind, for: id)
+        }
         OpenScreensCredentials.deletePassword(for: id)
         OpenScreensCredentials.deleteSecret(kind: OpenScreensCredentials.spiceTicketKind, for: id)
         OpenScreensCredentials.deleteSecret(kind: "ssh-password", for: id)
@@ -171,6 +177,13 @@ public final class ConnectionStore {
             return
         }
         persist()
+    }
+
+    func rememberProxmoxPassword(for profile: ConnectionProfile, password: String) -> Bool {
+        guard let account = ProxmoxAccount(profile),
+              let current = connection(id: profile.id), ProxmoxAccount(current) == account
+        else { return false }
+        return OpenScreensCredentials.setSecret(password, kind: account.passwordKind, for: profile.id)
     }
 
     func rememberLogin(for profile: ConnectionProfile, username: String, password: String) -> Bool {
@@ -451,14 +464,72 @@ public final class ConnectionStore {
     private struct StoreFile: Codable {
         var version: Int
         var connections: [ConnectionProfile]
+        var tunnels: [NamedTunnel]?
         var groups: [LibraryGroup]?
         var nearbyCursorModes: [String: CursorMode]?
     }
 
-    private func persist() {
+    func resolveTunnel(for profile: ConnectionProfile) throws -> TunnelConfiguration? {
+        try profile.resolveTunnel(in: tunnels, using: tunnelSecrets)
+    }
+
+    func tunnelUsers(_ id: UUID) -> [ConnectionProfile] {
+        connections.filter { $0.tunnelID == id }
+    }
+
+    func saveTunnel(_ draft: NamedTunnel, configuration: TunnelConfiguration) throws -> NamedTunnel {
+        var tunnel = draft
+        tunnel.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tunnel.name.isEmpty, !tunnels.contains(where: {
+            $0.id != draft.id && $0.name.localizedCaseInsensitiveCompare(tunnel.name) == .orderedSame
+        }) else { throw TunnelFailure.duplicate }
+        guard configuration.isValid else { throw TunnelFailure.unavailable }
+        let old = tunnels.first { $0.id == draft.id }
+        guard old == nil || old?.revision == draft.revision else { throw TunnelFailure.unavailable }
+        tunnel.kind = configuration.kind
+        tunnel.revision = UUID()
+        let value = String(decoding: try JSONEncoder().encode(configuration), as: UTF8.self)
+        guard tunnelSecrets.write(tunnel.revision, value)
+        else { throw TunnelFailure.storage }
+        let previous = tunnels
+        tunnels.removeAll { $0.id == tunnel.id }
+        tunnels.append(tunnel)
+        tunnels.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        guard persist() else {
+            tunnels = previous
+            _ = tunnelSecrets.remove(tunnel.revision)
+            throw TunnelFailure.storage
+        }
+        if let old {
+            ProxmoxSessions.shared.invalidate(tunnelID: old.id)
+            _ = tunnelSecrets.remove(old.revision)
+        }
+        return tunnel
+    }
+
+    func deleteTunnel(_ tunnel: NamedTunnel) throws {
+        guard tunnelUsers(tunnel.id).isEmpty else { throw TunnelFailure.inUse }
+        guard tunnels.contains(tunnel) else { throw TunnelFailure.unavailable }
+        let previous = tunnels
+        tunnels.removeAll { $0.id == tunnel.id }
+        guard persist() else {
+            tunnels = previous
+            throw TunnelFailure.storage
+        }
+        ProxmoxSessions.shared.invalidate(tunnelID: tunnel.id)
+        guard tunnelSecrets.remove(tunnel.revision) else {
+            tunnels = previous
+            persist()
+            throw TunnelFailure.storage
+        }
+    }
+
+    @discardableResult
+    private func persist() -> Bool {
         let payload = StoreFile(
             version: 2,
             connections: connections.filter { !$0.isDiscovered },
+            tunnels: tunnels.isEmpty ? nil : tunnels,
             groups: groups,
             nearbyCursorModes: nearbyCursorModes.isEmpty ? nil : nearbyCursorModes
         )
@@ -469,8 +540,10 @@ public final class ConnectionStore {
             )
             let data = try encoder.encode(payload)
             try data.write(to: fileURL, options: .atomic)
+            return true
         } catch {
             Self.logger.error("Unable to save connections: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 

@@ -19,7 +19,6 @@ public enum ConnectionEditorMode: Sendable {
 public struct ConnectionEditorView: View {
     @Environment(ConnectionStore.self) private var store
     @Environment(SettingsStore.self) private var settings
-    @Environment(SSHKeyVault.self) private var keyVault
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
@@ -27,35 +26,12 @@ public struct ConnectionEditorView: View {
     @State private var password: String = ""
     @State private var spiceTicket = ""
     @State private var proxmox = ProxmoxLookup()
-    @State private var sshEnabled = false
-    @State private var sshHost = ""
-    @State private var sshPort = "22"
-    @State private var sshUsername = ""
-    @State private var sshAuthMethod: SSHAuthMethod = .password
-    @State private var sshPassword = ""
-    @State private var sshKeyPath = ""
-    @State private var sshKeyPassphrase = ""
-    @State private var sshFingerprint = ""
-    @State private var sshImportedKeyID: UUID?
-    @State private var importingSSHKey = false
-    @State private var sshKeyImportError: String?
-    #if os(macOS)
-    @State private var sshKeyFiles: [SSHKeyFile] = []
-    #endif
-    @State private var importingWireGuard = false
-    @State private var wireGuardFileName: String?
-    @State private var wireGuardImportError: String?
-    @State private var importingOpenVpn = false
-    @State private var openVpnFileName: String?
-    @State private var openVpnImportError: String?
-    @State private var openVpnSummary: String?
+    @State private var newTunnel: NamedTunnel?
+    @State private var legacySource: ConnectionProfile?
     @State private var selectedSection: EditorSection = .connection
     @State private var appliedSettingsDefaults = false
     @State private var saveError: String?
     @State private var storedNewVNCPassword = false
-
-    private static let wireGuardByteLimit = 64 * 1024
-    private static let openVpnByteLimit = 256 * 1024
 
     private let allowsMacHighPerformance: Bool
     private let mode: ConnectionEditorMode
@@ -92,31 +68,21 @@ public struct ConnectionEditorView: View {
         }
         .onAppear {
             applySettingsDefaults()
-            if !isCreating && !draft.usesProxmox && !draft.usesMacHighPerformance {
+            if !isCreating && draft.usesProxmox {
+                proxmox.restore(draft)
+            } else if !isCreating && !draft.usesMacHighPerformance {
                 if draft.usesSpice {
                     spiceTicket = OpenScreensCredentials.secret(kind: OpenScreensCredentials.spiceTicketKind, for: draft.id) ?? ""
                 } else {
                     password = OpenScreensCredentials.password(for: draft.id) ?? ""
                 }
-                sshPassword = OpenScreensCredentials.secret(kind: "ssh-password", for: draft.id) ?? ""
-                sshKeyPassphrase = OpenScreensCredentials.secret(kind: "ssh-passphrase", for: draft.id) ?? ""
             }
-            if let ssh = draft.ssh {
-                sshEnabled = ssh.enabled
-                sshHost = ssh.host
-                sshPort = String(ssh.port)
-                sshUsername = ssh.username
-                sshAuthMethod = ssh.authMethod
-                sshKeyPath = ssh.keyPath
-                sshImportedKeyID = ssh.importedKeyID
-                sshFingerprint = ssh.hostKeyFingerprint
+        }
+        .sheet(item: $newTunnel) { tunnel in
+            TunnelEditor(tunnel: tunnel, legacy: legacySource,
+                         allowedKinds: (draft.protocolKind ?? .vnc).availableTunnelKinds) { saved in
+                selectTunnel(.named(saved.id))
             }
-            if let config = draft.openVpnConfig {
-                openVpnSummary = Self.openVpnSummary(for: config)
-            }
-            #if os(macOS)
-            sshKeyFiles = SSHKeyCatalog.available()
-            #endif
         }
         .onDisappear { proxmox.clear() }
         .alert(
@@ -284,7 +250,8 @@ public struct ConnectionEditorView: View {
         Section {
             Picker("Protocol", selection: Binding(
                 get: { draft.protocolKind ?? .vnc },
-                set: selectProtocol
+                // Avoid the isolated method-reference thunk that crashes Swift 6.3.3 in Release.
+                set: { kind in selectProtocol(kind) }
             )) {
                 Text("VNC").tag(DesktopProtocol.vnc)
                 if allowsMacHighPerformance || draft.usesMacHighPerformance {
@@ -335,13 +302,9 @@ public struct ConnectionEditorView: View {
                 TextField("Port", value: $draft.port, format: .number)
                     .monospacedDigit()
             }
-            if macTunnelConflict {
-                Label("Mac High Performance needs direct UDP. Remove the tunnel in VNC settings first.",
-                      systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(Theme.Colors.danger)
-            }
-            if spiceTunnelConflict {
-                Label("SPICE requires a direct connection. Switch back to VNC and remove the tunnel first.",
+            tunnelPicker
+            if unsupportedTunnel {
+                Label("This protocol does not support the selected tunnel.",
                       systemImage: "exclamationmark.triangle")
                     .foregroundStyle(Theme.Colors.danger)
             }
@@ -354,8 +317,9 @@ public struct ConnectionEditorView: View {
             }
         }
 
-        if draft.usesProxmox && !spiceTunnelConflict {
-            ProxmoxChooser(draft: $draft, lookup: proxmox)
+        if draft.usesProxmox && !unsupportedTunnel {
+            ProxmoxChooser(showCredentials: horizontalSizeClass == .compact || isCreating,
+                           draft: $draft, lookup: proxmox)
         }
 
         if !draft.usesProxmox || draft.proxmoxVMID != nil {
@@ -371,7 +335,7 @@ public struct ConnectionEditorView: View {
                     if draft.supportedDisconnectAction == .none { draft.disconnectAction = nil }
                 }
 
-                if !draft.isValid && !spiceTunnelConflict && !macTunnelConflict {
+                if !draft.isValid && !unsupportedTunnel {
                     Label(
                         missingFieldsMessage,
                         systemImage: "exclamationmark.circle.fill"
@@ -413,6 +377,15 @@ public struct ConnectionEditorView: View {
     @ViewBuilder
     private var securitySection: some View {
         if draft.usesProxmox {
+            if horizontalSizeClass != .compact {
+                Section {
+                    ProxmoxCredentialFields(draft: $draft, lookup: proxmox)
+                } header: {
+                    Text("Authentication")
+                } footer: {
+                    Text("Passwords are stored in the system Keychain for this connection.")
+                }
+            }
             Section {
                 if let pin = draft.proxmoxFingerprint {
                     Text("Trusted SHA-256 Fingerprint")
@@ -424,12 +397,9 @@ public struct ConnectionEditorView: View {
                 }
                 if let account = ProxmoxAccount(draft), ProxmoxSessions.shared.signedIn(account) {
                     Button("Sign Out of Proxmox VE") {
-                        proxmox.clear()
-                        ProxmoxSessions.shared.forget(account)
+                        proxmox.clear(keepingPassword: true)
+                        ProxmoxSessions.shared.signOut(account)
                     }
-                } else {
-                    Text("Your password is not saved. The login lasts until it expires or you quit Scrctl.")
-                        .foregroundStyle(.secondary)
                 }
             } header: {
                 Text("Security")
@@ -502,358 +472,75 @@ public struct ConnectionEditorView: View {
             Text("Passwords are stored in the system Keychain for this connection.")
         }
 
-        Section {
-            Toggle("Tunnel through SSH", isOn: $sshEnabled)
-                .onChange(of: sshEnabled) { _, enabled in draft.ssh?.enabled = enabled }
+    }
 
-            if sshEnabled {
-                TextField("SSH host", text: $sshHost, prompt: Text("Same as hostname"))
-                    .modifier(PlainInputStyle())
-                TextField("SSH port", text: $sshPort)
-                    .modifier(PlainInputStyle())
-                    .monospacedDigit()
-                TextField("SSH user name", text: $sshUsername)
-                    .modifier(PlainInputStyle())
+    private enum RouteChoice: Hashable {
+        case direct, inline, named(UUID), create
+    }
 
-                Picker("SSH authentication", selection: $sshAuthMethod) {
-                    Text("Password").tag(SSHAuthMethod.password)
-                    Text("Private Key").tag(SSHAuthMethod.privateKey)
-                }
+    private var routeChoice: RouteChoice {
+        if let id = draft.tunnelID { return .named(id) }
+        return draft.hasInlineTunnel ? .inline : .direct
+    }
 
-                if sshAuthMethod == .password {
-                    SecureField("SSH password", text: $sshPassword, prompt: Text("SSH password"))
-                        .modifier(PlainInputStyle())
-                } else {
-                    #if os(macOS)
-                    Picker("Private key", selection: $sshKeyPath) {
-                        Text("Choose a key…").tag("")
-                        ForEach(sshKeyFiles) { file in
-                            Text(file.name).tag(file.path)
-                        }
-                        if !sshKeyPath.isEmpty,
-                           !sshKeyFiles.contains(where: { $0.path == sshKeyPath }) {
-                            Text(URL(fileURLWithPath: sshKeyPath).lastPathComponent).tag(sshKeyPath)
-                        }
-                    }
-                    HStack {
-                        Text("Keys from ~/.ssh")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Browse…") { chooseSSHKeyFile() }
-                    }
-                    #else
-                    Picker("Private key", selection: $sshImportedKeyID) {
-                        Text("Choose a key…").tag(UUID?.none)
-                        ForEach(keyVault.keys) { key in
-                            Text(key.name).tag(Optional(key.id))
-                        }
-                    }
-                    HStack {
-                        Text(sshKeyHint)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Import Key…") { importingSSHKey = true }
-                    }
-                    if let error = sshKeyImportError {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(Theme.Colors.danger)
-                    }
-                    #endif
-                    SecureField("Key passphrase", text: $sshKeyPassphrase, prompt: Text("Optional"))
-                        .modifier(PlainInputStyle())
-                }
-
-                TextField("Host key SHA-256 (optional)", text: $sshFingerprint)
-                    .modifier(PlainInputStyle())
-
-                if let error = sshValidationError {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(Theme.Colors.danger)
-                }
-            }
-        } header: {
-            Text("SSH Tunnel")
-        } footer: {
-            Text("The VNC address is resolved from the SSH host. SSH secrets are stored in the Keychain.")
+    private func selectTunnel(_ choice: RouteChoice) {
+        if choice == .create {
+            legacySource = nil
+            guard let kind = (draft.protocolKind ?? .vnc).availableTunnelKinds.first else { return }
+            newTunnel = NamedTunnel(name: "", kind: kind)
+            return
         }
-        .fileImporter(
-            isPresented: $importingSSHKey,
-            allowedContentTypes: [.data]
-        ) { result in
-            switch result {
-            case .success(let url):
-                importSSHKey(from: url)
-            case .failure(let error):
-                sshKeyImportError = error.localizedDescription
+        if draft.usesProxmox && choice != routeChoice { resetProxmoxOrigin() }
+        draft.ssh = nil
+        draft.wireGuardConfig = nil
+        draft.openVpnConfig = nil
+        draft.tunnelID = nil
+        switch choice {
+        case .named(let id): draft.tunnelID = id
+        case .inline:
+            if case .edit(let old) = mode {
+                draft.ssh = old.ssh
+                draft.wireGuardConfig = old.wireGuardConfig
+                draft.openVpnConfig = old.openVpnConfig
             }
-        }
-
-        Section {
-            if draft.hasWireGuardConfig {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(wireGuardFileName ?? NSLocalizedString("WireGuard configuration", comment: "WireGuard file fallback"))
-                        .font(.subheadline)
-                        .lineLimit(1)
-                    Text(wireGuardSummary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                Button("Remove Configuration", role: .destructive) {
-                    draft.wireGuardConfig = nil
-                    wireGuardFileName = nil
-                    wireGuardImportError = nil
-                }
-            } else {
-                Button {
-                    importingWireGuard = true
-                } label: {
-                    Label("Import WireGuard Configuration…", systemImage: "doc.badge.plus")
-                }
-            }
-
-            if let error = wireGuardImportError {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.Colors.danger)
-            }
-
-            if tunnelConflict {
-                Label(
-                    "SSH, WireGuard and OpenVPN are mutually exclusive. Turn one off to save.",
-                    systemImage: "exclamationmark.triangle.fill"
-                )
-                .font(.footnote)
-                .foregroundStyle(Theme.Colors.danger)
-            }
-        } header: {
-            Text("WireGuard")
-        } footer: {
-            Text("Import a wg-quick .conf file (64 KiB maximum). The configuration is stored with this connection and used instead of SSH or OpenVPN.")
-        }
-        .fileImporter(
-            isPresented: $importingWireGuard,
-            allowedContentTypes: [.data]
-        ) { result in
-            switch result {
-            case .success(let url):
-                importWireGuardConfig(from: url)
-            case .failure(let error):
-                wireGuardImportError = error.localizedDescription
-            }
-        }
-
-        Section {
-            if draft.hasOpenVpnConfig {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(openVpnFileName ?? NSLocalizedString("OpenVPN profile", comment: "OpenVPN file fallback"))
-                        .font(.subheadline)
-                        .lineLimit(1)
-                    if let openVpnSummary {
-                        Text(openVpnSummary)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                }
-
-                Button("Remove Configuration", role: .destructive) {
-                    draft.openVpnConfig = nil
-                    openVpnFileName = nil
-                    openVpnSummary = nil
-                    openVpnImportError = nil
-                }
-            } else {
-                Button {
-                    importingOpenVpn = true
-                } label: {
-                    Label("Import OpenVPN Profile…", systemImage: "doc.badge.plus")
-                }
-            }
-
-            if let error = openVpnImportError {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.Colors.danger)
-            }
-
-            if tunnelConflict {
-                Label(
-                    "SSH, WireGuard and OpenVPN are mutually exclusive. Turn one off to save.",
-                    systemImage: "exclamationmark.triangle.fill"
-                )
-                .font(.footnote)
-                .foregroundStyle(Theme.Colors.danger)
-            }
-        } header: {
-            Text("OpenVPN")
-        } footer: {
-            Text("Import an .ovpn profile with embedded certificates (256 KiB maximum). The profile is stored with this connection and used instead of SSH or WireGuard.")
-        }
-        .fileImporter(
-            isPresented: $importingOpenVpn,
-            allowedContentTypes: [.data]
-        ) { result in
-            switch result {
-            case .success(let url):
-                importOpenVpnConfig(from: url)
-            case .failure(let error):
-                openVpnImportError = error.localizedDescription
-            }
+        case .direct, .create: break
         }
     }
 
-    private var wireGuardSummary: String {
-        guard let text = draft.wireGuardConfig else { return "" }
-        let size = ByteCountFormatter.string(
-            fromByteCount: Int64(text.utf8.count),
-            countStyle: .file
-        )
-        let endpoint = text
-            .split(whereSeparator: \.isNewline)
-            .map(String.init)
-            .first { $0.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("endpoint") }
-        guard let endpoint else { return size }
-        return "\(endpoint.trimmingCharacters(in: .whitespaces)) · \(size)"
-    }
-
-    private func importWireGuardConfig(from url: URL) {
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer {
-            if accessing { url.stopAccessingSecurityScopedResource() }
+    @ViewBuilder
+    private var tunnelPicker: some View {
+        let transport = draft.protocolKind ?? .vnc
+        let available = !transport.availableTunnelKinds.isEmpty
+        Picker("Tunnel", selection: Binding(get: { routeChoice }, set: { choice in selectTunnel(choice) })) {
+            Text("Direct connection").tag(RouteChoice.direct)
+            if case .edit(let old) = mode, old.hasInlineTunnel {
+                Text("This connection only").tag(RouteChoice.inline).disabled(draft.usesSpice || draft.usesMacHighPerformance)
+            }
+            ForEach(store.tunnels) { tunnel in
+                Text(verbatim: "\(tunnel.name) · \(tunnel.kind.rawValue)")
+                    .tag(RouteChoice.named(tunnel.id))
+                    .disabled(!transport.accepts(tunnel.kind.capabilities))
+            }
+            if let id = draft.tunnelID, !store.tunnels.contains(where: { $0.id == id }) {
+                Text("Unavailable Tunnel").tag(RouteChoice.named(id)).disabled(true)
+            }
+            Text("New Tunnel…").tag(RouteChoice.create).disabled(!available)
         }
-
-        do {
-            guard url.pathExtension.lowercased() == "conf" else {
-                throw WireGuardImportError(NSLocalizedString("Choose a WireGuard .conf file.", comment: "WireGuard import error"))
+        .disabled(!available && !draft.hasTunnel)
+        if !available && !draft.hasTunnel {
+            Text("This protocol currently supports direct connections only.").font(.footnote).foregroundStyle(.secondary)
+        }
+        if routeChoice == .inline && available {
+            Button("Save as Shared Tunnel…") {
+                legacySource = draft
+                guard let kind = transport.availableTunnelKinds.first else { return }
+                newTunnel = NamedTunnel(name: draft.name, kind: kind)
             }
-
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-
-            var data = Data()
-            while data.count <= Self.wireGuardByteLimit,
-                  let chunk = try handle.read(upToCount: 16 * 1024),
-                  !chunk.isEmpty {
-                data.append(chunk)
-            }
-            guard data.count <= Self.wireGuardByteLimit else {
-                throw WireGuardImportError(
-                    NSLocalizedString("WireGuard configurations must be 64 KiB or smaller.", comment: "WireGuard import error")
-                )
-            }
-            guard let text = String(data: data, encoding: .utf8) else {
-                throw WireGuardImportError(
-                    NSLocalizedString("The WireGuard configuration is not UTF-8 text.", comment: "WireGuard import error")
-                )
-            }
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw WireGuardImportError(
-                    NSLocalizedString("The WireGuard configuration is empty.", comment: "WireGuard import error")
-                )
-            }
-
-            draft.wireGuardConfig = text
-            wireGuardFileName = url.lastPathComponent
-            wireGuardImportError = nil
-        } catch {
-            wireGuardImportError = error.localizedDescription
+        }
+        if let id = draft.tunnelID, !store.tunnels.contains(where: { $0.id == id }) {
+            Text("Tunnel unavailable. Check its settings before connecting.").foregroundStyle(.red)
         }
     }
-
-    private func importOpenVpnConfig(from url: URL) {
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer {
-            if accessing { url.stopAccessingSecurityScopedResource() }
-        }
-
-        do {
-            guard url.pathExtension.lowercased() == "ovpn" else {
-                throw OpenVpnImportError(NSLocalizedString("Choose an OpenVPN .ovpn profile.", comment: "OpenVPN import error"))
-            }
-
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-
-            var data = Data()
-            while data.count <= Self.openVpnByteLimit,
-                  let chunk = try handle.read(upToCount: 16 * 1024),
-                  !chunk.isEmpty {
-                data.append(chunk)
-            }
-            guard data.count <= Self.openVpnByteLimit else {
-                throw OpenVpnImportError(
-                    NSLocalizedString("OpenVPN profiles must be 256 KiB or smaller.", comment: "OpenVPN import error")
-                )
-            }
-            guard let text = String(data: data, encoding: .utf8) else {
-                throw OpenVpnImportError(
-                    NSLocalizedString("The OpenVPN profile is not UTF-8 text.", comment: "OpenVPN import error")
-                )
-            }
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw OpenVpnImportError(
-                    NSLocalizedString("The OpenVPN profile is empty.", comment: "OpenVPN import error")
-                )
-            }
-
-            let summary: OpenVpnProfileSummary
-            do {
-                summary = try ScrctlGuiCore.validateOpenvpnProfile(text: text)
-            } catch OpenVpnProfileError.Invalid(let reason) {
-                throw OpenVpnImportError(reason)
-            }
-
-            draft.openVpnConfig = text
-            openVpnFileName = url.lastPathComponent
-            openVpnSummary = Self.summaryText(summary)
-            openVpnImportError = nil
-        } catch {
-            openVpnImportError = error.localizedDescription
-        }
-    }
-
-    private static func openVpnSummary(for text: String) -> String? {
-        guard let summary = try? ScrctlGuiCore.validateOpenvpnProfile(text: text) else {
-            return nil
-        }
-        return summaryText(summary)
-    }
-
-    private static func summaryText(_ summary: OpenVpnProfileSummary) -> String {
-        [summary.remote, summary.proto, summary.cipher, summary.tlsWrap]
-            .compactMap { $0 }
-            .joined(separator: " · ")
-    }
-
-    private func importSSHKey(from url: URL) {
-        do {
-            let key = try keyVault.importKey(contentsOf: url)
-            sshImportedKeyID = key.id
-            sshKeyImportError = nil
-        } catch {
-            sshKeyImportError = error.localizedDescription
-        }
-    }
-
-    #if os(macOS)
-    private func chooseSSHKeyFile() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".ssh", isDirectory: true)
-        if panel.runModal() == .OK, let url = panel.url {
-            sshKeyPath = url.path
-        }
-    }
-    #endif
 
     @ViewBuilder
     private var controlsSection: some View {
@@ -967,43 +654,13 @@ public struct ConnectionEditorView: View {
         }
     }
 
-    // MARK: - SSH validation
-
-    private var sshPortNumber: Int? { Int(sshPort) }
-
-    private var tunnelConflict: Bool {
-        [sshEnabled, draft.hasWireGuardConfig, draft.hasOpenVpnConfig]
-            .filter { $0 }
-            .count > 1
-    }
-
-    private var sshValidationError: String? {
-        guard sshEnabled else { return nil }
-        if sshUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return NSLocalizedString("SSH user name is required.", comment: "SSH validation")
+    private var unsupportedTunnel: Bool {
+        guard draft.hasTunnel else { return false }
+        let transport = draft.protocolKind ?? .vnc
+        if let id = draft.tunnelID, let named = store.tunnels.first(where: { $0.id == id }) {
+            return !transport.accepts(named.kind.capabilities)
         }
-        guard let port = sshPortNumber, (1...65535).contains(port) else {
-            return NSLocalizedString("SSH port must be between 1 and 65535.", comment: "SSH validation")
-        }
-        #if os(macOS)
-        if sshAuthMethod == .privateKey,
-           sshKeyPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return NSLocalizedString("Choose a private key from ~/.ssh.", comment: "SSH validation")
-        }
-        #else
-        if sshAuthMethod == .privateKey && sshImportedKeyID == nil {
-            return NSLocalizedString("Import a private key to continue.", comment: "SSH validation")
-        }
-        #endif
-        return nil
-    }
-
-    private var macTunnelConflict: Bool {
-        draft.usesMacHighPerformance && (sshEnabled || draft.hasWireGuardConfig || draft.hasOpenVpnConfig)
-    }
-
-    private var spiceTunnelConflict: Bool {
-        draft.usesSpice && (sshEnabled || draft.hasWireGuardConfig || draft.hasOpenVpnConfig)
+        return (draft.usesSpice || draft.usesMacHighPerformance) && draft.hasInlineTunnel
     }
 
     private var passwordRequiredError: String? {
@@ -1015,9 +672,9 @@ public struct ConnectionEditorView: View {
     private var canSave: Bool {
         draft.isValid
             && !proxmox.loading && proxmox.pendingFingerprint == nil
-            && sshValidationError == nil
+            && (draft.tunnelID == nil || store.tunnels.contains { $0.id == draft.tunnelID })
             && passwordRequiredError == nil
-            && !tunnelConflict && !spiceTunnelConflict && !macTunnelConflict
+            && !draft.hasTunnelConflict && !unsupportedTunnel
     }
 
     // MARK: - Actions
@@ -1053,8 +710,6 @@ public struct ConnectionEditorView: View {
                 #if os(macOS)
                 if draft.username.isEmpty { draft.username = NSUserName() }
                 #endif
-                // Reflect SSH edits already made in this sheet, without silently removing an active tunnel.
-                if !sshEnabled { draft.ssh = nil }
             }
         }
         draft.protocolKind = kind == .vnc ? nil : kind
@@ -1069,29 +724,34 @@ public struct ConnectionEditorView: View {
     }
 
     private func save() {
-        guard canSave, !tunnelConflict else { return }
-        if sshEnabled {
-            draft.ssh = SSHProfile(
-                enabled: true,
-                host: sshHost,
-                port: sshPortNumber ?? 22,
-                username: sshUsername,
-                authMethod: sshAuthMethod,
-                keyPath: sshKeyPath,
-                importedKeyID: sshImportedKeyID,
-                hostKeyFingerprint: sshFingerprint
-            )
-        } else {
-            draft.ssh = nil
-        }
-
+        guard canSave else { return }
         let profile = draft.normalized()
         guard profile.isValid else { return }
 
         // Write credentials before touching the library so a rejected Keychain
         // write keeps the editor open instead of leaving a connection that
         // silently lacks its password.
-        if profile.usesProxmox || profile.usesMacHighPerformance {
+        if profile.usesProxmox {
+            guard let account = ProxmoxAccount(profile) else { return }
+            switch proxmox.passwordChange(for: account) {
+            case .save:
+                guard OpenScreensCredentials.setSecret(
+                    proxmox.password, kind: account.passwordKind, for: profile.id
+                ) else {
+                    saveError = NSLocalizedString("The password could not be saved to the Keychain.", comment: "PVE password")
+                    return
+                }
+            case .remove:
+                guard OpenScreensCredentials.deleteSecret(kind: account.passwordKind, for: profile.id) else {
+                    saveError = NSLocalizedString("Could not remove the saved password.", comment: "PVE password")
+                    return
+                }
+            case .unchanged:
+                break
+            }
+            proxmox.clear()
+        } else if profile.usesMacHighPerformance {
+            // HP asks for the Mac password only in the new session.
             proxmox.clear()
         } else if profile.usesSpice {
             let kind = OpenScreensCredentials.spiceTicketKind
@@ -1116,52 +776,14 @@ public struct ConnectionEditorView: View {
             storedNewVNCPassword = true
         }
 
-        if let ssh = profile.ssh, ssh.enabled {
-            switch ssh.authMethod {
-            case .password:
-                if sshPassword.isEmpty {
-                    if !isCreating {
-                        OpenScreensCredentials.deleteSecret(kind: "ssh-password", for: profile.id)
-                    }
-                } else if !OpenScreensCredentials.setSecret(
-                    sshPassword,
-                    kind: "ssh-password",
-                    for: profile.id
-                ) {
-                    saveError = NSLocalizedString(
-                        "The password could not be saved to the Keychain.",
-                        comment: "Keychain write failure"
-                    )
-                    return
-                }
-                if !isCreating {
-                    OpenScreensCredentials.deleteSecret(kind: "ssh-passphrase", for: profile.id)
-                }
-            case .privateKey:
-                if !isCreating {
-                    OpenScreensCredentials.deleteSecret(kind: "ssh-password", for: profile.id)
-                }
-                if sshKeyPassphrase.isEmpty {
-                    if !isCreating {
-                        OpenScreensCredentials.deleteSecret(kind: "ssh-passphrase", for: profile.id)
-                    }
-                } else if !OpenScreensCredentials.setSecret(
-                    sshKeyPassphrase,
-                    kind: "ssh-passphrase",
-                    for: profile.id
-                ) {
-                    saveError = NSLocalizedString(
-                        "The password could not be saved to the Keychain.",
-                        comment: "Keychain write failure"
-                    )
-                    return
-                }
-            }
-        } else if !isCreating {
+        if case .edit(let old) = mode, old.ssh?.enabled == true, profile.ssh?.enabled != true {
             OpenScreensCredentials.deleteSecret(kind: "ssh-password", for: profile.id)
             OpenScreensCredentials.deleteSecret(kind: "ssh-passphrase", for: profile.id)
         }
 
+        if case .edit(let old) = mode, let previous = ProxmoxAccount(old), previous != ProxmoxAccount(profile) {
+            OpenScreensCredentials.deleteSecret(kind: previous.passwordKind, for: old.id)
+        }
         if case .edit(let old) = mode, (old.protocolKind ?? .vnc) != (profile.protocolKind ?? .vnc) {
             // A later edit can also change the host. Do not retain credentials
             // for a protocol that is no longer attached to this profile.
@@ -1220,12 +842,6 @@ public struct ConnectionEditorView: View {
             format: NSLocalizedString("Connects to %@.", comment: "Address section footer"),
             draft.endpoint
         )
-    }
-
-    private var sshKeyHint: String {
-        keyVault.keys.isEmpty
-            ? NSLocalizedString("No imported keys yet", comment: "SSH key hint")
-            : NSLocalizedString("Keys are stored in the Keychain", comment: "SSH key hint")
     }
 
     private var missingFieldsMessage: String {
@@ -1305,7 +921,7 @@ private struct HostInputStyle: ViewModifier {
     }
 }
 
-private struct PlainInputStyle: ViewModifier {
+struct PlainInputStyle: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         #if os(iOS)
@@ -1316,24 +932,4 @@ private struct PlainInputStyle: ViewModifier {
         content.autocorrectionDisabled()
         #endif
     }
-}
-
-private struct OpenVpnImportError: LocalizedError {
-    let message: String
-
-    init(_ message: String) {
-        self.message = message
-    }
-
-    var errorDescription: String? { message }
-}
-
-private struct WireGuardImportError: LocalizedError {
-    let message: String
-
-    init(_ message: String) {
-        self.message = message
-    }
-
-    var errorDescription: String? { message }
 }

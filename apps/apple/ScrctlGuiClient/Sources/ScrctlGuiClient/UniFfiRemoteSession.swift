@@ -188,7 +188,13 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     }
 
     public func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?) async throws {
+        try await connect(profile: profile, password: password, macSessionChoice: macSessionChoice, tunnel: nil)
+    }
+
+    public func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?,
+                        tunnel: TunnelConfiguration?) async throws {
         guard session == nil, connecting == nil, !finished else { return }
+        try profile.validateTunnel(tunnel)
         dctFrameSource = nil
         hasDecoderBaseline = false
         observing = profile.controls.startInObserveMode
@@ -201,9 +207,21 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         continuation.yield(.state(.connecting))
 
         if profile.usesSpice {
-            try await connectSpice(profile: profile, ticket: password)
+            try await connectSpice(profile: profile, ticket: password, tunnel: tunnel)
             return
         }
+
+        var profile = profile
+        var tunnelSecret: String?
+        switch tunnel {
+        case .ssh(let ssh, let secret):
+            profile.ssh = ssh
+            tunnelSecret = secret
+        case .wireGuard(let text): profile.wireGuardConfig = text
+        case .openVPN(let text): profile.openVpnConfig = text
+        case nil: break
+        }
+        profile.tunnelID = nil
 
         let sessionPassword: String?
         if macSessionChoice == .guest {
@@ -233,35 +251,9 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             sshHost = sshHostValue.isEmpty ? profile.trimmedHost : sshHostValue
             sshPort = UInt16(clamping: ssh.port)
             sshUsername = sshUser
-            switch ssh.authMethod {
-            case .password:
-                let sshPassword = OpenScreensCredentials.secret(kind: "ssh-password", for: profile.id) ?? ""
-                sshAuth = .password(password: sshPassword)
-            case .privateKey:
-                let pem: String
-                if let keyID = ssh.importedKeyID,
-                   let stored = OpenScreensCredentials.secret(
-                       kind: SSHKeyVault.secretKind,
-                       for: keyID
-                   ),
-                   !stored.isEmpty {
-                    pem = stored
-                } else {
-                    let expanded = (ssh.keyPath as NSString).expandingTildeInPath
-                    do {
-                        pem = try String(contentsOfFile: expanded, encoding: .utf8)
-                    } catch {
-                        throw SessionSetupError(
-                            NSLocalizedString(
-                                "Choose an SSH private key for this connection.",
-                                comment: "Session setup error"
-                            )
-                        )
-                    }
-                }
-                let passphrase = OpenScreensCredentials.secret(kind: "ssh-passphrase", for: profile.id)
-                sshAuth = .privateKey(pem: pem, passphrase: passphrase)
-            }
+            let kind = ssh.authMethod == .password ? "ssh-password" : "ssh-passphrase"
+            let secret = tunnelSecret ?? OpenScreensCredentials.secret(kind: kind, for: profile.id) ?? ""
+            sshAuth = try ssh.authentication(secret: secret)
             let fingerprint = ssh.hostKeyFingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
             sshFingerprint = fingerprint.isEmpty ? nil : fingerprint
         }
@@ -284,7 +276,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             quality: profile.initialQuality.jpegLevel,
             frameIntervalMs: 16,
             wireguardConfig: profile.wireGuardConfig,
-            wireguardDnsFallback: true,
+            wireguardDnsFallback: tunnel == nil,
             openvpnConfig: profile.openVpnConfig,
             sshHost: sshHost,
             sshPort: sshPort,
@@ -361,11 +353,17 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         }
     }
 
-    private func connectSpice(profile: ConnectionProfile, ticket: String?) async throws {
+    private func connectSpice(profile: ConnectionProfile, ticket: String?, tunnel: TunnelConfiguration?) async throws {
         // Validate again here, including profiles opened without visiting the editor.
-        guard !profile.hasTunnel else {
+        guard !profile.hasInlineTunnel else {
             throw SessionSetupError(NSLocalizedString(
-                "SPICE requires a direct connection. Switch back to VNC and remove the tunnel first.",
+                "Choose a shared tunnel for SPICE in the connection editor.",
+                comment: "Legacy per-connection tunnel"
+            ))
+        }
+        guard viewer == nil || tunnel == nil else {
+            throw SessionSetupError(NSLocalizedString(
+                "This protocol does not support the selected tunnel.",
                 comment: "Unsupported SPICE tunnel"
             ))
         }
@@ -386,7 +384,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 if profile.usesProxmox {
                     let viewOnly = spiceViewOnly
                     return try await connectProxmox(password: ticket, openConsole: { password in
-                        try await ProxmoxSessions.shared.openConsole(profile: profile, password: password)
+                        try await ProxmoxSessions.shared.openConsole(profile: profile, password: password, tunnel: tunnel)
                     }, connect: { file in
                         try await attempt.connectSpiceFile(file: file, viewOnly: viewOnly)
                     })
@@ -398,6 +396,14 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 let ticket = ticket ?? OpenScreensCredentials.secret(
                     kind: OpenScreensCredentials.spiceTicketKind, for: profile.id
                 ) ?? ""
+                if let tunnel {
+                    let route = try await tunnel.openRoute()
+                    try Task.checkCancellation()
+                    return try await attempt.connectSpiceVia(
+                        route: route, host: profile.trimmedHost, port: port, ticket: ticket,
+                        caPem: profile.normalizedSpiceCA, viewOnly: spiceViewOnly
+                    )
+                }
                 return try await attempt.connectSpice(
                     host: profile.trimmedHost, port: port, ticket: ticket,
                     caPem: profile.normalizedSpiceCA, viewOnly: spiceViewOnly

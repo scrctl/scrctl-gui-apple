@@ -56,7 +56,7 @@ struct CredentialPrompt: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: onCancel)
                 }
-                if !isAwaitingMacPermission {
+                if !isAwaitingMacPermission && !(isProxmox && isConnecting) {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Connect", action: submit)
                             .disabled(!canConnect)
@@ -65,7 +65,7 @@ struct CredentialPrompt: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 400, minHeight: 270)
+        .frame(minWidth: 400, minHeight: isProxmox ? 220 : 270)
         #endif
         .onAppear {
             showUsername = requiresUsername || !username.isEmpty
@@ -98,19 +98,18 @@ struct CredentialPrompt: View {
                         focused = .username
                     }
                 }
-                SecureField(LocalizedStringKey(isSpice && !isProxmox ? "SPICE Ticket" : "Password"), text: $password)
-                    .textContentType(.password)
-                    .focused($focused, equals: .password)
-                    .submitLabel(.go)
-                    .onSubmit(submit)
-                if !isProxmox { Toggle("Remember Credentials", isOn: $remember) }
+                if isProxmox && isConnecting {
+                    connectionProgress
+                } else {
+                    passwordEntry
+                }
             }
-            .disabled(isConnecting)
+            .disabled(isConnecting && !isProxmox)
         } header: {
             Text(verbatim: endpoint)
         } footer: {
             if isConnecting {
-                ProgressView("Connecting…")
+                if !isProxmox { connectionProgress }
             } else if challenge == .macGuestRequestFailed {
                 Text("The Mac did not grant screen sharing permission.")
                     .foregroundStyle(.red)
@@ -119,7 +118,6 @@ struct CredentialPrompt: View {
                     Text("Proxmox VE rejected the login or the session expired. Sign in again.")
                         .foregroundStyle(.red)
                 }
-                Text("Your password is not saved. The login lasts until it expires or you quit Scrctl.")
             } else if isSpice && challenge == .authenticationFailed {
                 Text("The SPICE ticket was rejected or may have expired. Enter a new ticket.")
                     .foregroundStyle(.red)
@@ -151,6 +149,24 @@ struct CredentialPrompt: View {
         }
     }
 
+    private var connectionProgress: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("Connecting…")
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var passwordEntry: some View {
+        SecureField(LocalizedStringKey(isSpice && !isProxmox ? "SPICE Ticket" : "Password"), text: $password)
+            .textContentType(.password)
+            .focused($focused, equals: .password)
+            .submitLabel(.go)
+            .onSubmit(submit)
+        Toggle("Remember Credentials", isOn: $remember)
+    }
+
     private func focusInput() {
         focused = requiresUsername && username.isEmpty ? .username : .password
     }
@@ -159,6 +175,6 @@ struct CredentialPrompt: View {
         guard canConnect else { return }
         let entered = password
         password = ""
-        onConnect(isSpice && !isProxmox ? "" : username, entered, !isProxmox && remember)
+        onConnect(isSpice && !isProxmox ? "" : username, entered, remember)
     }
 }

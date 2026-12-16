@@ -70,7 +70,8 @@ public enum OpenScreensCredentials {
         return status == errSecSuccess
     }
 
-    public static func deleteSecret(kind: String, for id: UUID) {
+    @discardableResult
+    public static func deleteSecret(kind: String, for id: UUID) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -80,6 +81,7 @@ public enum OpenScreensCredentials {
         if status != errSecSuccess && status != errSecItemNotFound {
             logger.error("Keychain delete failed for \(kind, privacy: .public): \(status)")
         }
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 
     private static func account(_ id: UUID, _ kind: String) -> String {

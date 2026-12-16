@@ -50,6 +50,64 @@ final class SpiceConnectionTests: XCTestCase {
         XCTAssertNil(profile.normalized().proxmoxPort)
     }
 
+    func testProxmoxPasswordFollowsExplicitEditsAndIsBoundToAccount() throws {
+        let profile = proxmoxProfile()
+        let account = try XCTUnwrap(ProxmoxAccount(profile))
+        let lookup = ProxmoxLookup()
+        lookup.restore(profile) { kind, id in
+            XCTAssertEqual(id, profile.id)
+            XCTAssertEqual(kind, account.passwordKind)
+            return "fixture"
+        }
+        XCTAssertEqual(lookup.password, "fixture")
+        XCTAssertEqual(lookup.passwordChange(for: account), .unchanged)
+        lookup.editPassword("new")
+        lookup.restore(profile) { _, _ in XCTFail("Overwrote edited password"); return nil }
+        XCTAssertEqual(lookup.passwordChange(for: account), .save)
+        lookup.clear(keepingPassword: true)
+        XCTAssertEqual(lookup.password, "new")
+        lookup.editPassword("")
+        XCTAssertEqual(lookup.passwordChange(for: account), .remove)
+        lookup.clear()
+        XCTAssertEqual(lookup.passwordChange(for: account), .unchanged)
+        XCTAssertTrue(lookup.password.isEmpty)
+
+        var changed = profile
+        changed.proxmoxVMID = 203
+        changed.username = "alice"
+        XCTAssertEqual(ProxmoxAccount(changed)?.passwordKind, account.passwordKind)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ConnectionStore(fileURL: root.appendingPathComponent("library.json"), seedDemoData: false)
+        store.add(profile)
+        for change in 0...3 {
+            changed = profile
+            switch change {
+            case 0: changed.host = "other.invalid"
+            case 1: changed.proxmoxPort = 8443
+            case 2: changed.username = "alice@pve"
+            default: changed.proxmoxFingerprint = "new-pin"
+            }
+            XCTAssertNotEqual(try XCTUnwrap(ProxmoxAccount(changed)).passwordKind, account.passwordKind)
+            XCTAssertFalse(store.rememberProxmoxPassword(for: changed, password: "fixture"))
+        }
+    }
+
+    func testExplicitProxmoxSignOutRequiresManualLogin() async throws {
+        let client = ProxmoxFixture()
+        let sessions = ProxmoxSessions(certificate: { _ in "" }, login: { _, _ in client })
+        let account = try XCTUnwrap(ProxmoxAccount(proxmoxProfile()))
+        XCTAssertTrue(sessions.canAutoLogin(account))
+        _ = try await sessions.machines(account, password: "fixture")
+        XCTAssertFalse(sessions.canAutoLogin(account))
+        sessions.signOut(account)
+        XCTAssertFalse(sessions.signedIn(account))
+        XCTAssertFalse(sessions.canAutoLogin(account))
+        _ = try await sessions.machines(account, password: "fixture")
+        sessions.forget(account)
+        XCTAssertTrue(sessions.canAutoLogin(account))
+    }
+
     func testProxmoxChecksPinBeforeLoginAndSeparatesAccounts() async throws {
         let client = ProxmoxFixture()
         var logins = 0

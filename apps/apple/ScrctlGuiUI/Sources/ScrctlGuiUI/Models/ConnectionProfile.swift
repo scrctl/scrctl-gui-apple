@@ -163,6 +163,17 @@ public enum ConnectionQuality: String, Codable, CaseIterable, Identifiable, Send
 
 public enum DesktopProtocol: String, Codable, Sendable {
     case vnc, macHighPerformance, spice, proxmox
+
+    func accepts(_ capabilities: Set<TunnelCapability>) -> Bool {
+        switch self {
+        case .vnc, .spice, .proxmox: capabilities.contains(.tcpStream)
+        case .macHighPerformance: capabilities.isSuperset(of: [.tcpStream, .udpDatagrams])
+        }
+    }
+
+    var availableTunnelKinds: [TunnelKind] {
+        TunnelKind.allCases.filter { accepts($0.capabilities) }
+    }
 }
 
 public enum MacDisplaySize: String, Codable, Sendable, CaseIterable {
@@ -205,6 +216,8 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     /// Custom-library folder, when the connection belongs to one.
     public var groupID: UUID?
     public var controls: ControlPreferences
+    public var tunnelID: UUID?
+    // Legacy per-connection tunnels remain usable until explicitly replaced.
     public var ssh: SSHProfile?
     /// Full wg-quick configuration text. Mutually exclusive with `ssh` and OpenVPN.
     public var wireGuardConfig: String?
@@ -334,7 +347,8 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         return true
     }
 
-    public var hasTunnel: Bool { ssh?.enabled == true || hasWireGuardConfig || hasOpenVpnConfig }
+    public var hasTunnel: Bool { tunnelID != nil || hasInlineTunnel }
+    public var hasInlineTunnel: Bool { ssh?.enabled == true || hasWireGuardConfig || hasOpenVpnConfig }
 
     public var remembersSelectedDisplay: Bool { rememberSelectedDisplay ?? true }
     public var initialQuality: ConnectionQuality { quality ?? .high }
@@ -349,17 +363,13 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
             && (1...65535).contains(connectionPort)
             && (!usesMacHighPerformance || (!hasTunnel && Self.validMacHost(trimmedHost)
                 && Self.validMacAccount(username.trimmingCharacters(in: .whitespacesAndNewlines))))
-            && (usesSpice ? !hasTunnel && spiceCAIsValid : sshIsValid)
+            && (usesSpice ? !hasInlineTunnel && spiceCAIsValid : sshIsValid)
             && (!usesProxmox || (ProxmoxAccount(self) != nil && (proxmoxVMID ?? 0) > 0))
     }
 
     public var sshIsValid: Bool {
         guard let ssh, ssh.enabled else { return true }
-        let username = ssh.username.trimmingCharacters(in: .whitespacesAndNewlines)
-        let keyPath = ssh.keyPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !username.isEmpty
-            && (1...65535).contains(ssh.port)
-            && (ssh.authMethod == .password || !keyPath.isEmpty)
+        return ssh.isValid
     }
 
     public var hasWireGuardConfig: Bool {
@@ -375,7 +385,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     /// SSH, WireGuard and OpenVPN each build the transport tunnel; the core
     /// rejects a session that carries more than one.
     public var hasTunnelConflict: Bool {
-        [ssh?.enabled ?? false, hasWireGuardConfig, hasOpenVpnConfig]
+        [tunnelID != nil, ssh?.enabled ?? false, hasWireGuardConfig, hasOpenVpnConfig]
             .filter { $0 }
             .count > 1
     }
