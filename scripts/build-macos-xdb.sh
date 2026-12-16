@@ -25,19 +25,16 @@ cargo build --locked --release --target aarch64-apple-darwin -p xdb-ffi --featur
 DYLD_LIBRARY_PATH="$XDB_LIB_DIR" cargo run --locked -p rfb-ffi-bindgen -- generate \
   --library target/aarch64-apple-darwin/release/libxdb_ffi.dylib \
   --language swift --out-dir "$stage" --no-format
-# Package the archive as a library slice like rfb-ffi. With a framework
-# slice Xcode embeds a resource-only shell after stripping the static binary.
-mkdir -p "$stage/headers"
-cp "$stage/xdb_ffiFFI.h" "$stage/headers/"
-cp "$stage/xdb_ffiFFI.modulemap" "$stage/headers/module.modulemap"
-xcodebuild -create-xcframework \
-  -library target/aarch64-apple-darwin/release/libxdb_ffi.a -headers "$stage/headers" \
-  -output "$stage/XdbCore.xcframework"
-
-mkdir -p "$OUT/Sources/ScrctlGuiXdb" "$OUT/runtime"
+# Give UniFFI its own Clang module. Two library XCFrameworks would both
+# install include/module.modulemap into Xcode's shared products directory.
+module="$OUT/Sources/xdb_ffiFFI"
+mkdir -p "$OUT/Sources/ScrctlGuiXdb" "$module/include" "$OUT/runtime"
+cp "$stage/xdb_ffiFFI.h" "$module/include/"
+cp "$stage/xdb_ffiFFI.modulemap" "$module/include/module.modulemap"
+printf '#include "xdb_ffiFFI.h"\n' > "$module/Bindings.c"
 cp "$stage/xdb_ffi.swift" "$OUT/Sources/ScrctlGuiXdb/"
-rm -rf "$OUT/XdbCore.xcframework"
-mv "$stage/XdbCore.xcframework" "$OUT/"
+cp target/aarch64-apple-darwin/release/libxdb_ffi.a "$OUT/runtime/"
+
 # Keep the SDK's @rpath / @loader_path names. Only ship in-process libraries.
 for name in xdb_client.1 xdb_server.1 avformat.63 avcodec.63 avutil.61 swresample.7 swscale.10; do
   cp -Lf "$XDB_LIB_DIR/lib$name.dylib" "$OUT/runtime/"

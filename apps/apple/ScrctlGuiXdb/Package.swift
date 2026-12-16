@@ -6,7 +6,11 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [.library(name: "ScrctlGuiXdb", targets: ["ScrctlGuiXdb"])],
     targets: [
-        .binaryTarget(name: "xdb_ffiFFI", path: "XdbCore.xcframework"),
-        .target(name: "ScrctlGuiXdb", dependencies: ["xdb_ffiFFI"]),
+        .target(name: "xdb_ffiFFI", publicHeadersPath: "include"),
+        .target(
+            name: "ScrctlGuiXdb",
+            dependencies: ["xdb_ffiFFI"],
+            linkerSettings: [.linkedLibrary("xdb_ffi")]
+        ),
     ]
 )

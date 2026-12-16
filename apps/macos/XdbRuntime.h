@@ -1,5 +1,6 @@
 // XDeviceBridge C ABI 1, opaque handles owned by the calling process.
-#pragma once
+#ifndef SCRCTL_XDB_RUNTIME_H
+#define SCRCTL_XDB_RUNTIME_H
 #include <stdint.h>
 typedef struct xdb_server xdb_server;
 typedef struct xdb_client xdb_client;
@@ -15,3 +16,4 @@ void xdb_client_interrupt(xdb_client *);
 void xdb_client_destroy(xdb_client *);
 const char *xdb_response_json(const xdb_response *);
 void xdb_response_destroy(xdb_response *);
+#endif
