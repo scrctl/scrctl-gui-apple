@@ -11,6 +11,7 @@ struct HighPerformanceTarget: Codable, Hashable {
     let size: String
     let alias: String
     let id: UUID
+    var direct: Bool? = nil
 
     static var executable: URL? {
         #if arch(arm64)
@@ -48,6 +49,7 @@ struct MacQuickConnect<Standard: View>: View {
     @State private var host = ""
     @State private var user = NSUserName()
     @State private var alias = ""
+    @State private var direct = false
     @State private var size = "720p"
     @ViewBuilder let standard: () -> Standard
 
@@ -62,7 +64,7 @@ struct MacQuickConnect<Standard: View>: View {
     }
 
     private var valid: Bool {
-        validLANAddress(host) && (alias.isEmpty || validLANAddress(alias))
+        validLANAddress(host) && (direct || alias.isEmpty || validLANAddress(alias))
             && !user.isEmpty && user.utf8.count <= 63 && !user.hasPrefix("-")
             && user.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
     }
@@ -109,22 +111,36 @@ struct MacQuickConnect<Standard: View>: View {
             } else if mode == .highPerformance {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("High Performance · View Only").font(.headline)
+                    Picker("Transport", selection: $direct) {
+                        Text("SSH").tag(false)
+                        Text("Direct LAN · Experimental").tag(true)
+                    }.pickerStyle(.segmented)
                     TextField("Mac LAN IPv4 address", text: $host)
-                    TextField("SSH user", text: $user)
-                    DisclosureGroup("SSH host key") {
-                        TextField("Previously trusted IPv4 address (optional)", text: $alias)
+                    if direct {
+                        TextField("Mac account", text: $user)
+                    } else {
+                        TextField("SSH user", text: $user)
+                        DisclosureGroup("SSH host key") {
+                            TextField("Previously trusted IPv4 address (optional)", text: $alias)
+                        }
                     }
                     Picker("Remote resolution", selection: $size) {
                         Text("1280 × 720").tag("720p")
                         Text("1920 × 1080").tag("1080p")
                         Text("3840 × 2160").tag("4k")
                     }
-                    Text("Requires trusted SSH access and Python 3 on the Mac. The remote display may go dark.").font(.callout).foregroundStyle(.secondary)
+                    Group {
+                        if direct {
+                            Text("Use only on a trusted LAN. The remote display may go dark.")
+                        } else {
+                            Text("Requires trusted SSH access and Python 3 on the Mac. The remote display may go dark.")
+                        }
+                    }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Spacer()
                         Button("Cancel", role: .cancel) { dismiss() }
                         Button("Continue") {
-                            let target = HighPerformanceTarget(user: user, host: host, size: size, alias: alias, id: UUID())
+                            let target = HighPerformanceTarget(user: user, host: host, size: size, alias: direct ? "" : alias, id: UUID(), direct: direct)
                             dismiss()
                             openWindow(id: "mac-high-performance", value: target)
                         }.disabled(!valid).keyboardShortcut(.defaultAction)
@@ -228,11 +244,13 @@ private final class HighPerformancePlayer {
     private var writer: FileHandle?
     var canControl = false
     var controlling = false
+    private(set) var controlSuspended = false
 
     func toggleControl() {
         guard canControl, visible, !interrupted else { return }
         if controlling { send(HPInputRecord.release) }
         controlling = canControl && !controlling
+        controlSuspended = false
     }
 
     func send(_ record: Data) {
@@ -256,8 +274,13 @@ private final class HighPerformancePlayer {
         let personal = !password.isEmpty
         let process = Process()
         process.executableURL = probe
-        process.arguments = [target.destination, personal ? "--ssh-account-interactive" : "--ssh-canvas", target.size]
-            + (target.alias.isEmpty ? [] : [target.alias])
+        if target.direct == true {
+            guard personal else { failure = true; return }
+            process.arguments = [target.host, "--lan-account-interactive", target.size]
+        } else {
+            process.arguments = [target.destination, personal ? "--ssh-account-interactive" : "--ssh-canvas", target.size]
+                + (target.alias.isEmpty ? [] : [target.alias])
+        }
         process.environment = ["PATH": "/usr/bin:/bin"]
         let output = Pipe()
         process.standardOutput = output
@@ -288,6 +311,7 @@ private final class HighPerformancePlayer {
         child = process
         failure = false
         interrupted = false
+        controlSuspended = false
         running = true
         let (frames, continuation) = AsyncStream<VideoSequence.Update>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let source = output.fileHandleForReading
@@ -306,7 +330,10 @@ private final class HighPerformancePlayer {
                 guard !Task.isCancelled, let self else { return }
                 if picture.epoch != lastEpoch {
                     lastEpoch = picture.epoch
-                    if controlling { toggleControl() }
+                    if controlling {
+                        toggleControl()
+                        controlSuspended = true
+                    }
                     guard !Task.isCancelled else { return }
                     interrupted = true
                     // Even a static server may send nothing after damage.
@@ -350,6 +377,7 @@ private final class HighPerformancePlayer {
         writer = nil
         canControl = false
         controlling = false
+        controlSuspended = false
         if let child, child.isRunning {
             if drain {
                 // EOF asks Core to release held keys and drain the RFB writer.
@@ -372,6 +400,14 @@ struct MacHighPerformanceWindow: View {
     let target: HighPerformanceTarget
     @State private var player = HighPerformancePlayer()
     @State private var password = ""
+
+    private var status: Text {
+        if player.visible && player.controlSuspended && !player.interrupted {
+            return Text("Video recovered · Enable Control to resume")
+        }
+        return player.controlling ? Text("High Performance · Control") : Text("High Performance · View Only")
+    }
+
     var body: some View {
         Group {
             if player.visible {
@@ -395,9 +431,15 @@ struct MacHighPerformanceWindow: View {
                     Image(systemName: "display").font(.largeTitle)
                     Text(target.destination).font(.title2)
                     Text("High Performance · View Only").foregroundStyle(.secondary)
+                    if target.direct == true {
+                        Text("Direct LAN cannot verify the Mac’s identity. Only enter a password on a trusted network.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                     if player.failure {
                         if player.interrupted {
                             Text("Video did not recover. Reconnect to continue.").foregroundStyle(.red)
+                        } else if target.direct == true {
+                            Text("Direct connection ended. Check screen sharing, LAN access and UDP availability.").foregroundStyle(.red)
                         } else {
                             Text("Session ended. Check SSH trust, screen sharing and the selected resolution.").foregroundStyle(.red)
                         }
@@ -406,9 +448,11 @@ struct MacHighPerformanceWindow: View {
                         .onSubmit(connect)
                     Button("Connect", action: connect).keyboardShortcut(.defaultAction)
                         .disabled(password.isEmpty || password.utf8.count > 63)
-                    Button("Ask to share the screen") {
-                        password = ""
-                        player.start(target, password: "")
+                    if target.direct != true {
+                        Button("Ask to share the screen") {
+                            password = ""
+                            player.start(target, password: "")
+                        }
                     }
                 }.frame(width: 360).padding()
             }
@@ -416,7 +460,7 @@ struct MacHighPerformanceWindow: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .frame(minWidth: 640, minHeight: 420)
         .navigationTitle(target.host)
-        .navigationSubtitle(player.controlling ? Text("High Performance · Control") : Text("High Performance · View Only"))
+        .navigationSubtitle(status)
         .toolbar {
             if player.visible && player.canControl && !player.interrupted {
                 Button(action: player.toggleControl) {

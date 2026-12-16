@@ -375,3 +375,38 @@ strips, skip one picture order and pause after the next intact strip.
 Over 1.8 s of silence the reader issued three bounded requests. Supplying
 the remaining three strips produced a complete frame carrying the new
 epoch even when the interruption itself had been coalesced.
+
+### Direct LAN in the development viewer
+
+Package the signed media-probe and negotiate helpers as above. No
+Scrctl Native.app is required. Choose Quick Connect → High Performance
+→ Direct LAN · Experimental. Supply a private IPv4 address, Mac account
+and SDR size. Enter the password only in the connection window. Use
+only on a trusted LAN because this account protocol cannot verify the
+identity of the remote Mac. SSH remains the default. There is no
+automatic fallback. The remote panel may go dark until disconnect.
+
+This path uses the private negotiation helper, Scrctl's own control and
+media transport, VideoToolbox and Metal. It does not use the experimental
+system-view client. A signed test window on macOS 27.2.1 connected to
+macOS 27.0 without a relay, with TCP 5900 and UDP 5901 on the media
+process. Same numbered-pattern methodology as above, 1120×700 pt window,
+one trial per size.
+
+| SDR | Valid changes/s | p50 / p95 / max interval (ms) | Gaps over 100 ms |
+| --- | ---: | --- | ---: |
+| 1280×720 | 46.56 | 17 / 36 / 109 | 25 |
+| 3840×2160 | 43.91 | 17 / 38 / 138 | 20 |
+
+After updating the input state at the control record switch, a separate
+exclusive 4K fixture recorded two left presses, one right, one middle,
+three drag events, four releases and one space down/up pair. Center
+landed at (1920,1080), quarter at (960,541) and drag ended at (2880,1618).
+The first run had no clicks and possible concurrent mouse activity.
+During a subsequent animation control returned to View Only once. This
+does not identify the cause of the interruption. After a lost reference
+the player releases held input, waits for a complete picture and requires
+explicit Enable Control. No automatic resumption of input. The built-in
+display returned to 2560×1600. Direct UDP fault injection and long
+duration stability are still pending. No private helper is shipped in
+the ordinary CI artifact.
