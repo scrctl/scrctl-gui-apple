@@ -152,6 +152,7 @@ public final class SessionViewModel {
     private(set) var credentialChallenge: RemoteFailureKind?
     private(set) var loginUsername: String
     @ObservationIgnored private var sessionPassword: String?
+    @ObservationIgnored private var pendingProxmoxPassword: String?
     private(set) var rememberLogin = false
     @ObservationIgnored private weak var store: ConnectionStore?
     @ObservationIgnored private let previewRecorder: SessionPreviewRecorder
@@ -635,9 +636,17 @@ public final class SessionViewModel {
         profile.controls.startInObserveMode = isObserving
         canToggleObserveMode = !(profile.usesSpice && isObserving)
         profile.username = loginUsername
-        let password = sessionPassword
-        // Every PVE reconnect uses the in-memory API client and a fresh console ticket.
-        if profile.usesProxmox { sessionPassword = nil }
+        var password = sessionPassword
+        if let account = ProxmoxAccount(profile) {
+            // Read only for an initial sign-in. Ticket refresh and automatic
+            // reconnection must never replay a password.
+            if password == nil, !isReconnect, ProxmoxSessions.shared.canAutoLogin(account),
+               let current = store?.connection(id: profile.id), ProxmoxAccount(current) == account {
+                password = OpenScreensCredentials.secret(kind: account.passwordKind, for: profile.id)
+            }
+            pendingProxmoxPassword = rememberLogin ? sessionPassword : nil
+            sessionPassword = nil
+        }
         let macSessionChoice = selectedMacSession
         profile.controls.sharedClipboard = sharedClipboard
         if profile.usesSpice { profile.controls.spiceSharedClipboard = sharedClipboard }
@@ -668,6 +677,7 @@ public final class SessionViewModel {
     private(set) var supportsCurtainMode = false
 
     private func endTransport() {
+        pendingProxmoxPassword = nil
         cancelRecovery()
         stopRecentering()
         previewRecorder.flush()
@@ -725,7 +735,13 @@ public final class SessionViewModel {
                     waitForFirstFrame()
                     scheduleCurrentViewport()
                 }
-                if rememberLogin, let sessionPassword {
+                if let password = pendingProxmoxPassword {
+                    pendingProxmoxPassword = nil
+                    rememberLogin = false
+                    if store?.rememberProxmoxPassword(for: profile, password: password) != true {
+                        showMessage(NSLocalizedString("The credentials could not be saved.", comment: "Credential storage failure"))
+                    }
+                } else if rememberLogin, let sessionPassword {
                     if store?.rememberLogin(for: profile, username: loginUsername, password: sessionPassword) != true {
                         showMessage(NSLocalizedString("The credentials could not be saved.", comment: "Credential storage failure"))
                     }
@@ -1101,7 +1117,7 @@ public final class SessionViewModel {
         self.credentialChallenge = nil
         loginUsername = profile.usesProxmox ? profile.username : username
         sessionPassword = password
-        rememberLogin = !profile.usesProxmox && remember
+        rememberLogin = remember
         restartTransport()
     }
 

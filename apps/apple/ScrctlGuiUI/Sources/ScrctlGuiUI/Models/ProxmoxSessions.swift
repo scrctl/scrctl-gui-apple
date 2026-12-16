@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 import ScrctlGuiCore
@@ -9,6 +10,14 @@ struct ProxmoxAccount: Hashable, Sendable {
     let port: UInt16
     let username: String
     let fingerprint: String?
+
+    // Keep the credential separate from other protocols and never reuse it
+    // across a change of HTTPS origin, account or certificate trust.
+    var passwordKind: String {
+        let fields = [host, String(port), username, fingerprint ?? ""]
+        let key = fields.map { "\($0.utf8.count):\($0)" }.joined()
+        return "pve-" + Data(SHA256.hash(data: Data(key.utf8))).base64EncodedString()
+    }
 
     static func qualifiedUser(_ input: String) -> String {
         let user = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -58,6 +67,7 @@ enum ProxmoxError: LocalizedError {
 public final class ProxmoxSessions {
     public static let shared = ProxmoxSessions()
 
+    private var signedOut: Set<ProxmoxAccount> = []
     private var clients: [ProxmoxAccount: any ProxmoxClientProtocol] = [:]
     private let certificate: @MainActor (ProxmoxAccount) async throws -> String
     private let login: @MainActor (ProxmoxAccount, String) async throws -> any ProxmoxClientProtocol
@@ -76,6 +86,15 @@ public final class ProxmoxSessions {
     }
 
     func signedIn(_ account: ProxmoxAccount) -> Bool { clients[account] != nil }
+    func signOut(_ account: ProxmoxAccount) {
+        signedOut.insert(account)
+        forget(account)
+    }
+
+    func canAutoLogin(_ account: ProxmoxAccount) -> Bool {
+        !signedIn(account) && !signedOut.contains(account)
+    }
+
     func forget(_ account: ProxmoxAccount) { clients[account] = nil }
 
     private func client(_ account: ProxmoxAccount, password: String?) async throws -> any ProxmoxClientProtocol {
@@ -97,6 +116,7 @@ public final class ProxmoxSessions {
         do {
             let authenticated = try await login(account, password)
             try Task.checkCancellation()
+            signedOut.remove(account)
             clients[account] = authenticated
             return authenticated
         } catch {

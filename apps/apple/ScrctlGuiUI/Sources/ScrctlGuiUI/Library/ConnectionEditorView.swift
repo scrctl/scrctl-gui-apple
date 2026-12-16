@@ -89,7 +89,9 @@ public struct ConnectionEditorView: View {
         }
         .onAppear {
             applySettingsDefaults()
-            if !isCreating && !draft.usesProxmox {
+            if !isCreating && draft.usesProxmox {
+                proxmox.restore(draft)
+            } else if !isCreating {
                 if draft.usesSpice {
                     spiceTicket = OpenScreensCredentials.secret(kind: OpenScreensCredentials.spiceTicketKind, for: draft.id) ?? ""
                 } else {
@@ -332,7 +334,8 @@ public struct ConnectionEditorView: View {
         }
 
         if draft.usesProxmox && !spiceTunnelConflict {
-            ProxmoxChooser(draft: $draft, lookup: proxmox)
+            ProxmoxChooser(showCredentials: horizontalSizeClass == .compact || isCreating,
+                           draft: $draft, lookup: proxmox)
         }
 
         if !draft.usesProxmox || draft.proxmoxVMID != nil {
@@ -389,6 +392,15 @@ public struct ConnectionEditorView: View {
     @ViewBuilder
     private var securitySection: some View {
         if draft.usesProxmox {
+            if horizontalSizeClass != .compact {
+                Section {
+                    ProxmoxCredentialFields(draft: $draft, lookup: proxmox)
+                } header: {
+                    Text("Authentication")
+                } footer: {
+                    Text("Passwords are stored in the system Keychain for this connection.")
+                }
+            }
             Section {
                 if let pin = draft.proxmoxFingerprint {
                     Text("Trusted SHA-256 Fingerprint")
@@ -400,12 +412,9 @@ public struct ConnectionEditorView: View {
                 }
                 if let account = ProxmoxAccount(draft), ProxmoxSessions.shared.signedIn(account) {
                     Button("Sign Out of Proxmox VE") {
-                        proxmox.clear()
-                        ProxmoxSessions.shared.forget(account)
+                        proxmox.clear(keepingPassword: true)
+                        ProxmoxSessions.shared.signOut(account)
                     }
-                } else {
-                    Text("Your password is not saved. The login lasts until it expires or you quit Scrctl.")
-                        .foregroundStyle(.secondary)
                 }
             } header: {
                 Text("Security")
@@ -1050,6 +1059,23 @@ public struct ConnectionEditorView: View {
         // write keeps the editor open instead of leaving a connection that
         // silently lacks its password.
         if profile.usesProxmox {
+            guard let account = ProxmoxAccount(profile) else { return }
+            switch proxmox.passwordChange(for: account) {
+            case .save:
+                guard OpenScreensCredentials.setSecret(
+                    proxmox.password, kind: account.passwordKind, for: profile.id
+                ) else {
+                    saveError = NSLocalizedString("The password could not be saved to the Keychain.", comment: "PVE password")
+                    return
+                }
+            case .remove:
+                guard OpenScreensCredentials.deleteSecret(kind: account.passwordKind, for: profile.id) else {
+                    saveError = NSLocalizedString("Could not remove the saved password.", comment: "PVE password")
+                    return
+                }
+            case .unchanged:
+                break
+            }
             proxmox.clear()
         } else if profile.usesSpice {
             let kind = OpenScreensCredentials.spiceTicketKind
@@ -1120,6 +1146,9 @@ public struct ConnectionEditorView: View {
             OpenScreensCredentials.deleteSecret(kind: "ssh-passphrase", for: profile.id)
         }
 
+        if case .edit(let old) = mode, let previous = ProxmoxAccount(old), previous != ProxmoxAccount(profile) {
+            OpenScreensCredentials.deleteSecret(kind: previous.passwordKind, for: old.id)
+        }
         if case .edit(let old) = mode, (old.protocolKind ?? .vnc) != (profile.protocolKind ?? .vnc) {
             // A later edit can also change the host. Do not retain credentials
             // for a protocol that is no longer attached to this profile.

@@ -4,18 +4,53 @@ import SwiftUI
 /// Keep the lookup alive when moving between sections on Mac or iPad.
 @MainActor @Observable
 final class ProxmoxLookup {
-    var password = ""
+    private(set) var password = ""
+    private(set) var edited = false
+
+    func editPassword(_ value: String) {
+        password = value
+        edited = true
+    }
+
+    private var restored = false
+    private(set) var restoredAccount: ProxmoxAccount?
+
+    func restore(_ profile: ConnectionProfile,
+                 read: (String, UUID) -> String? = { OpenScreensCredentials.secret(kind: $0, for: $1) }) {
+        guard !restored, !edited, let account = ProxmoxAccount(profile) else { return }
+        restored = true
+        if let saved = read(account.passwordKind, profile.id) {
+            password = saved
+            restoredAccount = account
+        }
+    }
+
+    // A failed read or cancelled certificate check is not a request to remove a password.
+    enum PasswordChange: Equatable {
+        case unchanged, save, remove
+    }
+
+    func passwordChange(for account: ProxmoxAccount) -> PasswordChange {
+        guard edited else { return .unchanged }
+        if !password.isEmpty { return .save }
+        return restoredAccount == account ? .remove : .unchanged
+    }
+
     var machines: [ProxmoxMachine]?
     var pendingFingerprint: String?
     var message: String?
     var loading = false
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    func clear() {
+    func clear(keepingPassword: Bool = false) {
         task?.cancel()
         task = nil
         loading = false
-        password = ""
+        if !keepingPassword {
+            password = ""
+            edited = false
+            restoredAccount = nil
+        }
         machines = nil
         pendingFingerprint = nil
         message = nil
@@ -32,13 +67,16 @@ final class ProxmoxLookup {
                 let list = try await ProxmoxSessions.shared.machines(account, password: password)
                 guard !Task.isCancelled else { return }
                 self?.machines = list
-                self?.password = ""
             } catch ProxmoxError.verify(let fingerprint) {
                 guard !Task.isCancelled else { return }
+                if self?.restoredAccount == account {
+                    // Never carry an existing credential over a new trust decision.
+                    self?.password = ""
+                    self?.edited = false
+                }
                 self?.pendingFingerprint = fingerprint
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.password = ""
                 self?.message = error is RemoteSessionFailure ? ProxmoxError.login.localizedDescription : error.localizedDescription
             }
             self?.loading = false
@@ -47,7 +85,42 @@ final class ProxmoxLookup {
     }
 }
 
+struct ProxmoxCredentialFields: View {
+    @Binding var draft: ConnectionProfile
+    @Bindable var lookup: ProxmoxLookup
+
+    var body: some View {
+        TextField("User Name", text: Binding(
+            get: { draft.username },
+            set: { value in
+                if value != draft.username {
+                    lookup.clear()
+                    draft.proxmoxVMID = nil
+                    draft.username = value
+                }
+            }
+        ), prompt: Text(verbatim: "root@pam"))
+        .textContentType(.username)
+        .autocorrectionDisabled()
+        #if os(iOS)
+        .textInputAutocapitalization(.never)
+        #endif
+        if !draft.username.isEmpty && !draft.username.contains("@") {
+            LabeledContent("Login Account") {
+                Text(verbatim: ProxmoxAccount.qualifiedUser(draft.username))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        SecureField("Password", text: Binding(
+            get: { lookup.password }, set: { lookup.editPassword($0) }
+        ), prompt: Text("Connection password"))
+            .textContentType(.password)
+            .disabled(lookup.loading)
+    }
+}
+
 struct ProxmoxChooser: View {
+    let showCredentials: Bool
     @Binding var draft: ConnectionProfile
     @Bindable var lookup: ProxmoxLookup
 
@@ -56,34 +129,10 @@ struct ProxmoxChooser: View {
 
     var body: some View {
         Section {
-            TextField("User Name", text: Binding(
-                get: { draft.username },
-                set: { value in
-                    if value != draft.username {
-                        lookup.clear()
-                        draft.proxmoxVMID = nil
-                        draft.username = value
-                    }
-                }
-            ), prompt: Text(verbatim: "root@pam"))
-            .textContentType(.username)
-            .autocorrectionDisabled()
-            #if os(iOS)
-            .textInputAutocapitalization(.never)
-            #endif
-            if !draft.username.isEmpty && !draft.username.contains("@") {
-                LabeledContent("Login Account") {
-                    Text(verbatim: ProxmoxAccount.qualifiedUser(draft.username))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            if !signedIn {
-                SecureField("Password", text: $lookup.password)
-                    .textContentType(.password)
-                    .disabled(lookup.loading)
+            if showCredentials || !signedIn {
+                ProxmoxCredentialFields(draft: $draft, lookup: lookup)
                     .onSubmit { if lookup.pendingFingerprint == nil { fetch() } }
             }
-
             if let pin = lookup.pendingFingerprint {
                 Label(LocalizedStringKey(draft.proxmoxFingerprint == nil ? "Verify Server Certificate" : "Server Certificate Changed"),
                       systemImage: "exclamationmark.shield")
@@ -95,7 +144,7 @@ struct ProxmoxChooser: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                 HStack {
-                    Button("Cancel") { lookup.clear() }
+                    Button("Cancel") { lookup.clear(keepingPassword: true) }
                     Spacer()
                     Button("Trust and Sign In") {
                         draft.proxmoxFingerprint = pin
@@ -106,7 +155,10 @@ struct ProxmoxChooser: View {
                 }
                 .buttonStyle(.bordered)
             } else if lookup.loading {
-                ProgressView("Loading virtual machines…")
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading virtual machines…")
+                }
             } else {
                 Button(action: fetch) {
                     if signedIn {
@@ -124,8 +176,11 @@ struct ProxmoxChooser: View {
         } header: {
             Text("Proxmox VE")
         } footer: {
+            if showCredentials || !signedIn {
+                Text("Passwords are stored in the system Keychain for this connection.")
+            }
             if !signedIn {
-                Text("Linux PAM is the default. For other realms, enter the full account, such as user@pve. Your password is not saved.")
+                Text("Linux PAM is the default. For other realms, enter the full account, such as user@pve.")
                 Text("Two-factor authentication is not supported yet.")
             }
         }

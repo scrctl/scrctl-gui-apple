@@ -653,7 +653,7 @@
 "Loading virtual machines…" = "正在获取虚拟机列表…";
 "Refresh Virtual Machines" = "刷新虚拟机列表";
 "Sign In and Choose a VM" = "登录并选择虚拟机";
-"Linux PAM is the default. For other realms, enter the full account, such as user@pve. Your password is not saved." = "默认使用 Linux PAM。其他认证域请填写完整账号，例如 user@pve。不会保存密码。";
+"Linux PAM is the default. For other realms, enter the full account, such as user@pve." = "默认使用 Linux PAM。其他认证域请填写完整账号，例如 user@pve。";
 "Login Account" = "登录账号";
 "No QEMU virtual machines are visible to this account." = "当前账户下没有可见的 QEMU 虚拟机。";
 "Virtual Machine" = "虚拟机";
@@ -663,7 +663,7 @@
 "Trusted SHA-256 Fingerprint" = "已信任的 SHA-256 指纹";
 "Forget Certificate" = "忘记证书";
 "Sign Out of Proxmox VE" = "退出 Proxmox VE 登录";
-"Your password is not saved. The login lasts until it expires or you quit Scrctl." = "不会保存密码。登录状态保留到会话过期或退出 Scrctl。";
+"Could not remove the saved password." = "无法删除已保存的密码。";
 "Enter the Proxmox VE server address. Scrctl requests a new SPICE console on each connection." = "请输入 Proxmox VE 服务器地址。每次连接时，Scrctl 都会重新申请 SPICE 控制台。";
 "The SPICE console ticket was rejected. Reconnect to request a new ticket." = "SPICE 控制台票据被拒绝，请重新连接以申请新票据。";
 "Two-factor authentication is not supported yet." = "暂不支持双重认证。";

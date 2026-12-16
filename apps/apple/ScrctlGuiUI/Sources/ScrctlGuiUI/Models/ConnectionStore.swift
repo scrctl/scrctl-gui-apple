@@ -162,6 +162,9 @@ public final class ConnectionStore {
         guard let profile = connections.first(where: { $0.id == id }) else { return }
         connections.removeAll { $0.id == id }
         previews.remove(id)
+        if let account = ProxmoxAccount(profile) {
+            OpenScreensCredentials.deleteSecret(kind: account.passwordKind, for: id)
+        }
         OpenScreensCredentials.deletePassword(for: id)
         OpenScreensCredentials.deleteSecret(kind: OpenScreensCredentials.spiceTicketKind, for: id)
         OpenScreensCredentials.deleteSecret(kind: "ssh-password", for: id)
@@ -171,6 +174,13 @@ public final class ConnectionStore {
             return
         }
         persist()
+    }
+
+    func rememberProxmoxPassword(for profile: ConnectionProfile, password: String) -> Bool {
+        guard let account = ProxmoxAccount(profile),
+              let current = connection(id: profile.id), ProxmoxAccount(current) == account
+        else { return false }
+        return OpenScreensCredentials.setSecret(password, kind: account.passwordKind, for: profile.id)
     }
 
     func rememberLogin(for profile: ConnectionProfile, username: String, password: String) -> Bool {
