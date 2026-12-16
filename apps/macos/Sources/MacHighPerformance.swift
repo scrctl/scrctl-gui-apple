@@ -3,16 +3,8 @@ import ScrctlGuiCanvas
 import CoreVideo
 import Darwin
 
-/// Development builds include the separately signed media tools.
-/// Standard connections keep their existing session service.
-struct HighPerformanceTarget: Codable, Hashable {
-    let user: String
-    let host: String
-    let size: String
-    let alias: String
-    let id: UUID
-    var direct: Bool? = nil
-
+/// Development builds include separately signed media tools.
+extension HighPerformanceTarget {
     static var executable: URL? {
         #if arch(arm64)
         let folder = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/ScrctlHP")
@@ -35,8 +27,6 @@ struct HighPerformanceTarget: Codable, Hashable {
         #endif
         return nil
     }
-
-    var destination: String { "\(user)@\(host)" }
 }
 
 struct MacQuickConnect<Standard: View>: View {
@@ -51,6 +41,8 @@ struct MacQuickConnect<Standard: View>: View {
     @State private var alias = ""
     @State private var direct = false
     @State private var size = "720p"
+    @State private var password = ""
+    let requests: HPLaunchRequests
     @ViewBuilder let standard: () -> Standard
 
     private func validLANAddress(_ host: String) -> Bool {
@@ -67,6 +59,19 @@ struct MacQuickConnect<Standard: View>: View {
         validLANAddress(host) && (direct || alias.isEmpty || validLANAddress(alias))
             && !user.isEmpty && user.utf8.count <= 63 && !user.hasPrefix("-")
             && user.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    }
+
+    private func launch(guest: Bool = false) {
+        guard mode == .highPerformance, !launching, valid,
+              guest ? !direct : HPLaunchRequests.validPassword(password)
+        else { return }
+        let target = HighPerformanceTarget(user: user, host: host, size: size,
+                                           alias: direct ? "" : alias, id: UUID(), direct: direct)
+        guard requests.prepare(target, password: guest ? "" : password) else { return }
+        launching = true
+        password = ""
+        dismiss()
+        openWindow(id: "mac-high-performance", value: target)
     }
 
     var body: some View {
@@ -124,6 +129,12 @@ struct MacQuickConnect<Standard: View>: View {
                             TextField("Previously trusted IPv4 address (optional)", text: $alias)
                         }
                     }
+                    if direct {
+                        Text("Direct LAN cannot verify the Mac’s identity. Only enter a password on a trusted network.")
+                            .font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HPPasswordField(password: $password) { launch() }
                     Picker("Remote resolution", selection: $size) {
                         Text("1280 × 720").tag("720p")
                         Text("1920 × 1080").tag("1080p")
@@ -131,25 +142,50 @@ struct MacQuickConnect<Standard: View>: View {
                     }
                     Group {
                         if direct {
-                            Text("Use only on a trusted LAN. The remote display may go dark.")
+                            Text("The remote display may go dark during the session.")
                         } else {
                             Text("Requires trusted SSH access and Python 3 on the Mac. The remote display may go dark.")
                         }
                     }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     HStack {
+                        if !direct {
+                            Button("Ask to share the screen") { launch(guest: true) }
+                                .disabled(!valid || launching)
+                        }
                         Spacer()
                         Button("Cancel", role: .cancel) { dismiss() }
-                        Button("Continue") {
-                            let target = HighPerformanceTarget(user: user, host: host, size: size, alias: direct ? "" : alias, id: UUID(), direct: direct)
-                            dismiss()
-                            openWindow(id: "mac-high-performance", value: target)
-                        }.disabled(!valid).keyboardShortcut(.defaultAction)
+                        Button("Connect") { launch() }
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(!valid || launching || !HPLaunchRequests.validPassword(password))
                     }
                 }.padding(20)
             } else { standard() }
         }
+        .onChange(of: mode) { password = "" }
+        .onChange(of: direct) { password = "" }
+        .onChange(of: host) { password = "" }
+        .onChange(of: user) { password = "" }
+        .onChange(of: alias) { password = "" }
+        .onDisappear { password = "" }
     }
 }
+
+private struct HPPasswordField: View {
+    @Binding var password: String
+    let submit: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SecureField("Remote Mac password", text: $password)
+                .onSubmit(submit)
+            if !password.isEmpty && !HPLaunchRequests.validPassword(password) {
+                Text("Use up to 63 UTF-8 bytes without null characters.")
+                    .font(.callout).foregroundStyle(.red)
+            }
+        }
+    }
+}
+
 /// The decoder owns the buffer until it yields it. The canvas only reads it.
 private struct DecodedPicture: @unchecked Sendable {
     let pixel: CVPixelBuffer
@@ -505,6 +541,9 @@ private final class HighPerformancePlayer {
 
 struct MacHighPerformanceWindow: View {
     let target: HighPerformanceTarget
+    let requests: HPLaunchRequests
+    @Environment(\.dismissWindow) private var dismissWindow
+    @State private var didOpen = false
     @State private var player = HighPerformancePlayer()
     @State private var password = ""
 
@@ -533,7 +572,7 @@ struct MacHighPerformanceWindow: View {
                                            onCreate: player.attach)
                         }
                     }
-            } else if player.running {
+            } else if !didOpen || player.running {
                 ProgressView("Waiting for screen sharing…")
             } else {
                 VStack(spacing: 14) {
@@ -553,10 +592,9 @@ struct MacHighPerformanceWindow: View {
                             Text("Session ended. Check SSH trust, screen sharing and the selected resolution.").foregroundStyle(.red)
                         }
                     }
-                    SecureField("Remote Mac password", text: $password)
-                        .onSubmit(connect)
+                    HPPasswordField(password: $password, submit: connect)
                     Button("Connect", action: connect).keyboardShortcut(.defaultAction)
-                        .disabled(password.isEmpty || password.utf8.count > 63)
+                        .disabled(!HPLaunchRequests.validPassword(password))
                     if target.direct != true {
                         Button("Ask to share the screen") {
                             password = ""
@@ -581,7 +619,17 @@ struct MacHighPerformanceWindow: View {
                 }.labelStyle(.titleAndIcon)
             }
             if player.running {
-                Button("Disconnect") { player.stop() }
+                Button("Disconnect") {
+                    player.stop()
+                    dismissWindow()
+                }
+            }
+        }
+        .onAppear {
+            guard !didOpen else { return }
+            didOpen = true
+            if let initial = requests.take(target) {
+                player.start(target, password: initial)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
@@ -594,7 +642,7 @@ struct MacHighPerformanceWindow: View {
     }
 
     private func connect() {
-        guard !password.isEmpty else { return }
+        guard !player.running, HPLaunchRequests.validPassword(password) else { return }
         player.start(target, password: password)
         password = ""
     }

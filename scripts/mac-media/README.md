@@ -231,7 +231,8 @@ open "$out/Scrctl HP.app"
 
 In Quick Connect, choose High Performance, a trusted private IPv4 address,
 the SSH login name and a single SDR resolution. The screen sharing account
-must use that same short name. Enter the password in the viewer window.
+must use that same short name. Enter the remote Mac password in Quick
+Connect, or explicitly choose Ask to share the screen for guest access.
 The GUI does not save it. A guest approval request may time out without
 a prompt on the server. Close the window or choose Disconnect to end
 the session. Only the dedicated copy includes the helper executables.
@@ -385,12 +386,15 @@ epoch even when the interruption itself had been coalesced.
 Package the signed media-probe and negotiate helpers as above. No
 Scrctl Native.app is required. Choose Quick Connect → High Performance
 → Direct LAN · Experimental. Supply a private IPv4 address, Mac account
-and SDR size. Enter the password only in the connection window. Use
+and SDR size. Enter the Mac password in Quick Connect and choose Connect.
+Only the new window can consume the single-use request, within 15 seconds.
+The password is never part of the window route. Failed connections can
+be retried in place. Disconnect closes the HP window. Use
 only on a trusted LAN because this account protocol cannot verify the
 identity of the remote Mac. SSH remains the default. There is no
 automatic fallback. The remote panel may go dark until disconnect.
 
-This path uses the private negotiation helper, Scrctl's own control and
+This path uses the selected negotiation helper, Scrctl's own control and
 media transport, VideoToolbox and Metal. It does not use the experimental
 system-view client. A signed test window on macOS 27.2.1 connected to
 macOS 27.0 without a relay, with TCP 5900 and UDP 5901 on the media
@@ -473,5 +477,7 @@ optional Rust negotiator. See core/README.md in the submodule for the
 probe commands and validation limits. For an independent developer
 test, sign portable_negotiate as the negotiate helper instead of building
 Negotiator.m. The first direct 720p run received a media reply before
-the client login session ended. Presentation and post-fix recovery
-are not yet verified. No media helper is included in release artifacts.
+the client login session ended. A later test with the same viewer and
+the Rust helper confirmed 720p and 4K playback. See the
+[Core measurement notes](https://github.com/scrctl/scrctl/blob/f86d2fe/core/README.md#portable-sdr-negotiation-and-feedback-pacing-december-16-2026)
+for recovery timings and limits. No media helper is included in release artifacts.

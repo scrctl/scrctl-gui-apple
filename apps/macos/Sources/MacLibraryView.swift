@@ -2,6 +2,7 @@ import ScrctlGuiUI
 import SwiftUI
 
 struct MacLibraryView: View {
+    let hpRequests: HPLaunchRequests
     @Environment(ConnectionStore.self) private var store
     @Environment(SettingsStore.self) private var settings
     @Environment(\.openWindow) private var openWindow
@@ -79,7 +80,7 @@ struct MacLibraryView: View {
                     .environment(settings)
                     .frame(width: 720, height: 620)
             case .quickConnect:
-                MacQuickConnect {
+                MacQuickConnect(requests: hpRequests) {
                     QuickConnectView { url in
                         guard let profile = store.resolveLink(url, sharedClipboard: settings.settings.sharedClipboard) else { return }
                         connect(profile)

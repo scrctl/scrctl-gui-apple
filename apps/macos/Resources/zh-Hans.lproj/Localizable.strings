@@ -548,7 +548,8 @@
 "Direct LAN · Experimental" = "局域网直连 · 实验性";
 "SSH" = "SSH";
 "Mac account" = "Mac 账户";
-"Use only on a trusted LAN. The remote display may go dark." = "仅在可信局域网内使用。远端显示器可能会变黑。";
+"The remote display may go dark during the session." = "连接期间远端显示器可能变黑。";
+"Use up to 63 UTF-8 bytes without null characters." = "密码最多 63 个 UTF-8 字节，且不能包含空字符。";
 "Direct LAN cannot verify the Mac’s identity. Only enter a password on a trusted network." = "局域网直连无法核验远端 Mac 的身份。请仅在可信网络内输入密码。";
 "Direct connection ended. Check screen sharing, LAN access and UDP availability." = "直连已结束。请检查屏幕共享、本地网络权限及 UDP 连通性。";
 "Video recovered · Enable Control to resume" = "画面已恢复，点“启用控制”继续操作";

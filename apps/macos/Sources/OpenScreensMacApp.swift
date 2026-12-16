@@ -8,6 +8,7 @@ struct OpenScreensMacApp: App {
 
     @State private var connections: ConnectionStore
     @State private var settings: SettingsStore
+    @State private var hpRequests = HPLaunchRequests()
     @State private var sshKeys = SSHKeyVault()
     @State private var updater = AppUpdater()
     @State private var nearby = NearbyDiscovery()
@@ -20,7 +21,7 @@ struct OpenScreensMacApp: App {
 
     var body: some Scene {
         Window("Scrctl", id: MacSceneID.library) {
-            MacLibraryView()
+            MacLibraryView(hpRequests: hpRequests)
                 .nearbyDiscoveryLifecycle()
                 .environment(connections)
                 .environment(settings)
@@ -46,10 +47,11 @@ struct OpenScreensMacApp: App {
 
         WindowGroup(id: "mac-high-performance", for: HighPerformanceTarget.self) { $target in
             if let target {
-                MacHighPerformanceWindow(target: target)
+                MacHighPerformanceWindow(target: target, requests: hpRequests)
             }
         }
         .defaultSize(width: 1120, height: 700)
+        .restorationBehavior(.disabled)
 
         WindowGroup(id: MacSceneID.session, for: SessionRoute.self) { $route in
             Group {
