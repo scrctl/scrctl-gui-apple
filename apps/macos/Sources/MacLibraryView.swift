@@ -79,22 +79,7 @@ struct MacLibraryView: View {
             Button("OK", role: .cancel) {}
         }
         .sheet(item: $activeSheet) { sheet in
-            switch sheet {
-            case .editor(let route):
-                ConnectionEditorView(mode: route.mode, defaultGroupID: route.groupID,
-                                     allowsMacHighPerformance: HighPerformanceTarget.supported)
-                    .environment(store)
-                    .environment(settings)
-                    .frame(width: 720, height: 620)
-            case .quickConnect:
-                QuickConnectView(onPerformance: HighPerformanceTarget.supported ? quickPerformance : nil) { url in
-                    guard let profile = store.resolveLink(url, sharedClipboard: settings.settings.sharedClipboard) else { return }
-                    connect(profile)
-                }
-                .environment(store)
-                .environment(settings)
-                .frame(width: 440)
-            }
+            sheetContent(sheet)
         }
         #if SCRCTL_XDB
         .task(id: settings.settings.discoverNearby && scenePhase == .active) {
@@ -114,10 +99,36 @@ struct MacLibraryView: View {
         .modifier(SpiceFileImport(selecting: $selectingViewer, open: { request in
             MacSessionWindow.prepare(request)
             connect(request.profile)
-        }, openLink: { url in
-            guard let profile = store.resolveLink(url, sharedClipboard: settings.settings.sharedClipboard) else { return }
-            connect(profile)
-        }))
+        }, openLink: connectLink))
+    }
+
+    private func connectLink(_ url: URL) {
+        guard let profile = store.resolveLink(url, sharedClipboard: settings.settings.sharedClipboard) else { return }
+        connect(profile)
+    }
+
+    private var performanceHandler: ((ConnectionProfile, String, Bool) -> Bool)? {
+        guard HighPerformanceTarget.supported else { return nil }
+        return { profile, password, remember in
+            quickPerformance(profile, password: password, remember: remember)
+        }
+    }
+
+    @ViewBuilder
+    private func sheetContent(_ sheet: LibrarySheet) -> some View {
+        switch sheet {
+        case .editor(let route):
+            ConnectionEditorView(mode: route.mode, defaultGroupID: route.groupID,
+                                 allowsMacHighPerformance: HighPerformanceTarget.supported)
+                .environment(store)
+                .environment(settings)
+                .frame(width: 720, height: 620)
+        case .quickConnect:
+            QuickConnectView(onPerformance: performanceHandler, onConnect: connectLink)
+                .environment(store)
+                .environment(settings)
+                .frame(width: 440)
+        }
     }
 
     @ViewBuilder
