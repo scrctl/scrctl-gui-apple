@@ -151,6 +151,54 @@ final class SpiceConnectionTests: XCTestCase {
         XCTAssertFalse(profile.isValid)
     }
 
+    func testMacHighPerformanceHasIndependentRoutingAndNoVNCFallback() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("library.json")
+        let store = ConnectionStore(fileURL: file, seedDemoData: false)
+        var hp = ConnectionProfile(name: "Mac", host: " 10.24.24.3 ", port: 5905,
+                                   protocolKind: .macHighPerformance, username: " alice ")
+        hp.macDisplaySize = .ultraHD
+        hp = hp.normalized()
+        XCTAssertTrue(hp.isValid)
+        XCTAssertEqual(hp.connectionPort, 5900)
+        XCTAssertFalse(hp.usesVNC)
+        XCTAssertFalse(hp.usesSpice)
+        XCTAssertEqual(hp.authentication, .macOSAccount)
+        store.add(hp)
+        let restored = ConnectionStore(fileURL: file, seedDemoData: false).connection(id: hp.id)
+        XCTAssertEqual(restored?.macDisplaySize, .ultraHD)
+        XCTAssertEqual(restored?.protocolKind, .macHighPerformance)
+        XCTAssertFalse(store.rememberLogin(for: hp, username: "alice", password: "unused"))
+        hp.port = 5900
+        store.update(hp)
+        store.syncDiscovered([DiscoveredComputer(name: "VNC", host: hp.host, port: 5900)])
+        XCTAssertEqual(store.profiles(in: .nearby).filter(\.isDiscovered).count, 1)
+        let vnc = try XCTUnwrap(store.resolveLink(URL(string: "vnc://alice@10.24.24.3")!))
+        XCTAssertTrue(vnc.usesVNC)
+        XCTAssertNotEqual(vnc.id, hp.id)
+        var stale = hp
+        stale.protocolKind = nil
+        XCTAssertFalse(store.rememberLogin(for: stale, username: "alice", password: "unused"))
+        hp.wireGuardConfig = "configured"
+        XCTAssertFalse(hp.isValid)
+        hp.wireGuardConfig = nil
+        hp.openVpnConfig = "configured"
+        XCTAssertFalse(hp.isValid)
+    }
+
+    func testMacLANAndAccountValidation() {
+        for host in ["10.0.0.1", "192.168.0.1", "172.16.0.1", "172.31.255.254"] {
+            XCTAssertTrue(ConnectionProfile.validMacHost(host))
+        }
+        for host in ["127.0.0.1", "10.2.03.1", "172.32.0.1", "10.2.3", "192.168.0.1:5900", "example.org"] {
+            XCTAssertFalse(ConnectionProfile.validMacHost(host))
+        }
+        XCTAssertTrue(ConnectionProfile.validMacAccount("远程用户"))
+        XCTAssertFalse(ConnectionProfile.validMacAccount("a\0b"))
+        XCTAssertFalse(ConnectionProfile.validMacAccount(String(repeating: "文", count: 22)))
+    }
+
     func testBonjourAndVNClinksDoNotReuseSpiceProfiles() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

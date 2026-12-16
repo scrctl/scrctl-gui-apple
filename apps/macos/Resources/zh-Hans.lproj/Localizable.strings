@@ -702,3 +702,10 @@
 "Direct connection ended. Check screen sharing, LAN access and UDP availability." = "直连已结束。请检查屏幕共享、本地网络权限及 UDP 连通性。";
 "Video recovered · Enable Control to resume" = "画面已恢复，点“启用控制”继续操作";
 "Video interrupted · Input paused" = "画面恢复中，输入已暂停";
+
+"Mac High Performance" = "Mac 高性能";
+"Mac High Performance needs direct UDP. Remove the tunnel in VNC settings first." = "Mac 高性能需要 UDP 直连。请先切回 VNC，在安全设置中移除隧道。";
+"Direct LAN only. Enter your Mac password in the session window. The remote display may go dark." = "仅支持局域网直连。连接时在会话窗口输入 Mac 密码，远端显示器可能变黑。";
+"Enter a Mac account of up to 63 UTF-8 bytes." = "请输入 Mac 账户名，最多 63 个 UTF-8 字节。";
+"Open this connection in a Mac High Performance window." = "请在 Mac 高性能窗口中打开此连接。";
+"Mac High Performance is unavailable. Check the app build, account and direct LAN address." = "无法使用 Mac 高性能。请检查应用版本、账户名和局域网直连地址。";

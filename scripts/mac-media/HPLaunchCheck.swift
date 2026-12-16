@@ -6,9 +6,7 @@ struct HPLaunchCheck {
     static func main() throws {
         let baseTime = ContinuousClock.Instant.now
         let id = UUID()
-        let base = HighPerformanceTarget(user: "alice", host: "example.invalid", size: "1080p", alias: "test", id: id, direct: true)
-        let ssh = HighPerformanceTarget(user: "alice", host: "example.invalid", size: "1080p", alias: "ssh", id: UUID(), direct: false)
-        let legacySSH = HighPerformanceTarget(user: "alice", host: "example.invalid", size: "1080p", alias: "legacy", id: UUID(), direct: nil)
+        let base = HighPerformanceTarget(user: "alice", host: "example.invalid", size: "1080p", id: id)
         let requests = HPLaunchRequests()
 
         // Direct connections accept 1...63 UTF-8 bytes, with no NUL.
@@ -40,16 +38,6 @@ struct HPLaunchCheck {
         let spacesTaken = requests.take(base, now: baseTime)
         precondition(spacesTaken == "  ")
 
-        // Empty passwords request sharing only for SSH, including legacy targets.
-        let sshAccepted = requests.prepare(ssh, password: "", now: baseTime)
-        precondition(sshAccepted)
-        let sshTaken = requests.take(ssh, now: baseTime)
-        precondition(sshTaken == "")
-        let legacyAccepted = requests.prepare(legacySSH, password: "", now: baseTime)
-        precondition(legacyAccepted)
-        let legacyTaken = requests.take(legacySSH, now: baseTime)
-        precondition(legacyTaken == "")
-
         // Consumption is one-shot; expiry includes the exact 15-second boundary.
         let oneShotPrepared = requests.prepare(base, password: "once", now: baseTime)
         precondition(oneShotPrepared)
@@ -72,12 +60,11 @@ struct HPLaunchCheck {
 
         // Every target property participates in isolation, even when IDs match.
         let mismatches = [
-            HighPerformanceTarget(user: "bob", host: "example.invalid", size: "1080p", alias: "test", id: id, direct: true),
-            HighPerformanceTarget(user: "alice", host: "other.invalid", size: "1080p", alias: "test", id: id, direct: true),
-            HighPerformanceTarget(user: "alice", host: "example.invalid", size: "720p", alias: "test", id: id, direct: true),
-            HighPerformanceTarget(user: "alice", host: "example.invalid", size: "1080p", alias: "other", id: id, direct: true),
-            HighPerformanceTarget(user: "alice", host: "example.invalid", size: "1080p", alias: "test", id: id, direct: false),
-            HighPerformanceTarget(user: "alice", host: "example.invalid", size: "1080p", alias: "test", id: UUID(), direct: true)
+            HighPerformanceTarget(user: "bob", host: "example.invalid", size: "1080p", id: id),
+            HighPerformanceTarget(user: "alice", host: "other.invalid", size: "1080p", id: id),
+            HighPerformanceTarget(user: "alice", host: "example.invalid", size: "720p", id: id),
+            HighPerformanceTarget(user: "alice", host: "example.invalid", size: "1080p", id: id, profileID: UUID()),
+            HighPerformanceTarget(user: "alice", host: "example.invalid", size: "1080p", id: UUID())
         ]
         for mismatch in mismatches {
             let prepared = requests.prepare(base, password: "private", now: baseTime)
@@ -90,8 +77,8 @@ struct HPLaunchCheck {
         }
 
         // Interleaved windows must retain their own requests and consume separately.
-        let windowA = HighPerformanceTarget(user: "a", host: "a.invalid", size: "4k", alias: "A", id: UUID(), direct: true)
-        let windowB = HighPerformanceTarget(user: "b", host: "b.invalid", size: "4k", alias: "B", id: UUID(), direct: true)
+        let windowA = HighPerformanceTarget(user: "a", host: "a.invalid", size: "4k", id: UUID())
+        let windowB = HighPerformanceTarget(user: "b", host: "b.invalid", size: "4k", id: UUID())
         let preparedA = requests.prepare(windowA, password: "first", now: baseTime)
         let preparedB = requests.prepare(windowB, password: "second", now: baseTime)
         precondition(preparedA && preparedB)

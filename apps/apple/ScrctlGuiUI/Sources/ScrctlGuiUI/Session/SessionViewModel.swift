@@ -594,6 +594,11 @@ public final class SessionViewModel {
 
     private func beginSession(isReconnect: Bool) {
         guard !isStopping, !temporarySpiceFileUsed, session == nil else { return }
+        // An imported or restored HP entry must never fall back to VNC.
+        guard !profile.usesMacHighPerformance else {
+            state = .disconnected(reason: String(localized: "Open this connection in a Mac High Performance window."))
+            return
+        }
         temporarySpiceFileUsed = service.usesTemporarySpiceFile
         let session = service.makeSession()
         self.session = session

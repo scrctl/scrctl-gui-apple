@@ -71,7 +71,7 @@ jobs:
         run: ./scripts/build-apple-core.sh
       - name: Test presentation intervals, receive queue estimates and keyboard typing
         working-directory: apps/apple/ScrctlGuiUI
-        run: swift test --filter 'FramePresentationMeterTests|TCPReceiveSampleTests|RemoteFrameBatchTests|SpiceConnectionTests|testSpiceMouse|KeyboardTypingTests|testRemoteResolutionRequiresSupportAndStopsOnRefusal'
+        run: swift test --filter 'HEVCRTPDecoderTests|FramePresentationMeterTests|TCPReceiveSampleTests|RemoteFrameBatchTests|SpiceConnectionTests|testSpiceMouse|KeyboardTypingTests|testRemoteResolutionRequiresSupportAndStopsOnRefusal'
       - name: Test keyboard typing over RFB loopback
         working-directory: apps/apple/ScrctlGuiClient
         run: swift test --filter 'SpiceClientTests|KeyboardTypingTransportTests'

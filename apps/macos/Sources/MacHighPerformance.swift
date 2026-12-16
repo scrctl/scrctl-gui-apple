@@ -1,5 +1,6 @@
 import SwiftUI
 import ScrctlGuiCanvas
+import ScrctlGuiUI
 import CoreVideo
 import Darwin
 
@@ -17,54 +18,30 @@ extension HighPerformanceTarget {
         return nil
     }
 
-    static var nativeViewer: URL? {
-        #if arch(arm64)
-        guard Bundle.main.bundleIdentifier == "org.scrctl.dev.hp-viewer" else { return nil }
-        let app = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Scrctl Native.app")
-        if FileManager.default.isExecutableFile(atPath: app.appendingPathComponent("Contents/MacOS/native-viewer").path) {
-            return app
-        }
-        #endif
-        return nil
-    }
 }
 
 struct MacQuickConnect<Standard: View>: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
-    private enum Mode: Hashable { case standard, highPerformance, native }
-    @State private var mode = Mode.standard
+    @State private var kind = DesktopProtocol.vnc
     @State private var launching = false
-    @State private var launchFailed = false
-    @State private var host = ""
-    @State private var user = NSUserName()
-    @State private var size = "720p"
+    @State private var address = ""
+    @State private var account = NSUserName()
+    @State private var size = MacDisplaySize.hd
     @State private var password = ""
     let requests: HPLaunchRequests
     @ViewBuilder let standard: () -> Standard
 
-    private func validLANAddress(_ host: String) -> Bool {
-        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        let octets = parts.compactMap { UInt8($0) }
-        guard parts.count == 4, octets.count == 4,
-              octets.map({ String($0) }).joined(separator: ".") == host
-        else { return false }
-        return octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1]))
-            || (octets[0] == 192 && octets[1] == 168)
-    }
-
-    private var valid: Bool {
-        validLANAddress(host)
-            && !user.isEmpty && user.utf8.count <= 63 && !user.hasPrefix("-")
-            && user.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    private var host: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var user: String { account.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canConnect: Bool {
+        kind == .macHighPerformance && !launching && ConnectionProfile.validMacHost(host)
+            && ConnectionProfile.validMacAccount(user) && HPLaunchRequests.validPassword(password)
     }
 
     private func launch() {
-        guard mode == .highPerformance, !launching, valid,
-              HPLaunchRequests.validPassword(password)
-        else { return }
-        let target = HighPerformanceTarget(user: user, host: host, size: size,
-                                           alias: "", id: UUID(), direct: true)
+        guard canConnect else { return }
+        let target = HighPerformanceTarget(user: user, host: host, size: size.rawValue, id: UUID())
         guard requests.prepare(target, password: password) else { return }
         launching = true
         password = ""
@@ -74,74 +51,45 @@ struct MacQuickConnect<Standard: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            let native = HighPerformanceTarget.nativeViewer
-            let hasRelay = HighPerformanceTarget.executable != nil
-            if hasRelay || native != nil {
-                Picker("Connection mode", selection: $mode) {
-                    Text("Standard").tag(Mode.standard)
-                    if hasRelay { Text("High Performance").tag(Mode.highPerformance) }
-                    if native != nil { Text("Native Direct").tag(Mode.native) }
-                }.pickerStyle(.segmented).labelsHidden()
-                    .padding([.horizontal, .top], 20)
+            if HighPerformanceTarget.executable != nil {
+                Picker("Protocol", selection: $kind) {
+                    Text("VNC").tag(DesktopProtocol.vnc)
+                    Text("Mac High Performance").tag(DesktopProtocol.macHighPerformance)
+                }
+                .padding([.horizontal, .top], 20)
             }
-            if mode == .native, let native {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Native Direct · Experimental").font(.headline)
-                    TextField("Mac LAN IPv4 address", text: $host)
-                    Text("Choose High Performance and one SDR display in the system dialog. The remote display may go dark.")
-                        .font(.callout).foregroundStyle(.secondary)
-                    if launchFailed { Text("Could not open the native viewer.").foregroundStyle(.red) }
-                    HStack {
-                        Spacer()
-                        Button("Cancel", role: .cancel) { dismiss() }
-                        Button("Continue") {
-                            guard validLANAddress(host), !launching else { return }
-                            launching = true
-                            launchFailed = false
-                            let config = NSWorkspace.OpenConfiguration()
-                            config.createsNewApplicationInstance = true
-                            config.arguments = [host]
-                            Task { @MainActor in
-                                defer { launching = false }
-                                do {
-                                    _ = try await NSWorkspace.shared.openApplication(at: native, configuration: config)
-                                    dismiss()
-                                } catch { launchFailed = true }
-                            }
-                        }.disabled(!validLANAddress(host) || launching).keyboardShortcut(.defaultAction)
+            if kind == .macHighPerformance {
+                VStack(alignment: .leading, spacing: 12) {
+                    TextField("Mac LAN IPv4 address", text: $address)
+                    if !host.isEmpty && !ConnectionProfile.validMacHost(host) {
+                        Text("Enter a private IPv4 address.").foregroundStyle(.red)
                     }
-                }.padding(20)
-            } else if mode == .highPerformance {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("High Performance · View Only").font(.headline)
-                    TextField("Mac LAN IPv4 address", text: $host)
-                    if !host.isEmpty && !validLANAddress(host) {
-                        Text("Enter a private IPv4 address.")
-                            .font(.callout).foregroundStyle(.red)
+                    TextField("Mac account", text: $account)
+                    if !user.isEmpty && !ConnectionProfile.validMacAccount(user) {
+                        Text("Enter a Mac account of up to 63 UTF-8 bytes.").foregroundStyle(.red)
                     }
-                    TextField("Mac account", text: $user)
-                    Text("Direct LAN cannot verify the Mac’s identity. Only enter a password on a trusted network.")
-                        .font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HPPasswordField(password: $password) { launch() }
+                    HPPasswordField(password: $password, submit: launch)
                     Picker("Remote resolution", selection: $size) {
-                        Text("1280 × 720").tag("720p")
-                        Text("1920 × 1080").tag("1080p")
-                        Text("3840 × 2160").tag("4k")
+                        ForEach(MacDisplaySize.allCases, id: \.self) { choice in
+                            Text(verbatim: choice.title).tag(choice)
+                        }
                     }
-                    Text("The remote display may go dark during the session.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Group {
+                        Text("Direct LAN cannot verify the Mac’s identity. Only enter a password on a trusted network.")
+                        Text("The remote display may go dark during the session.")
+                    }
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Spacer()
                         Button("Cancel", role: .cancel) { dismiss() }
-                        Button("Connect") { launch() }
+                        Button("Connect", action: launch)
                             .keyboardShortcut(.defaultAction)
-                            .disabled(!valid || launching || !HPLaunchRequests.validPassword(password))
+                            .disabled(!canConnect)
                     }
                 }.padding(20)
             } else { standard() }
         }
-        .onChange(of: mode) { password = "" }
+        .onChange(of: kind) { password = "" }
         .onChange(of: host) { password = "" }
         .onChange(of: user) { password = "" }
         .onDisappear { password = "" }
@@ -390,34 +338,24 @@ private final class HighPerformancePlayer {
 
     func start(_ target: HighPerformanceTarget, password: String) {
         guard !running, let probe = HighPerformanceTarget.executable else { failure = true; return }
-        let personal = !password.isEmpty
+        guard ConnectionProfile.validMacHost(target.host), ConnectionProfile.validMacAccount(target.user),
+              HPLaunchRequests.validPassword(password) else { failure = true; return }
         let process = Process()
         process.executableURL = probe
-        if target.direct == true {
-            guard personal else { failure = true; return }
-            process.arguments = [target.host, "--lan-account-interactive", target.size]
-        } else {
-            process.arguments = [target.destination, personal ? "--ssh-account-interactive" : "--ssh-canvas", target.size]
-                + (target.alias.isEmpty ? [] : [target.alias])
-        }
+        process.arguments = [target.host, "--lan-account-interactive", target.size]
         process.environment = ["PATH": "/usr/bin:/bin"]
         let output = Pipe()
         process.standardOutput = output
         let input = Pipe()
         process.standardInput = input
         do {
-            if personal {
-                let user = Data(target.user.utf8)
-                guard (1...63).contains(user.count), (1...63).contains(password.utf8.count),
-                      !password.utf8.contains(0) else { failure = true; return }
-                var record = Data([UInt8(user.count)])
-                record.append(user)
-                record.append(UInt8(password.utf8.count))
-                record.append(contentsOf: password.utf8)
-                defer { record.resetBytes(in: 0..<record.count) }
-                try input.fileHandleForWriting.write(contentsOf: record)
-            }
-            // Guest sessions can send video feedback only. Core rejects input.
+            let user = Data(target.user.utf8)
+            var record = Data([UInt8(user.count)])
+            record.append(user)
+            record.append(UInt8(password.utf8.count))
+            record.append(contentsOf: password.utf8)
+            defer { record.resetBytes(in: 0..<record.count) }
+            try input.fileHandleForWriting.write(contentsOf: record)
             let fd = input.fileHandleForWriting.fileDescriptor
             guard fcntl(fd, F_SETNOSIGPIPE, 1) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
                 failure = true
@@ -425,7 +363,7 @@ private final class HighPerformancePlayer {
             }
             try process.run()
             writer = input.fileHandleForWriting
-            canControl = personal
+            canControl = true
         } catch { failure = true; return }
         child = process
         failure = false
@@ -479,7 +417,7 @@ private final class HighPerformancePlayer {
             self?.failure = true
         }
         timer = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(personal ? 40 : 120)) } catch { return }
+            do { try await Task.sleep(for: .seconds(40)) } catch { return }
             guard self?.visible == false else { return }
             self?.stop()
             self?.failure = true
@@ -519,6 +457,7 @@ private final class HighPerformancePlayer {
 
 struct MacHighPerformanceWindow: View {
     let target: HighPerformanceTarget
+    @Environment(ConnectionStore.self) private var store
     let requests: HPLaunchRequests
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var didOpen = false
@@ -557,28 +496,19 @@ struct MacHighPerformanceWindow: View {
                     Image(systemName: "display").font(.largeTitle)
                     Text(target.destination).font(.title2)
                     Text("High Performance · View Only").foregroundStyle(.secondary)
-                    if target.direct == true {
-                        Text("Direct LAN cannot verify the Mac’s identity. Only enter a password on a trusted network.")
-                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
+                    Text("Direct LAN cannot verify the Mac’s identity. Only enter a password on a trusted network.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text("The remote display may go dark during the session.").font(.callout).foregroundStyle(.secondary)
                     if player.failure {
                         if player.interrupted {
                             Text("Video did not recover. Reconnect to continue.").foregroundStyle(.red)
-                        } else if target.direct == true {
-                            Text("Direct connection ended. Check screen sharing, LAN access and UDP availability.").foregroundStyle(.red)
                         } else {
-                            Text("Session ended. Check SSH trust, screen sharing and the selected resolution.").foregroundStyle(.red)
+                            Text("Direct connection ended. Check screen sharing, LAN access and UDP availability.").foregroundStyle(.red)
                         }
                     }
                     HPPasswordField(password: $password, submit: connect)
                     Button("Connect", action: connect).keyboardShortcut(.defaultAction)
                         .disabled(!HPLaunchRequests.validPassword(password))
-                    if target.direct != true {
-                        Button("Ask to share the screen") {
-                            password = ""
-                            player.start(target, password: "")
-                        }
-                    }
                 }.frame(width: 360).padding()
             }
         }
@@ -612,6 +542,11 @@ struct MacHighPerformanceWindow: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
             player.cancelContinuity(.inactive)
+        }
+        .onChange(of: player.visible) { _, visible in
+            if visible, let id = target.profileID, store.connection(id: id)?.usesMacHighPerformance == true {
+                store.markConnected(id: id)
+            }
         }
         .onDisappear { player.stop(); password = "" }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in

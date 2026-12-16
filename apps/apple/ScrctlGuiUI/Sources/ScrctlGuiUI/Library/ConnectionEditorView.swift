@@ -57,6 +57,7 @@ public struct ConnectionEditorView: View {
     private static let wireGuardByteLimit = 64 * 1024
     private static let openVpnByteLimit = 256 * 1024
 
+    private let allowsMacHighPerformance: Bool
     private let mode: ConnectionEditorMode
     private let defaultGroupID: UUID?
     private let onSaved: ((ConnectionProfile) -> Void)?
@@ -64,8 +65,10 @@ public struct ConnectionEditorView: View {
     public init(
         mode: ConnectionEditorMode,
         defaultGroupID: UUID? = nil,
+        allowsMacHighPerformance: Bool = false,
         onSaved: ((ConnectionProfile) -> Void)? = nil
     ) {
+        self.allowsMacHighPerformance = allowsMacHighPerformance
         self.mode = mode
         self.defaultGroupID = defaultGroupID
         self.onSaved = onSaved
@@ -89,7 +92,7 @@ public struct ConnectionEditorView: View {
         }
         .onAppear {
             applySettingsDefaults()
-            if !isCreating && !draft.usesProxmox {
+            if !isCreating && !draft.usesProxmox && !draft.usesMacHighPerformance {
                 if draft.usesSpice {
                     spiceTicket = OpenScreensCredentials.secret(kind: OpenScreensCredentials.spiceTicketKind, for: draft.id) ?? ""
                 } else {
@@ -179,9 +182,11 @@ public struct ConnectionEditorView: View {
 
             Form {
                 connectionSection
-                securitySection
-                controlsSection
-                advancedSection
+                if !draft.usesMacHighPerformance {
+                    securitySection
+                    controlsSection
+                    advancedSection
+                }
             }
             .modifier(EditorFormStyle())
         }
@@ -213,7 +218,7 @@ public struct ConnectionEditorView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 4)
 
-            ForEach(EditorSection.allCases) { section in
+            ForEach(EditorSection.allCases.filter { !draft.usesMacHighPerformance || $0 == .connection }) { section in
                 Button {
                     selectedSection = section
                 } label: {
@@ -282,6 +287,9 @@ public struct ConnectionEditorView: View {
                 set: selectProtocol
             )) {
                 Text("VNC").tag(DesktopProtocol.vnc)
+                if allowsMacHighPerformance || draft.usesMacHighPerformance {
+                    Text("Mac High Performance").tag(DesktopProtocol.macHighPerformance)
+                }
                 Text("SPICE TLS (Experimental)").tag(DesktopProtocol.spice)
                 Text("Proxmox VE").tag(DesktopProtocol.proxmox)
             }
@@ -308,6 +316,16 @@ public struct ConnectionEditorView: View {
                 #if os(iOS)
                 .keyboardType(.numberPad)
                 #endif
+            } else if draft.usesMacHighPerformance {
+                TextField("Mac account", text: $draft.username)
+                    .modifier(PlainInputStyle())
+                Picker("Remote resolution", selection: Binding(
+                    get: { draft.macDisplaySize ?? .hd }, set: { draft.macDisplaySize = $0 }
+                )) {
+                    ForEach(MacDisplaySize.allCases, id: \.self) { size in
+                        Text(verbatim: size.title).tag(size)
+                    }
+                }
             } else if draft.usesSpice {
                 TextField("TLS Port", value: Binding(
                     get: { draft.connectionPort }, set: { draft.spiceTLSPort = $0 }
@@ -316,6 +334,11 @@ public struct ConnectionEditorView: View {
             } else {
                 TextField("Port", value: $draft.port, format: .number)
                     .monospacedDigit()
+            }
+            if macTunnelConflict {
+                Label("Mac High Performance needs direct UDP. Remove the tunnel in VNC settings first.",
+                      systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Theme.Colors.danger)
             }
             if spiceTunnelConflict {
                 Label("SPICE requires a direct connection. Switch back to VNC and remove the tunnel first.",
@@ -343,11 +366,12 @@ public struct ConnectionEditorView: View {
                         Text(platform.title).tag(platform)
                     }
                 }
+                .disabled(draft.usesMacHighPerformance)
                 .onChange(of: draft.platform) { _, _ in
                     if draft.supportedDisconnectAction == .none { draft.disconnectAction = nil }
                 }
 
-                if !draft.isValid && !spiceTunnelConflict {
+                if !draft.isValid && !spiceTunnelConflict && !macTunnelConflict {
                     Label(
                         missingFieldsMessage,
                         systemImage: "exclamationmark.circle.fill"
@@ -974,12 +998,16 @@ public struct ConnectionEditorView: View {
         return nil
     }
 
+    private var macTunnelConflict: Bool {
+        draft.usesMacHighPerformance && (sshEnabled || draft.hasWireGuardConfig || draft.hasOpenVpnConfig)
+    }
+
     private var spiceTunnelConflict: Bool {
         draft.usesSpice && (sshEnabled || draft.hasWireGuardConfig || draft.hasOpenVpnConfig)
     }
 
     private var passwordRequiredError: String? {
-        guard !draft.usesSpice else { return nil }
+        guard draft.usesVNC else { return nil }
         guard draft.authentication != .none, password.isEmpty else { return nil }
         return NSLocalizedString("Enter a password to continue.", comment: "Missing password")
     }
@@ -989,7 +1017,7 @@ public struct ConnectionEditorView: View {
             && !proxmox.loading && proxmox.pendingFingerprint == nil
             && sshValidationError == nil
             && passwordRequiredError == nil
-            && !tunnelConflict && !spiceTunnelConflict
+            && !tunnelConflict && !spiceTunnelConflict && !macTunnelConflict
     }
 
     // MARK: - Actions
@@ -1013,6 +1041,20 @@ public struct ConnectionEditorView: View {
             if kind == .proxmox {
                 draft.platform = .generic
                 draft.disconnectAction = nil
+            }
+        }
+        if kind == .macHighPerformance || draft.usesMacHighPerformance {
+            password = ""
+            spiceTicket = ""
+            draft.authentication = kind == .macHighPerformance ? .macOSAccount : .vncPassword
+            if kind == .macHighPerformance {
+                draft.platform = .macos
+                draft.disconnectAction = nil
+                #if os(macOS)
+                if draft.username.isEmpty { draft.username = NSUserName() }
+                #endif
+                // Reflect SSH edits already made in this sheet, without silently removing an active tunnel.
+                if !sshEnabled { draft.ssh = nil }
             }
         }
         draft.protocolKind = kind == .vnc ? nil : kind
@@ -1049,7 +1091,7 @@ public struct ConnectionEditorView: View {
         // Write credentials before touching the library so a rejected Keychain
         // write keeps the editor open instead of leaving a connection that
         // silently lacks its password.
-        if profile.usesProxmox {
+        if profile.usesProxmox || profile.usesMacHighPerformance {
             proxmox.clear()
         } else if profile.usesSpice {
             let kind = OpenScreensCredentials.spiceTicketKind
@@ -1125,7 +1167,7 @@ public struct ConnectionEditorView: View {
             // for a protocol that is no longer attached to this profile.
             if old.protocolKind == .spice {
                 OpenScreensCredentials.deleteSecret(kind: OpenScreensCredentials.spiceTicketKind, for: old.id)
-            } else if !old.usesProxmox {
+            } else if old.usesVNC {
                 OpenScreensCredentials.deletePassword(for: old.id)
             }
         }
@@ -1156,6 +1198,9 @@ public struct ConnectionEditorView: View {
     }
 
     private var addressFooter: String {
+        if draft.usesMacHighPerformance {
+            return String(localized: "Direct LAN only. Enter your Mac password in the session window. The remote display may go dark.")
+        }
         if draft.usesProxmox {
             return String(localized: "Enter the Proxmox VE server address. Scrctl requests a new SPICE console on each connection.")
         }
@@ -1184,6 +1229,12 @@ public struct ConnectionEditorView: View {
     }
 
     private var missingFieldsMessage: String {
+        if draft.usesMacHighPerformance {
+            if !ConnectionProfile.validMacHost(draft.trimmedHost) { return String(localized: "Enter a private IPv4 address.") }
+            if !ConnectionProfile.validMacAccount(draft.username.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                return String(localized: "Enter a Mac account of up to 63 UTF-8 bytes.")
+            }
+        }
         if draft.usesSpice {
             if !(1...65535).contains(draft.connectionPort) {
                 return NSLocalizedString("TLS port must be between 1 and 65535.", comment: "SPICE TLS port")

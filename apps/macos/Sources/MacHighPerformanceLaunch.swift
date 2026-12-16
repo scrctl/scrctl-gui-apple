@@ -5,9 +5,8 @@ struct HighPerformanceTarget: Codable, Hashable {
     let user: String
     let host: String
     let size: String
-    let alias: String
     let id: UUID
-    var direct: Bool? = nil
+    var profileID: UUID? = nil
 
     var destination: String { "\(user)@\(host)" }
 }
@@ -29,9 +28,8 @@ final class HPLaunchRequests {
 
     func prepare(_ target: HighPerformanceTarget, password: String,
                  now: ContinuousClock.Instant = .now) -> Bool {
-        // Empty is the explicit SSH guest request, never a LAN fallback.
         guard pending[target] == nil,
-              Self.validPassword(password) || (password.isEmpty && target.direct != true)
+              Self.validPassword(password)
         else { return false }
         let deadline = now.advanced(by: .seconds(15))
         pending[target] = Request(password: password, deadline: deadline)

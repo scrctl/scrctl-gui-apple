@@ -162,7 +162,21 @@ public enum ConnectionQuality: String, Codable, CaseIterable, Identifiable, Send
 }
 
 public enum DesktopProtocol: String, Codable, Sendable {
-    case vnc, spice, proxmox
+    case vnc, macHighPerformance, spice, proxmox
+}
+
+public enum MacDisplaySize: String, Codable, Sendable, CaseIterable {
+    case hd = "720p"
+    case fullHD = "1080p"
+    case ultraHD = "4k"
+
+    public var title: String {
+        switch self {
+        case .hd: "1280 × 720"
+        case .fullHD: "1920 × 1080"
+        case .ultraHD: "3840 × 2160"
+        }
+    }
 }
 
 /// A saved remote computer.
@@ -173,6 +187,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     public var port: Int
     /// Missing in pre-SPICE libraries. The VNC and TLS ports are independent.
     public var protocolKind: DesktopProtocol?
+    public var macDisplaySize: MacDisplaySize?
     public var spiceTLSPort: Int?
     public var spiceCAPEM: String?
     /// Only persistent PVE metadata. The API login and console ticket never enter the library.
@@ -272,9 +287,27 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
 
     // MARK: - Derived values
 
+    public var usesVNC: Bool { (protocolKind ?? .vnc) == .vnc }
+    public var usesMacHighPerformance: Bool { protocolKind == .macHighPerformance }
+
+    // Match the endpoint and account constraints of the LAN transport.
+    public static func validMacHost(_ host: String) -> Bool {
+        let fields = host.split(separator: ".", omittingEmptySubsequences: false)
+        let parts = fields.compactMap { UInt8($0) }
+        guard fields.count == 4, parts.count == 4,
+              parts.map({ String($0) }).joined(separator: ".") == host else { return false }
+        return parts[0] == 10 || (parts[0] == 172 && (16...31).contains(parts[1]))
+            || (parts[0] == 192 && parts[1] == 168)
+    }
+
+    public static func validMacAccount(_ name: String) -> Bool {
+        (1...63).contains(name.utf8.count) && !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+    }
+
     public var usesProxmox: Bool { protocolKind == .proxmox }
     public var usesSpice: Bool { protocolKind == .spice || usesProxmox }
     public var connectionPort: Int {
+        if usesMacHighPerformance { return 5900 }
         if usesProxmox { return proxmoxPort ?? 8006 }
         return usesSpice ? (spiceTLSPort ?? 5901) : port
     }
@@ -314,6 +347,8 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         !trimmedName.isEmpty
             && !trimmedHost.isEmpty
             && (1...65535).contains(connectionPort)
+            && (!usesMacHighPerformance || (!hasTunnel && Self.validMacHost(trimmedHost)
+                && Self.validMacAccount(username.trimmingCharacters(in: .whitespacesAndNewlines))))
             && (usesSpice ? !hasTunnel && spiceCAIsValid : sshIsValid)
             && (!usesProxmox || (ProxmoxAccount(self) != nil && (proxmoxVMID ?? 0) > 0))
     }
@@ -350,6 +385,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
             let vm = proxmoxVMID.map { " · VM \($0)" } ?? ""
             return "PVE\(vm) · \(host):\(connectionPort)"
         }
+        if usesMacHighPerformance { return String(localized: "Mac High Performance") + " · " + host }
         if usesSpice { return "SPICE TLS · \(host):\(connectionPort)" }
         return port == 5900 ? host : "\(host):\(port)"
     }
@@ -369,7 +405,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     }
 
     public var searchIndex: String {
-        "\(name) \(host) \(username) \(section.title) \(usesProxmox ? endpoint : "")".lowercased()
+        "\(name) \(host) \(username) \(section.title) \(usesVNC ? "" : endpoint)".lowercased()
     }
 
     /// Returns a trimmed copy with a valid port, ready to persist.
@@ -387,6 +423,15 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
             copy.authentication = .none
         } else {
             copy.clearProxmoxTarget()
+        }
+        if usesMacHighPerformance {
+            copy.platform = .macos
+            copy.authentication = .macOSAccount
+            copy.macDisplaySize = macDisplaySize ?? .hd
+            copy.disconnectAction = nil
+            copy.isDiscovered = false
+        } else {
+            copy.macDisplaySize = nil
         }
         if !usesSpice { copy.controls.spiceSharedClipboard = nil }
         if var ssh = copy.ssh {

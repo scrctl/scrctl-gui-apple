@@ -62,7 +62,7 @@ extension ConnectionStore {
     public func resolveLink(_ url: URL, sharedClipboard: Bool = true) -> ConnectionProfile? {
         guard let link = VNCLink.parse(url) else { return nil }
         if let existing = connections.first(where: {
-            !$0.usesSpice && Self.endpointKey(host: $0.host, port: $0.port) == Self.endpointKey(host: link.host, port: link.port)
+            $0.usesVNC && Self.endpointKey(host: $0.host, port: $0.port) == Self.endpointKey(host: link.host, port: link.port)
                 && (link.username.isEmpty || $0.username == link.username)
         }) {
             return existing

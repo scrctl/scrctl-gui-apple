@@ -149,7 +149,7 @@ private struct ConnectionActionsMenu: View {
             Label("Connect in Observe Mode", systemImage: "eye")
         }
 
-        if !profile.usesSpice && profile.platform == .macos {
+        if profile.usesVNC && profile.platform == .macos {
             Button(action: onConnectAsGuest) {
                 Label("Ask to Share as Guest", systemImage: "person.badge.plus")
             }

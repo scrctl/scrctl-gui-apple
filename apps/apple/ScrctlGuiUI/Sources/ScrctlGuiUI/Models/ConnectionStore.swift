@@ -57,7 +57,7 @@ public final class ConnectionStore {
     }
 
     private func belongs(_ profile: ConnectionProfile, to section: LibrarySection) -> Bool {
-        profile.section == section || (section == .nearby && !profile.usesSpice && advertisedEndpoints.contains(Self.endpointKey(host: profile.host, port: profile.port)))
+        profile.section == section || (section == .nearby && profile.usesVNC && advertisedEndpoints.contains(Self.endpointKey(host: profile.host, port: profile.port)))
     }
 
     public func count(in groupID: UUID) -> Int {
@@ -174,11 +174,11 @@ public final class ConnectionStore {
     }
 
     func rememberLogin(for profile: ConnectionProfile, username: String, password: String) -> Bool {
-        guard !profile.usesProxmox else { return false }
+        guard !profile.usesProxmox, !profile.usesMacHighPerformance else { return false }
         let key = Self.endpointKey(host: profile.host, port: profile.connectionPort)
         var current: ConnectionProfile
         if let existing = connection(id: profile.id) {
-            guard !existing.usesProxmox, existing.usesSpice == profile.usesSpice,
+            guard (existing.protocolKind ?? .vnc) == (profile.protocolKind ?? .vnc),
                   Self.endpointKey(host: existing.host, port: existing.connectionPort) == key else { return false }
             if profile.usesSpice {
                 guard profile.normalizedSpiceCA == existing.normalizedSpiceCA else { return false }
@@ -187,9 +187,9 @@ public final class ConnectionStore {
             current = existing
         } else {
             // Bonjour can withdraw a service while the prompt is open.
-            guard !profile.usesSpice, profile.isDiscovered, !dismissedDiscovered.contains(key) else { return false }
+            guard profile.usesVNC, profile.isDiscovered, !dismissedDiscovered.contains(key) else { return false }
             current = connections.first {
-                !$0.usesSpice && Self.endpointKey(host: $0.host, port: $0.port) == key && ($0.isDiscovered || $0.username == username)
+                $0.usesVNC && Self.endpointKey(host: $0.host, port: $0.port) == key && ($0.isDiscovered || $0.username == username)
             } ?? profile
         }
         guard OpenScreensCredentials.setPassword(password, for: current.id) else { return false }
@@ -222,7 +222,7 @@ public final class ConnectionStore {
         advertisedEndpoints = Set(computers.map { Self.endpointKey(host: $0.host, port: $0.port) })
         let savedKeys = Set(
             connections
-                .filter { !$0.isDiscovered && !$0.usesSpice }
+                .filter { !$0.isDiscovered && $0.usesVNC }
                 .map { Self.endpointKey(host: $0.host, port: $0.port) }
         )
         var previous: [String: ConnectionProfile] = [:]

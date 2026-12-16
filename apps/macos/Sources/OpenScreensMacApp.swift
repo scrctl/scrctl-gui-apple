@@ -50,6 +50,7 @@ struct OpenScreensMacApp: App {
         WindowGroup(id: "mac-high-performance", for: HighPerformanceTarget.self) { $target in
             if let target {
                 MacHighPerformanceWindow(target: target, requests: hpRequests)
+                    .environment(connections)
             }
         }
         .defaultSize(width: 1120, height: 700)

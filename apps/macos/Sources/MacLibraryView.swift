@@ -9,6 +9,7 @@ struct MacLibraryView: View {
     @Environment(\.openWindow) private var openWindow
 
     @State private var selection: LibraryDestination? = .section(.nearby)
+    @State private var hpUnavailable = false
     @State private var selectingViewer = false
     @State private var searchText = ""
     @State private var activeSheet: LibrarySheet?
@@ -74,10 +75,14 @@ struct MacLibraryView: View {
             \.libraryCommands,
             LibraryCommands(quickConnect: { activeSheet = .quickConnect }, openViewer: { selectingViewer = true })
         )
+        .alert("Mac High Performance is unavailable. Check the app build, account and direct LAN address.", isPresented: $hpUnavailable) {
+            Button("OK", role: .cancel) {}
+        }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .editor(let route):
-                ConnectionEditorView(mode: route.mode, defaultGroupID: route.groupID)
+                ConnectionEditorView(mode: route.mode, defaultGroupID: route.groupID,
+                                     allowsMacHighPerformance: HighPerformanceTarget.executable != nil)
                     .environment(store)
                     .environment(settings)
                     .frame(width: 720, height: 620)
@@ -175,6 +180,18 @@ struct MacLibraryView: View {
     }
 
     private func connect(_ profile: ConnectionProfile, observeOnly: Bool = false, asGuest: Bool = false) {
+        if profile.usesMacHighPerformance {
+            let saved = profile.normalized()
+            guard !asGuest, saved.isValid, HighPerformanceTarget.executable != nil else {
+                hpUnavailable = true
+                return
+            }
+            let target = HighPerformanceTarget(user: saved.username, host: saved.host,
+                                               size: (saved.macDisplaySize ?? .hd).rawValue,
+                                               id: UUID(), profileID: saved.id)
+            openWindow(id: "mac-high-performance", value: target)
+            return
+        }
         openWindow(
             id: MacSceneID.session,
             value: SessionRoute(
