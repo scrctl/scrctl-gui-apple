@@ -16,10 +16,11 @@ public struct ImportedSSHKey: Codable, Identifiable, Hashable, Sendable {
 }
 
 public enum SSHKeyImportError: LocalizedError {
-    case notAPrivateKey
+    case notAPrivateKey, storage
 
     public var errorDescription: String? {
-        NSLocalizedString(
+        if case .storage = self { return String(localized: "Could not save the SSH key to Keychain.") }
+        return NSLocalizedString(
             "The selected file is not an SSH private key in PEM format.",
             comment: "SSH key import error"
         )
@@ -69,7 +70,8 @@ public final class SSHKeyVault {
                 ? NSLocalizedString("Imported key", comment: "Fallback SSH key name")
                 : trimmed
         )
-        OpenScreensCredentials.setSecret(text, kind: Self.secretKind, for: key.id)
+        guard OpenScreensCredentials.setSecret(text, kind: Self.secretKind, for: key.id)
+        else { throw SSHKeyImportError.storage }
         keys.append(key)
         persist()
         return key

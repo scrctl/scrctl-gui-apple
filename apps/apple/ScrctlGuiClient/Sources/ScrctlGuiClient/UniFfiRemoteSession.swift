@@ -188,7 +188,24 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
     }
 
     public func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?) async throws {
+        try await connect(profile: profile, password: password, macSessionChoice: macSessionChoice, tunnel: nil)
+    }
+
+    public func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?,
+                        tunnel: TunnelConfiguration?) async throws {
         guard session == nil, connecting == nil, !finished else { return }
+        try profile.validateTunnel(tunnel)
+        var profile = profile
+        var tunnelSecret: String?
+        switch tunnel {
+        case .ssh(let ssh, let secret):
+            profile.ssh = ssh
+            tunnelSecret = secret
+        case .wireGuard(let text): profile.wireGuardConfig = text
+        case .openVPN(let text): profile.openVpnConfig = text
+        case nil: break
+        }
+        profile.tunnelID = nil
         dctFrameSource = nil
         hasDecoderBaseline = false
         observing = profile.controls.startInObserveMode
@@ -235,16 +252,18 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             sshUsername = sshUser
             switch ssh.authMethod {
             case .password:
-                let sshPassword = OpenScreensCredentials.secret(kind: "ssh-password", for: profile.id) ?? ""
+                let sshPassword = tunnelSecret ?? OpenScreensCredentials.secret(kind: "ssh-password", for: profile.id) ?? ""
                 sshAuth = .password(password: sshPassword)
             case .privateKey:
                 let pem: String
-                if let keyID = ssh.importedKeyID,
-                   let stored = OpenScreensCredentials.secret(
+                if let keyID = ssh.importedKeyID {
+                    guard let stored = OpenScreensCredentials.secret(
                        kind: SSHKeyVault.secretKind,
                        for: keyID
                    ),
-                   !stored.isEmpty {
+                   !stored.isEmpty else {
+                        throw SessionSetupError(String(localized: "Choose an SSH private key for this connection."))
+                    }
                     pem = stored
                 } else {
                     let expanded = (ssh.keyPath as NSString).expandingTildeInPath
@@ -259,7 +278,12 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                         )
                     }
                 }
-                let passphrase = OpenScreensCredentials.secret(kind: "ssh-passphrase", for: profile.id)
+                let passphrase: String?
+                if let tunnelSecret {
+                    passphrase = tunnelSecret.isEmpty ? nil : tunnelSecret
+                } else {
+                    passphrase = OpenScreensCredentials.secret(kind: "ssh-passphrase", for: profile.id)
+                }
                 sshAuth = .privateKey(pem: pem, passphrase: passphrase)
             }
             let fingerprint = ssh.hostKeyFingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -284,7 +308,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             quality: profile.initialQuality.jpegLevel,
             frameIntervalMs: 16,
             wireguardConfig: profile.wireGuardConfig,
-            wireguardDnsFallback: true,
+            wireguardDnsFallback: tunnel == nil,
             openvpnConfig: profile.openVpnConfig,
             sshHost: sshHost,
             sshPort: sshPort,

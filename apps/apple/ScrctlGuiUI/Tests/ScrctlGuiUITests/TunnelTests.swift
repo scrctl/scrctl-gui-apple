@@ -1,0 +1,91 @@
+import XCTest
+import Synchronization
+@testable import ScrctlGuiUI
+
+@MainActor
+final class TunnelTests: XCTestCase {
+    func testProtocolChoosesUsingCapabilities() throws {
+        XCTAssertFalse(DesktopProtocol.vnc.accepts([.udpDatagrams]))
+        XCTAssertTrue(DesktopProtocol.vnc.accepts([.tcpStream, .udpDatagrams]))
+        for kind in TunnelKind.allCases {
+            XCTAssertTrue(DesktopProtocol.vnc.accepts(kind.capabilities))
+            XCTAssertFalse(kind.capabilities.contains(.udpDatagrams))
+            XCTAssertFalse(DesktopProtocol.spice.accepts(kind.capabilities))
+            XCTAssertFalse(DesktopProtocol.proxmox.accepts(kind.capabilities))
+        }
+    }
+
+    func testMissingOrIncompatibleTunnelCannotFallBackToDirect() throws {
+        var profile = ConnectionProfile(host: "desktop.invalid")
+        let named = NamedTunnel(name: "Home", kind: .wireGuard)
+        XCTAssertNil(try profile.resolveTunnel(in: []))
+        profile.tunnelID = named.id
+        XCTAssertThrowsError(try profile.resolveTunnel(in: []))
+        XCTAssertThrowsError(try profile.validateTunnel(nil))
+        XCTAssertNoThrow(try profile.validateTunnel(.wireGuard("fixture")))
+        profile.protocolKind = .proxmox
+        XCTAssertThrowsError(try profile.resolveTunnel(in: [named]))
+        XCTAssertThrowsError(try profile.validateTunnel(.wireGuard("fixture")))
+        profile.protocolKind = .vnc
+        profile.openVpnConfig = "legacy"
+        XCTAssertTrue(profile.hasTunnelConflict)
+        XCTAssertThrowsError(try profile.validateTunnel(.wireGuard("fixture")))
+    }
+
+    func testImportedKeyAndSystemFileAreBothValidSources() throws {
+        var ssh = SSHProfile(enabled: true, host: "jump.invalid", username: "alice", authMethod: .privateKey)
+        XCTAssertFalse(ssh.isValid)
+        ssh.importedKeyID = UUID()
+        XCTAssertTrue(ssh.isValid)
+        ssh.importedKeyID = nil
+        ssh.keyPath = "~/.ssh/test-fixture"
+        XCTAssertTrue(ssh.isValid)
+        let profile = ConnectionProfile(host: "desktop.invalid", ssh: ssh)
+        let decoded = try JSONDecoder().decode(ConnectionProfile.self, from: JSONEncoder().encode(profile))
+        XCTAssertNil(decoded.tunnelID)
+        XCTAssertEqual(decoded.ssh, ssh)
+        XCTAssertTrue(decoded.hasInlineTunnel)
+    }
+
+    func testSharedReferencePersistsAndPreventsRemovalWhileInUse() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("library.json")
+        let store = ConnectionStore(fileURL: file, seedDemoData: false)
+        final class Storage: Sendable { let values = Mutex<[UUID: String]>([:]) }
+        let memory = Storage()
+        let secrets = TunnelSecrets(
+            read: { id in memory.values.withLock { $0[id] } },
+            write: { id, value in memory.values.withLock { $0[id] = value }; return true },
+            remove: { id in memory.values.withLock { $0.removeValue(forKey: id) != nil } }
+        )
+        store.tunnelSecrets = secrets
+        let tunnel = try store.saveTunnel(NamedTunnel(name: "Home", kind: .wireGuard),
+                                          configuration: .wireGuard("fixture-one"))
+        for name in ["One", "Two"] {
+            var profile = ConnectionProfile(name: name, host: "desktop.invalid")
+            profile.tunnelID = tunnel.id
+            store.add(profile)
+        }
+        let restored = ConnectionStore(fileURL: file, seedDemoData: false)
+        restored.tunnelSecrets = secrets
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("fixture-one"))
+        XCTAssertEqual(restored.tunnels, [tunnel])
+        let update = try restored.saveTunnel(tunnel, configuration: .wireGuard("fixture-two"))
+        XCTAssertNil(secrets.read(tunnel.revision))
+        XCTAssertEqual(update.id, tunnel.id)
+        for profile in restored.connections {
+            guard case .wireGuard(let text) = try restored.resolveTunnel(for: profile) else {
+                return XCTFail("Expected a shared WireGuard tunnel")
+            }
+            XCTAssertEqual(text, "fixture-two")
+        }
+        restored.tunnelSecrets.write = { _, _ in false }
+        XCTAssertThrowsError(try restored.saveTunnel(update, configuration: .openVPN("invalid")))
+        XCTAssertEqual(restored.tunnels, [update])
+        XCTAssertEqual(restored.tunnelUsers(tunnel.id).count, 2)
+        XCTAssertThrowsError(try restored.deleteTunnel(update)) { error in
+            guard case TunnelFailure.inUse = error else { return XCTFail("Expected in-use protection") }
+        }
+    }
+}

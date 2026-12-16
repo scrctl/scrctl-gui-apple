@@ -650,3 +650,26 @@
 "Enter the Proxmox VE server address. Scrctl requests a new SPICE console on each connection." = "请输入 Proxmox VE 服务器地址。每次连接时，Scrctl 都会重新申请 SPICE 控制台。";
 "The SPICE console ticket was rejected. Reconnect to request a new ticket." = "SPICE 控制台票据被拒绝，请重新连接以申请新票据。";
 "Two-factor authentication is not supported yet." = "暂不支持双重认证。";
+
+/* MARK: - Shared tunnels */
+"Tunnels" = "隧道";
+"Tunnel" = "隧道";
+"Delete Tunnel" = "删除隧道";
+"New Tunnel…" = "新建隧道…";
+"This connection only" = "仅此连接";
+"Save as Shared Tunnel…" = "另存为共享隧道…";
+"Unavailable Tunnel" = "隧道不可用";
+"This protocol currently supports direct connections only." = "当前协议暂时仅支持直连。";
+"Saved Keys" = "已保存的密钥";
+"Unavailable Key" = "密钥不可用";
+"Could not save the SSH key to Keychain." = "无法将 SSH 密钥保存到钥匙串。";
+"The destination is resolved by the SSH host." = "目标地址由 SSH 主机解析。";
+"Enter the SSH host for this tunnel." = "请填写此隧道的 SSH 主机。";
+"Changes apply to all listed connections the next time they connect." = "以下连接将在下次连接时使用新配置。";
+"Import a wg-quick .conf file (64 KiB maximum)." = "导入 wg-quick .conf 文件（最大 64 KiB）。";
+"Import an .ovpn profile with embedded certificates (256 KiB maximum)." = "导入内嵌证书的 .ovpn 配置（最大 256 KiB）。";
+"Tunnel unavailable. Check its settings before connecting." = "隧道不可用。请检查隧道设置后再连接。";
+"Could not save tunnel settings." = "无法保存隧道设置。";
+"Change the connections using this tunnel before deleting it." = "请先将使用此隧道的连接切换到其他隧道或直连。";
+"Choose a different tunnel name." = "请换一个隧道名称。";
+"This protocol does not support the selected tunnel." = "此协议不支持所选隧道。";

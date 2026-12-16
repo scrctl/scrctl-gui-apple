@@ -664,7 +664,10 @@ public final class SessionViewModel {
         }
         connectTask = Task { [weak self, session, profile] in
             do {
-                try await session.connect(profile: profile, password: password, macSessionChoice: macSessionChoice)
+                let tunnel = try self?.store?.resolveTunnel(for: profile)
+                try profile.validateTunnel(tunnel)
+                try await session.connect(profile: profile, password: password,
+                                          macSessionChoice: macSessionChoice, tunnel: tunnel)
             } catch is CancellationError {
                 // The user stopped the session while it was connecting.
             } catch {
