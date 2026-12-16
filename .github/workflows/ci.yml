@@ -46,6 +46,27 @@ jobs:
         run: cargo test --workspace
         working-directory: vendor/scrctl/core
 
+      # The snapshot uses the hosted macOS toolchain, not the Xcode 27 Debug runner.
+      - name: Prepare unsigned snapshot build
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/heads/test/')
+        run: |
+          ./scripts/build-apple-core.sh
+          brew install xcodegen
+      - name: Check macOS Release build before merging
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/heads/test/')
+        working-directory: apps/macos
+        run: |
+          tag="$(git describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null || printf 'v0.1.0')"
+          marketing="${tag#v}"
+          xcodegen generate
+          xcodebuild -project ScrctlGui.xcodeproj -scheme ScrctlGui \
+            -configuration Release -destination 'platform=macOS' \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            MARKETING_VERSION="${marketing%%-*}" \
+            CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" \
+            OPENSCREENS_BUILD_VERSION="$(git describe --tags --match 'v[0-9]*' --always)" \
+            CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" build
+
   apple:
     runs-on: xcode-27
     env:

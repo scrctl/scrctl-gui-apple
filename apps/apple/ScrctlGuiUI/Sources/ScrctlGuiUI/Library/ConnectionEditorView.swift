@@ -245,7 +245,8 @@ public struct ConnectionEditorView: View {
         Section {
             Picker("Protocol", selection: Binding(
                 get: { draft.protocolKind ?? .vnc },
-                set: selectProtocol
+                // Avoid the isolated method-reference thunk that crashes Swift 6.3.3 in Release.
+                set: { kind in selectProtocol(kind) }
             )) {
                 Text("VNC").tag(DesktopProtocol.vnc)
                 Text("SPICE TLS (Experimental)").tag(DesktopProtocol.spice)
@@ -491,7 +492,7 @@ public struct ConnectionEditorView: View {
     private var tunnelPicker: some View {
         let transport = draft.protocolKind ?? .vnc
         let available = !transport.availableTunnelKinds.isEmpty
-        Picker("Tunnel", selection: Binding(get: { routeChoice }, set: selectTunnel)) {
+        Picker("Tunnel", selection: Binding(get: { routeChoice }, set: { choice in selectTunnel(choice) })) {
             Text("Direct connection").tag(RouteChoice.direct)
             if case .edit(let old) = mode, old.hasInlineTunnel {
                 Text("This connection only").tag(RouteChoice.inline).disabled(draft.usesSpice)
