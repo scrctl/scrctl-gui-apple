@@ -709,3 +709,5 @@
 "Enter a Mac account of up to 63 UTF-8 bytes." = "请输入 Mac 账户名，最多 63 个 UTF-8 字节。";
 "Open this connection in a Mac High Performance window." = "请在 Mac 高性能窗口中打开此连接。";
 "Mac High Performance is unavailable. Check the app build, account and direct LAN address." = "无法使用 Mac 高性能。请检查应用版本、账户名和局域网直连地址。";
+
+"Sync new text up to 4088 bytes. Switching windows turns sharing off." = "同步新复制的文本，最多 4088 字节。切换窗口会关闭同步。";

@@ -379,8 +379,12 @@ epoch even when the interruption itself had been coalesced.
 
 ### Direct LAN in the development viewer
 
-Package the signed media-probe and negotiate helpers as above. No
-Scrctl Native.app is required. Choose Quick Connect → High Performance.
+On the HP branch, the mac-viewer-unsigned CI artifact includes the arm64
+scrctl-hp receiver with built-in Rust negotiation. Sign the development copy
+with package-viewer.sh (pass an empty directory for the tools argument).
+The legacy two-helper setup above is for comparison only. Quick Connect
+and saved profiles both offer Mac High Performance as a separate protocol.
+No system-view app or SSH relay is needed.
 Supply a private IPv4 address, Mac account
 and SDR size. Enter the Mac password in Quick Connect and choose Connect.
 Only the new window can consume the single-use request, within 15 seconds.
@@ -390,7 +394,16 @@ only on a trusted LAN because this account protocol cannot verify the
 identity of the remote Mac. There is no
 automatic fallback. The remote panel may go dark until disconnect.
 
-This path uses the selected negotiation helper, Scrctl's own control and
+For a clipboard check, enable control and select Clipboard → Use Shared
+Clipboard in the focused viewer. The switch starts off. Only changes made
+after enabling are automatically offered. Use Send Local Clipboard for a
+pre-existing text selection. Verify UTF-8 in both directions, including
+Chinese, with an empty scratch document on each Mac. The limit is 4088
+UTF-8 bytes per message. Losing focus, stopping control, a video interruption
+or disconnecting revokes sharing. Check that switching back does not
+re-enable it or accept late events. These are manual acceptance steps.
+
+The earlier direct tests below used the selected negotiation helper, Scrctl's own control and
 media transport, VideoToolbox and Metal. It does not use the experimental
 system-view client. A signed test window on macOS 27.2.1 connected to
 macOS 27.0 without a relay, with TCP 5900 and UDP 5901 on the media

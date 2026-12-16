@@ -50,3 +50,49 @@ final class HPLaunchRequests {
         return request.password
     }
 }
+
+/// Access is scoped to a single foreground control interval. Generation zero
+/// revokes sharing. A delayed response must never cross an interval boundary.
+struct HPClipboard {
+    static let limit = 4088
+    private var serial: UInt32 = 0
+    private(set) var generation: UInt32 = 0
+    private(set) var changeCount = 0
+    var enabled: Bool { generation != 0 }
+
+    mutating func enable(at count: Int) -> Data {
+        serial = serial == .max ? 1 : serial + 1
+        generation = serial
+        changeCount = count
+        return header(length: 0)
+    }
+
+    mutating func disable() -> Data {
+        generation = 0
+        return header(length: 0)
+    }
+
+    mutating func changed(to count: Int) -> Bool {
+        guard enabled, count != changeCount else { return false }
+        changeCount = count
+        return true
+    }
+
+    func accepts(_ token: UInt32) -> Bool { enabled && generation == token }
+
+    private func header(length: Int) -> Data {
+        var id = generation.bigEndian
+        var record = Data([5, 0])
+        withUnsafeBytes(of: &id) { record.append(contentsOf: $0) }
+        record.append(UInt8(length >> 8))
+        record.append(UInt8(truncatingIfNeeded: length))
+        return record
+    }
+
+    func textRecord(_ text: String) -> Data? {
+        guard enabled, (1...Self.limit).contains(text.utf8.count), !text.utf8.contains(0) else { return nil }
+        var record = header(length: text.utf8.count)
+        record.append(contentsOf: text.utf8)
+        return record
+    }
+}

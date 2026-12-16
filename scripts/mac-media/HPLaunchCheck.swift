@@ -4,6 +4,21 @@ import Foundation
 @MainActor
 struct HPLaunchCheck {
     static func main() throws {
+        var sharing = HPClipboard()
+        precondition(sharing.textRecord("off") == nil && !sharing.accepts(0))
+        precondition(sharing.enable(at: 5) == Data([5, 0, 0, 0, 0, 1, 0, 0]))
+        precondition(!sharing.changed(to: 5))
+        precondition(sharing.changed(to: 6))
+        precondition(!sharing.changed(to: 6))
+        precondition(sharing.textRecord("中") == Data([5, 0, 0, 0, 0, 1, 0, 3]) + Data("中".utf8))
+        precondition(sharing.textRecord("") == nil && sharing.textRecord("a\0b") == nil)
+        precondition(sharing.textRecord(String(repeating: "é", count: 2044))?.count == 4096)
+        precondition(sharing.textRecord(String(repeating: "é", count: 2045)) == nil)
+        precondition(sharing.disable() == Data([5, 0, 0, 0, 0, 0, 0, 0]))
+        precondition(!sharing.accepts(1))
+        _ = sharing.enable(at: 7)
+        precondition(!sharing.accepts(1) && sharing.accepts(2))
+
         let baseTime = ContinuousClock.Instant.now
         let id = UUID()
         let base = HighPerformanceTarget(user: "alice", host: "example.invalid", size: "1080p", id: id)
