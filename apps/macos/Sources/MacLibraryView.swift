@@ -9,7 +9,6 @@ struct MacLibraryView: View {
     @Environment(\.openWindow) private var openWindow
 
     @State private var selection: LibraryDestination? = .section(.nearby)
-    @State private var hpLogin: HighPerformanceTarget?
     @State private var hpUnavailable = false
     @State private var selectingViewer = false
     @State private var searchText = ""
@@ -78,17 +77,6 @@ struct MacLibraryView: View {
         )
         .alert("Check the Mac account, private IPv4 address and selected tunnel.", isPresented: $hpUnavailable) {
             Button("OK", role: .cancel) {}
-        }
-        .sheet(item: $hpLogin) { target in
-            target.credentialPrompt(onConnect: { password, remember in
-                guard hpLogin == target else { return }
-                hpLogin = nil
-                guard hpRequests.hasWindow(target) || hpRequests.prepare(target, password: password, remember: remember) else {
-                    hpUnavailable = true
-                    return
-                }
-                openWindow(id: "mac-high-performance", value: target)
-            }, onCancel: { hpLogin = nil })
         }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
@@ -202,15 +190,9 @@ struct MacLibraryView: View {
                 hpUnavailable = true
                 return
             }
-            if hpRequests.hasWindow(target) {
-                openWindow(id: "mac-high-performance", value: target)
-            } else if hpLogin == nil {
-                if let password = store.hpPassword(for: saved), hpRequests.prepare(target, password: password) {
-                    openWindow(id: "mac-high-performance", value: target)
-                } else {
-                    hpLogin = target
-                }
-            }
+            openWindow(id: MacSceneID.session, value: SessionRoute(
+                profileID: target.id, hpRequestID: hpRequests.routeID(for: target)
+            ))
             return
         }
         openWindow(

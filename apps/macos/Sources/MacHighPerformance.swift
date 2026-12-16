@@ -28,15 +28,8 @@ extension HighPerformanceTarget {
         var temporary = ConnectionProfile(id: id, name: host, host: host, protocolKind: .macHighPerformance,
                                           username: user)
         temporary.tunnelID = tunnelID
+        temporary.macDisplaySize = MacDisplaySize(rawValue: size)
         return temporary.normalized()
-    }
-
-    @MainActor
-    func credentialPrompt(onConnect: @escaping (String, Bool) -> Void, onCancel: @escaping () -> Void) -> some View {
-        CredentialPrompt.highPerformance(endpoint: host, username: user,
-                                         validate: HPLaunchRequests.validPassword, canRemember: profileID != nil,
-                                         onConnect: onConnect, onCancel: onCancel)
-            .interactiveDismissDisabled()
     }
 
     static var supported: Bool {
@@ -91,7 +84,7 @@ struct MacQuickConnect<Standard: View>: View {
         launching = true
         password = ""
         dismiss()
-        openWindow(id: "mac-high-performance", value: target)
+        openWindow(id: MacSceneID.session, value: SessionRoute(profileID: target.id, hpRequestID: requests.routeID(for: target)))
     }
 
     var body: some View {
@@ -236,15 +229,40 @@ private func consumeVideo(_ session: HpSession, size mode: String, feedback: @es
 
 @MainActor
 @Observable
-private final class HighPerformancePlayer {
-    let renderer = RemoteCanvasRenderer()
+private final class HighPerformancePlayer: NativeCanvasSession {
+    private let target: HighPerformanceTarget
+    private let store: ConnectionStore
+    @ObservationIgnored private var renderer: RemoteCanvasRenderer!
+    private var shareOnControl = false
+    @ObservationIgnored private var synchronize: (@MainActor (Bool, Bool) -> Void)?
+    private let output: AsyncStream<RemoteSessionEvent>.Continuation
+    nonisolated let events: AsyncStream<RemoteSessionEvent>
+
+    init(target: HighPerformanceTarget, store: ConnectionStore) {
+        self.target = target
+        self.store = store
+        let stream = AsyncStream.makeStream(of: RemoteSessionEvent.self)
+        events = stream.stream
+        output = stream.continuation
+    }
     var running = false
     var visible = false
-    var failure = false
+    var failure = false {
+        didSet {
+            guard failure else { return }
+            let message = interrupted
+                ? String(localized: "Video did not recover. Reconnect to continue.")
+                : String(localized: "Mac screen sharing ended before the video stream could continue.")
+            output.yield(.state(.disconnected(reason: message)))
+            output.finish()
+        }
+    }
     var interrupted = false
     private var session: HpSession?
     var canControl = false
-    var controlling = false
+    var controlling = false {
+        didSet { if visible { synchronize?(!controlling, sharing) } }
+    }
     private(set) var controlSuspended = false
 
     @ObservationIgnored private weak var surface: HPInputSurface.Surface?
@@ -265,6 +283,7 @@ private final class HighPerformancePlayer {
 
     func setSharing(_ enabled: Bool) {
         guard enabled != sharing else { return }
+        defer { synchronize?(!controlling, sharing) }
         clipboardTask?.cancel()
         clipboardTask = nil
         if !enabled {
@@ -493,7 +512,14 @@ private final class HighPerformancePlayer {
                 if renderer.updateFullFrame(pixelBuffer: frame.pixel, visibleHeight: target.size == "1080p" ? 1080 : nil) {
                     if !visible || interrupted {
                         timer?.cancel()
-                        visible = true
+                        if !visible {
+                            let geometry = HPInputGeometry(target.size)
+                            guard target.checkedProfile(store) != nil else { stop(); failure = true; return }
+                            visible = true
+                            output.yield(.serverFeatures(appleRemote: true, fileUpload: false, fileDownload: false))
+                            output.yield(.framebufferSize(width: geometry.width, height: geometry.height))
+                            output.yield(.state(.connected))
+                        }
                         if interrupted, !waitingForPresentation {
                             waitingForPresentation = true
                             renderer.afterNextPresentation { [weak self] in self?.didPresentRecovery() }
@@ -534,194 +560,131 @@ private final class HighPerformancePlayer {
     }
 }
 
-struct MacHighPerformanceWindow: View {
+@MainActor
+struct MacPerformanceService: NativeCanvasSessionService {
     let target: HighPerformanceTarget
-    @Environment(ConnectionStore.self) private var store
-    let requests: HPLaunchRequests
-    @Environment(\.dismissWindow) private var dismissWindow
-    @State private var didOpen = false
-    @State private var player = HighPerformancePlayer()
-    @State private var retryLogin = false
-    @State private var opening: Task<Void, Never>?
-    @State private var passwordToSave: String?
-    @State private var saveFailed = false
-    @State private var idleOwner = UUID()
-    @State private var shareOnControl = false
+    let store: ConnectionStore
+    var canRemember: Bool { target.profileID != nil }
+    var tunnelRevision: UUID? { target.tunnelRevision }
+    func makeSession() -> any RemoteSessionProtocol {
+        HighPerformancePlayer(target: target, store: store)
+    }
+}
 
-    private func start(password: String, remember: Bool) {
-        opening?.cancel()
-        passwordToSave = nil
-        player.failure = false
-        opening = Task { @MainActor in
-            defer { if !Task.isCancelled { opening = nil } }
-            do {
-                guard let profile = target.checkedProfile(store) else { player.failure = true; return }
-                let config = try store.hpTunnel(for: profile, revision: target.tunnelRevision)
-                let route = try await config?.openRoute()
-                try Task.checkCancellation()
-                guard target.checkedProfile(store) != nil,
-                      store.hpTunnelRevision(target.tunnelID) == target.tunnelRevision else {
-                    player.failure = true
-                    return
-                }
-                passwordToSave = remember ? password : nil
-                player.start(target, password: password, route: route)
-            } catch {
-                if !Task.isCancelled { player.failure = true }
-            }
-        }
+extension HighPerformancePlayer {
+    func bind(_ renderer: RemoteCanvasRenderer, synchronize: @escaping @MainActor (Bool, Bool) -> Void) {
+        self.renderer = renderer
+        self.synchronize = synchronize
     }
 
-    private func attach(_ surface: HPInputSurface.Surface) {
-        player.attach(surface)
-        guard shareOnControl else { return }
-        // NSViewRepresentable creates the surface inside a SwiftUI view update.
-        Task { @MainActor [weak surface] in
-            await Task.yield()
-            guard didOpen, shareOnControl, surface?.window != nil else { return }
-            shareOnControl = false
-            player.setSharing(true)
+    func connect(profile: ConnectionProfile, password: String?, macSessionChoice: MacSessionChoice?) async throws {
+        guard macSessionChoice == nil, profile.usesMacHighPerformance, profile.id == target.id,
+              profile.username == target.user, profile.host == target.host,
+              profile.tunnelID == target.tunnelID, let current = target.checkedProfile(store) else {
+            throw RemoteSessionFailure(kind: .invalidInput, reason: String(localized: "Check the Mac account, private IPv4 address and selected tunnel."))
         }
+        guard let password, HPLaunchRequests.validPassword(password) else {
+            throw RemoteSessionFailure(kind: .missingPassword, reason: "")
+        }
+        let config = try store.hpTunnel(for: current, revision: target.tunnelRevision)
+        let route = try await config?.openRoute()
+        try Task.checkCancellation()
+        guard target.checkedProfile(store) != nil,
+              store.hpTunnelRevision(target.tunnelID) == target.tunnelRevision else {
+            throw RemoteSessionFailure(kind: .tunnel, reason: "")
+        }
+        controlling = !profile.controls.startInObserveMode
+        shareOnControl = controlling && target.shareClipboard
+        start(target, password: password, route: route)
     }
 
-    private var status: Text {
-        if player.interrupted && player.controlling { return Text("Video interrupted · Input paused") }
-        if player.visible && player.controlSuspended && !player.interrupted {
-            return Text("Video recovered · Enable Control to resume")
-        }
-        return player.controlling ? Text("High Performance · Control") : Text("High Performance · View Only")
+    func disconnect() async {
+        synchronize = nil
+        stop()
+        output.finish()
     }
 
-    var body: some View {
-        Group {
-            if player.visible {
-                RemoteCanvasView(renderer: player.renderer)
-                    .background(Color.black)
-                    .overlay {
-                        if player.interrupted && !player.controlling {
-                            ZStack {
-                                Color.black.opacity(0.72)
-                                Text("Waiting for a complete picture. Control is off.")
-                                    .foregroundStyle(.white).padding()
-                            }
-                        } else if player.controlling && !player.interrupted {
-                            HPInputSurface(geometry: HPInputGeometry(target.size), send: player.send,
-                                           onCreate: attach)
-                        }
+    // The shared canvas owns scaling and the toolbar. Native input preserves physical
+    // key-up events and the interruption barrier even while a menu is open.
+    func inputOverlay(imageRect: CGRect) -> AnyView {
+        AnyView(Group {
+            if interrupted {
+                Text("Waiting for a complete picture. Control is off.")
+                    .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            } else if visible && controlling {
+                HPInputSurface(geometry: HPInputGeometry(target.size), send: send, onCreate: { [weak self] view in
+                    self?.attach(view)
+                    Task { @MainActor [weak self, weak view] in
+                        await Task.yield()
+                        guard let self, let view, surface === view, visible, shareOnControl else { return }
+                        shareOnControl = false
+                        setSharing(true)
                     }
-            } else if !player.failure {
-                ProgressView("Waiting for screen sharing…")
-            } else {
-                ContentUnavailableView {
-                    Label(target.destination, systemImage: "display.trianglebadge.exclamationmark")
-                } description: {
-                    if player.interrupted {
-                        Text("Video did not recover. Reconnect to continue.")
-                    } else {
-                        if target.tunnelID != nil {
-                            Text("Connection failed. Check the tunnel, TCP and UDP routes, and Mac account. No direct connection was attempted.")
-                        } else {
-                            Text("Direct connection ended. Check screen sharing, LAN access and UDP availability.")
-                        }
-                    }
-                } actions: {
-                    Button("Reconnect") { retryLogin = true }
-                }
+                })
+                .frame(width: imageRect.width, height: imageRect.height)
+                .position(x: imageRect.midX, y: imageRect.midY)
+            } else if controlSuspended {
+                Text("Video recovered · Enable Control to resume")
+                    .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
-        .sheet(isPresented: $retryLogin) {
-            target.credentialPrompt(onConnect: { password, remember in
-                retryLogin = false
-                start(password: password, remember: remember)
-            }, onCancel: {
-                retryLogin = false
-                dismissWindow()
-            })
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { [weak self] note in
+            self?.resign(note.object as? NSWindow)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .frame(minWidth: 640, minHeight: 420)
-        .navigationTitle(target.host)
-        .navigationSubtitle(status)
-        .toolbar {
-            if player.visible && player.canControl && (!player.interrupted || player.controlling) {
-                Button(action: player.toggleControl) {
-                    if player.controlling {
-                        Label("Stop Control", systemImage: "eye")
-                    } else {
-                        Label("Enable Control", systemImage: "cursorarrow.click")
-                    }
-                }.labelStyle(.titleAndIcon)
-            }
-            if player.controlling && !player.interrupted {
-                Menu {
-                    Toggle("Use Shared Clipboard", isOn: Binding(get: { player.sharing }, set: { player.setSharing($0) }))
-                    Button("Send Local Clipboard") { player.sendPasteboard(explicit: true) }
-                        .disabled(!player.sharing)
-                    Button("Copy Remote Clipboard") { player.requestPasteboard() }
-                        .disabled(!player.sharing)
-                    Text("Sync new text up to 4088 bytes. Switching windows turns sharing off.")
-                } label: {
-                    Label("Clipboard", systemImage: player.sharing ? "clipboard.fill" : "clipboard")
-                }
-            }
-            if player.running || opening != nil {
-                Button("Disconnect") {
-                    opening?.cancel()
-                    passwordToSave = nil
-                    player.stop()
-                    dismissWindow()
-                }
-            }
-        }
-        .onAppear {
-            guard !didOpen else { return }
-            didOpen = true
-            requests.didOpen(target)
-            if let initial = requests.takeLogin(target) {
-                start(password: initial.password, remember: initial.remember)
-            } else {
-                retryLogin = true
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
-            player.resign(note.object as? NSWindow)
-        }
-        .onChange(of: player.visible) { _, visible in
-            PlatformScreen.setIdleTimerDisabled(visible && target.keepAwake, for: idleOwner)
-            defer { passwordToSave = nil }
-            guard visible else { shareOnControl = false; return }
-            guard let profile = target.checkedProfile(store) else {
-                player.stop()
-                player.failure = true
-                return
-            }
-            if let id = target.profileID {
-                store.markConnected(id: id)
-                if let passwordToSave {
-                    saveFailed = !store.rememberHPPassword(for: profile, revision: target.tunnelRevision,
-                                                         password: passwordToSave)
-                }
-            }
-            shareOnControl = target.shareClipboard
-            if target.controlOnConnect && !player.controlling { player.toggleControl() }
-        }
-        .onChange(of: player.failure) { _, failed in
-            if failed { passwordToSave = nil }
-        }
-        .alert("The password could not be saved to the Keychain.", isPresented: $saveFailed) {
-            Button("OK", role: .cancel) {}
-        }
-        .onDisappear {
-            opening?.cancel()
-            opening = nil
-            passwordToSave = nil
-            PlatformScreen.setIdleTimerDisabled(false, for: idleOwner)
-            requests.didClose(target)
-            player.stop()
-            didOpen = false
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-            player.stop()
-        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { [weak self] _ in
+            self?.stop()
+        })
     }
+
+    func setObserveMode(_ observing: Bool) async {
+        if controlling == observing { toggleControl() }
+        synchronize?(!controlling, sharing)
+    }
+
+    func sendPointer(_ event: PointerEvent) async {
+        guard foregroundControl, !event.isRelative, event.x.isFinite, event.y.isFinite else { return }
+        let geometry = HPInputGeometry(target.size)
+        let x = UInt16(min(max(0, event.x), 1) * Double(geometry.width - 1))
+        let y = UInt16(min(max(0, event.y), 1) * Double(geometry.height - 1))
+        let mask: UInt8 = switch event.action {
+        case .move, .up: 0
+        case .down: event.button == .right ? 4 : (event.button == .middle ? 2 : 1)
+        }
+        send(HPInputRecord.pointer((x, y), mask: mask))
+    }
+
+    // Commands exposed by RemoteCommandMenu for macOS. Physical typing comes
+    // from HPInputSurface, including modifier releases and key repeat.
+    func sendKey(_ event: RemoteKeyEvent) async {
+        guard foregroundControl else { return }
+        let code: UInt16
+        switch event.key {
+        case .arrowUp: code = 126
+        case .arrowDown: code = 125
+        case .arrowLeft: code = 123
+        case .arrowRight: code = 124
+        case .tab: code = 48
+        case .escape: code = 53
+        case .text(" "): code = 49
+        case .text("q"): code = 12
+        default: return
+        }
+        let flags: [(RemoteModifiers, UInt16)] = [(.control, 59), (.option, 58), (.shift, 56), (.command, 55)]
+        let held = flags.filter { event.modifiers.contains($0.0) }
+        for (_, key) in held { send(HPInputRecord.key(key, down: true)) }
+        send(HPInputRecord.key(code, down: true))
+        send(HPInputRecord.key(code, down: false))
+        for (_, key) in held.reversed() { send(HPInputRecord.key(key, down: false)) }
+    }
+
+    func sendClipboard(_ text: String, automatic: Bool) async throws {
+        if !automatic { sendPasteboard(explicit: true) }
+    }
+    func setClipboardSharing(_ enabled: Bool) async throws { setSharing(enabled) }
+    func requestClipboard() async throws -> Bool {
+        guard foregroundControl && sharing else { return false }
+        requestPasteboard()
+        return true
+    }
+    func selectDisplay(_ id: Int?) async throws {}
 }

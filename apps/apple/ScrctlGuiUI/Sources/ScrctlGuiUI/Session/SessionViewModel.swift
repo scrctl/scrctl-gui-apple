@@ -95,6 +95,8 @@ public final class SessionViewModel {
         qualityOverride ?? (store?.connection(id: profile.id) ?? profile).initialQuality
     }
     public let renderer: RemoteCanvasRenderer
+    var nativeCanvas: (any NativeCanvasSession)? { session as? any NativeCanvasSession }
+    var nativeService: (any NativeCanvasSessionService)? { service as? any NativeCanvasSessionService }
 
     public private(set) var state: RemoteSessionState = .idle {
         didSet {
@@ -125,10 +127,11 @@ public final class SessionViewModel {
     private var spiceResize = false
     private(set) var spiceLayoutAllowsResize = true
     var clipboardAvailable: Bool {
-        !profile.usesSpice || (spiceClipboard && state.isConnected && !isObserving)
+        if profile.usesMacHighPerformance { return state.isConnected && !isObserving }
+        return !profile.usesSpice || (spiceClipboard && state.isConnected && !isObserving)
     }
     var canShareClipboard: Bool { clipboardAvailable && !service.usesTemporarySpiceFile }
-    var shouldWatchClipboard: Bool { canShareClipboard && sharedClipboard && state.isConnected && !isObserving }
+    var shouldWatchClipboard: Bool { !profile.usesMacHighPerformance && canShareClipboard && sharedClipboard && state.isConnected && !isObserving }
     @ObservationIgnored private var clipboardGeneration = 0
     public private(set) var canToggleObserveMode = true
     public var isObserving: Bool {
@@ -275,6 +278,8 @@ public final class SessionViewModel {
         profile: ConnectionProfile,
         service: any RemoteSessionService = MockSessionService(),
         connectionStore: ConnectionStore? = nil,
+        initialHPPassword: String? = nil,
+        rememberHP: Bool = false,
         initialMacSessionChoice: MacSessionChoice? = nil,
         readClipboardChangeCount: @escaping @MainActor () -> Int = { PlatformClipboard.changeCount },
         readClipboard: @escaping @MainActor () -> String? = { PlatformClipboard.string },
@@ -301,6 +306,11 @@ public final class SessionViewModel {
         let renderer = RemoteCanvasRenderer()
         self.renderer = renderer
         self.previewRecorder = SessionPreviewRecorder(id: profile.id, renderer: renderer)
+        if profile.usesMacHighPerformance {
+            self.sharedClipboard = false
+            self.sessionPassword = initialHPPassword
+            self.rememberLogin = rememberHP
+        }
     }
 
     // MARK: - Lifecycle
@@ -422,6 +432,17 @@ public final class SessionViewModel {
 
     public func reconnect() {
         guard canReconnect else { return }
+        if let nativeService {
+            guard nativeService.canRemember, let saved = store?.connection(id: profile.id),
+                  saved.host == profile.host, saved.username == profile.username,
+                  saved.tunnelID == profile.tunnelID,
+                  store?.hpTunnelRevision(saved.tunnelID) == nativeService.tunnelRevision,
+                  let password = store?.hpPassword(for: profile), failureMessage == nil else {
+                _ = challengeIfNeeded(.missingPassword)
+                return
+            }
+            sessionPassword = password
+        }
         restartTransport()
     }
 
@@ -505,12 +526,12 @@ public final class SessionViewModel {
     }
 
     private var canProbeTransport: Bool {
-        !profile.usesSpice && recoveryTiming.enabled && !isStopping && sceneIsActive && pathAvailable != false
+        !profile.usesMacHighPerformance && !profile.usesSpice && recoveryTiming.enabled && !isStopping && sceneIsActive && pathAvailable != false
             && state.isConnected && receivedFrames > 0
     }
 
     private func recoveryFrameArrived(sequence: UInt64?) {
-        guard !profile.usesSpice, recoveryTiming.enabled else { return }
+        guard !profile.usesMacHighPerformance, !profile.usesSpice, recoveryTiming.enabled else { return }
         let now = recoveryTiming.now()
         if recoveryProbeTask != nil {
             // Cached geometry and cursor changes are not framebuffer answers.
@@ -596,13 +617,20 @@ public final class SessionViewModel {
     private func beginSession(isReconnect: Bool) {
         guard !isStopping, !temporarySpiceFileUsed, session == nil else { return }
         // An imported or restored HP entry must never fall back to VNC.
-        guard !profile.usesMacHighPerformance else {
-            state = .disconnected(reason: String(localized: "Open this connection in a Mac High Performance window."))
+        guard profile.usesMacHighPerformance == (nativeService != nil) else {
+            state = .disconnected(reason: String(localized: "This connection type is unavailable on this device."))
             return
         }
         temporarySpiceFileUsed = service.usesTemporarySpiceFile
         let session = service.makeSession()
         self.session = session
+        if let native = nativeCanvas {
+            native.bind(renderer) { [weak self, weak native] observing, sharing in
+                guard let self, let native, self.nativeCanvas === native else { return }
+                self.isObserving = observing
+                self.sharedClipboard = sharing
+            }
+        }
         resetDisplaySelection()
         serverSize = nil
         let saved = store?.connection(id: profile.id) ?? profile
@@ -669,6 +697,11 @@ public final class SessionViewModel {
         }
         connectTask = Task { [weak self, session, profile] in
             do {
+                if profile.usesMacHighPerformance {
+                    // The native adapter validates the pinned tunnel revision before and after opening.
+                    try await session.connect(profile: profile, password: password, macSessionChoice: nil)
+                    return
+                }
                 let tunnel = try self?.store?.resolveTunnel(for: profile)
                 try profile.validateTunnel(tunnel)
                 try await session.connect(profile: profile, password: password,
@@ -743,7 +776,14 @@ public final class SessionViewModel {
                     waitForFirstFrame()
                     scheduleCurrentViewport()
                 }
-                if let password = pendingProxmoxPassword {
+                if let nativeService {
+                    if rememberLogin, nativeService.canRemember, let sessionPassword,
+                       store?.rememberHPPassword(for: profile, revision: nativeService.tunnelRevision, password: sessionPassword) != true {
+                        showMessage(NSLocalizedString("The credentials could not be saved.", comment: "Credential storage failure"))
+                    }
+                    rememberLogin = false
+                    sessionPassword = nil
+                } else if let password = pendingProxmoxPassword {
                     pendingProxmoxPassword = nil
                     rememberLogin = false
                     if store?.rememberProxmoxPassword(for: profile, password: password) != true {
@@ -809,6 +849,13 @@ public final class SessionViewModel {
 
         case .framebufferSize(let width, let height):
             let size = CGSize(width: width, height: height)
+            if nativeCanvas != nil {
+                // Native transports report this only after presenting the first complete frame.
+                frameSize = size
+                receivedFrames += 1
+                connectionDeadlineTask?.cancel()
+                connectionDeadlineTask = nil
+            }
             if serverSize != size {
                 previewRecorder.reset()
                 serverSize = size
@@ -1065,7 +1112,7 @@ public final class SessionViewModel {
         if let reason, !reason.isEmpty {
             failureMessage = SessionFailureText.localized(kind, reason: reason)
         }
-        if !needsMacSessionChoice { scheduleReconnect() }
+        if !profile.usesMacHighPerformance && !needsMacSessionChoice { scheduleReconnect() }
     }
 
     private func scheduleReconnect() {
@@ -1949,6 +1996,11 @@ public final class SessionViewModel {
 
     public func fetchRemoteClipboard() {
         guard clipboardAvailable, sceneIsActive, state.isConnected, let session else { return }
+        if nativeCanvas != nil {
+            // The native clipboard validates its foreground generation and writes the reply.
+            Task { _ = try? await session.requestClipboard() }
+            return
+        }
         fetchTask?.cancel()
         fetchTask = Task {
             defer { if !Task.isCancelled { fetchTask = nil } }
@@ -2433,5 +2485,5 @@ public final class SessionViewModel {
 }
 
 extension SessionViewModel {
-    var diagnosticsSession: (any RemoteSessionProtocol)? { profile.usesSpice ? nil : session }
+    var diagnosticsSession: (any RemoteSessionProtocol)? { profile.usesSpice || profile.usesMacHighPerformance ? nil : session }
 }

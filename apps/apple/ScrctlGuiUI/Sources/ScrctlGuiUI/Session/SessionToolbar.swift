@@ -180,7 +180,7 @@ struct SessionToolbar: View {
                 displayRow("Scale to Fill", icon: "arrow.up.left.and.arrow.down.right") { model.zoomToFill() }
                 displayRow("Actual Size (1:1)", icon: "1.magnifyingglass") { model.zoomToActualSize() }
 
-                if !model.profile.usesSpice {
+                if !model.profile.usesSpice && !model.profile.usesMacHighPerformance {
                     displayHeading("Picture Quality")
                     ForEach(ConnectionQuality.allCases) { quality in
                         displayRow(LocalizedStringKey(quality.title), selected: quality == model.quality) {
@@ -501,9 +501,9 @@ private struct SessionToolbarControl: View {
             } label: {
                 Label("Send Local Clipboard", systemImage: "arrow.up.doc")
             }
-            .disabled(model.isObserving)
+            .disabled(model.isObserving || (model.profile.usesMacHighPerformance && !model.sharedClipboard))
 
-            if !model.profile.usesSpice {
+            if !model.profile.usesSpice && !model.profile.usesMacHighPerformance {
                 Button {
                     model.previewKeyboardTyping()
                 } label: {
@@ -517,6 +517,7 @@ private struct SessionToolbarControl: View {
             } label: {
                 Label("Copy Remote Clipboard", systemImage: "arrow.down.doc")
             }
+            .disabled(model.profile.usesMacHighPerformance && !model.sharedClipboard)
             if model.canShareClipboard {
                 Divider()
                 Toggle("Use Shared Clipboard", isOn: Binding(
@@ -532,7 +533,7 @@ private struct SessionToolbarControl: View {
         .buttonStyle(.plain)
         .disabled(!model.state.isConnected)
         .accessibilityLabel("Clipboard")
-        .accessibilityHint(model.profile.usesSpice
+        .accessibilityHint(model.profile.usesSpice || model.profile.usesMacHighPerformance
             ? Text("Send or fetch clipboard text")
             : Text("Send, type or fetch clipboard text"))
     }
@@ -601,7 +602,7 @@ private struct SessionToolbarControl: View {
                 Button("Scale to Fill", systemImage: "arrow.up.left.and.arrow.down.right") { model.setScaling(.fill) }
                 Button("Actual Size (1:1)", systemImage: "1.magnifyingglass") { model.zoomToActualSize() }
             }
-            if !model.profile.usesSpice {
+            if !model.profile.usesSpice && !model.profile.usesMacHighPerformance {
                 Section("Picture Quality") {
                     ForEach(ConnectionQuality.allCases) { quality in
                         Toggle(quality.title, isOn: Binding(

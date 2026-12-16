@@ -36,6 +36,22 @@ final class HPLaunchRequests {
     private var pending: [HighPerformanceTarget: Request] = [:]
 
     private var windows = Set<HighPerformanceTarget>()
+    private var destinations: [UUID: HighPerformanceTarget] = [:]
+
+    // Only opaque IDs enter the shared session scene. A restored ID without
+    // its in-memory destination can never open a different transport.
+    func routeID(for target: HighPerformanceTarget) -> UUID {
+        if let existing = destinations.first(where: { $0.value == target }) { return existing.key }
+        let id = UUID()
+        destinations[id] = target
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            if self?.windows.contains(target) == false { self?.destinations[id] = nil }
+        }
+        return id
+    }
+
+    func destination(for id: UUID) -> HighPerformanceTarget? { destinations[id] }
 
     func hasWindow(_ target: HighPerformanceTarget) -> Bool {
         windows.contains(target) || pending[target] != nil
@@ -47,6 +63,7 @@ final class HPLaunchRequests {
 
     func didClose(_ target: HighPerformanceTarget) {
         windows.remove(target)
+        destinations = destinations.filter { $0.value != target }
         pending[target] = nil
     }
 

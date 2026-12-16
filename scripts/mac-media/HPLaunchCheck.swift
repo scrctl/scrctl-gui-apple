@@ -45,6 +45,10 @@ struct HPLaunchCheck {
         precondition(requests.takeLogin(base, now: baseTime)?.remember == false)
 
         // A duplicate activation cannot attach another password while opening or active.
+        let route = requests.routeID(for: saved)
+        precondition(requests.routeID(for: repeated) == route)
+        precondition(requests.destination(for: route) == saved)
+        precondition(requests.routeID(for: other) != route)
         precondition(!requests.hasWindow(saved))
         precondition(requests.prepare(saved, password: "once", now: baseTime))
         precondition(requests.hasWindow(repeated) && !requests.hasWindow(other))
@@ -53,6 +57,8 @@ struct HPLaunchCheck {
         precondition(requests.hasWindow(repeated))
         precondition(!requests.prepare(repeated, password: "duplicate", now: baseTime))
         requests.didClose(saved)
+        precondition(requests.destination(for: route) == nil)
+        precondition(requests.routeID(for: repeated) != route)
         precondition(!requests.hasWindow(repeated))
         precondition(requests.prepare(repeated, password: "reopened", now: baseTime))
         requests.didClose(repeated)

@@ -16,6 +16,8 @@ struct MacSessionWindow: View {
     }
 
     let route: SessionRoute
+    let hpRequests: HPLaunchRequests
+    @State private var openedTarget: HighPerformanceTarget?
 
     @Environment(ConnectionStore.self) private var store
     @Environment(SettingsStore.self) private var settings
@@ -33,7 +35,10 @@ struct MacSessionWindow: View {
                 .navigationTitle(model.mouseReleaseHint.map { "\(model.profile.name) — \($0)" } ?? model.profile.name)
                 .navigationSubtitle(model.profile.endpoint)
                 .focusedSceneValue(\.sessionCommands, commands(for: model))
-            } else if Self.pending[route.profileID] != nil || store.connection(id: route.profileID) != nil {
+            } else if let id = route.hpRequestID, hpRequests.destination(for: id)?.checkedProfile(store) != nil {
+                ProgressView("Opening Session…")
+            } else if route.hpRequestID == nil && (Self.pending[route.profileID] != nil ||
+                store.connection(id: route.profileID)?.usesMacHighPerformance == false) {
                 ProgressView("Opening Session…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -47,12 +52,29 @@ struct MacSessionWindow: View {
         }
         .frame(minWidth: 820, minHeight: 560)
         .onAppear(perform: createModelIfNeeded)
+        .onDisappear {
+            if let openedTarget { hpRequests.didClose(openedTarget) }
+            openedTarget = nil
+        }
     }
 
     private func createModelIfNeeded() {
         guard model == nil else { return }
+        if let id = route.hpRequestID {
+            guard let target = hpRequests.destination(for: id), target.id == route.profileID,
+                  var profile = target.checkedProfile(store) else { return }
+            hpRequests.didOpen(target)
+            openedTarget = target
+            let initial = hpRequests.takeLogin(target)
+            profile.controls.startInObserveMode = !target.controlOnConnect
+            let service = MacPerformanceService(target: target, store: store)
+            model = SessionViewModel(profile: profile, service: service, connectionStore: store,
+                                     initialHPPassword: initial?.password ?? store.hpPassword(for: profile),
+                                     rememberHP: initial?.remember == true)
+            return
+        }
         let viewer = Self.pending.removeValue(forKey: route.profileID)
-        guard let profile = viewer?.profile ?? store.connection(id: route.profileID) else { return }
+        guard let profile = viewer?.profile ?? store.connection(id: route.profileID), !profile.usesMacHighPerformance else { return }
         model = SessionViewModel(
             profile: profile.forSession(observeOnly: route.observeRequestID != nil),
             service: UniFfiSessionService(viewer: viewer) { [settings] in settings.settings.videoDecoding },

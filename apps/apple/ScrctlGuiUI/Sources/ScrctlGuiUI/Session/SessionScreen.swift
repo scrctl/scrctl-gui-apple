@@ -9,6 +9,19 @@ import UIKit
 #endif
 
 /// Full-screen remote session chrome shared by macOS and iOS.
+@MainActor
+public protocol NativeCanvasSessionService: RemoteSessionService {
+    var canRemember: Bool { get }
+    var tunnelRevision: UUID? { get }
+}
+
+/// A transport that renders directly into the session's Metal canvas.
+@MainActor
+public protocol NativeCanvasSession: AnyObject, RemoteSessionProtocol {
+    func bind(_ renderer: RemoteCanvasRenderer, synchronize: @escaping @MainActor (Bool, Bool) -> Void)
+    func inputOverlay(imageRect: CGRect) -> AnyView
+}
+
 public struct SessionScreen: View {
     @Environment(ConnectionStore.self) private var store
     @Environment(SettingsStore.self) private var settings
@@ -69,8 +82,17 @@ public struct SessionScreen: View {
                 remoteCanvas.accessibilityHidden(true)
                 #endif
                 cursorOverlay
-                pointerSurface
-                    .allowsHitTesting(model.state.isConnected && model.frameSize != nil)
+                if let native = model.nativeCanvas {
+                    GeometryReader { proxy in
+                        if model.state.isConnected, let rect = model.displayedImageRect(in: proxy.size) {
+                            native.inputOverlay(imageRect: rect)
+                        }
+                    }
+                    .clipped()
+                } else {
+                    pointerSurface
+                        .allowsHitTesting(model.state.isConnected && model.frameSize != nil)
+                }
                 if let indicator = pressIndicator {
                     GeometryReader { geometry in
                         let size = geometry.size
@@ -98,7 +120,7 @@ public struct SessionScreen: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
             #endif
-            if model.state.isConnected { hardwareKeyboardLayer }
+            if model.state.isConnected && model.nativeCanvas == nil { hardwareKeyboardLayer }
 
             if model.state.isTerminal && model.credentialChallenge == nil {
                 connectionClosedOverlay
@@ -210,7 +232,9 @@ public struct SessionScreen: View {
                     onCancel: {
                         presentedChallenge = nil
                         closeSession()
-                    }
+                    },
+                    highPerformanceValidator: model.profile.usesMacHighPerformance ? ConnectionProfile.validHPPassword : nil,
+                    hpCanRemember: model.nativeService?.canRemember == true
                 )
                 .interactiveDismissDisabled()
             }

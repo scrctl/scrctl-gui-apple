@@ -47,19 +47,10 @@ struct OpenScreensMacApp: App {
             }
         }
 
-        WindowGroup(id: "mac-high-performance", for: HighPerformanceTarget.self) { $target in
-            if let target {
-                MacHighPerformanceWindow(target: target, requests: hpRequests)
-                    .environment(connections)
-            }
-        }
-        .defaultSize(width: 1120, height: 700)
-        .restorationBehavior(.disabled)
-
         WindowGroup(id: MacSceneID.session, for: SessionRoute.self) { $route in
             Group {
                 if let route {
-                    MacSessionWindow(route: route)
+                    MacSessionWindow(route: route, hpRequests: hpRequests)
                 } else {
                     ContentUnavailableView(
                         "No Session",
@@ -146,6 +137,7 @@ enum MacAppInfo {
 
 struct SessionRoute: Codable, Hashable {
     var profileID: UUID
+    var hpRequestID: UUID? = nil
     var observeRequestID: UUID? = nil
     var guestRequestID: UUID? = nil
 }
