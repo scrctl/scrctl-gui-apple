@@ -433,11 +433,11 @@ public final class SessionViewModel {
     public func reconnect() {
         guard canReconnect else { return }
         if let nativeService {
-            guard nativeService.canRemember, let saved = store?.connection(id: profile.id),
+            guard failureMessage == nil, nativeService.canRemember, let saved = store?.connection(id: profile.id),
                   saved.host == profile.host, saved.username == profile.username,
                   saved.tunnelID == profile.tunnelID,
                   store?.hpTunnelRevision(saved.tunnelID) == nativeService.tunnelRevision,
-                  let password = store?.hpPassword(for: profile), failureMessage == nil else {
+                  let password = store?.hpPassword(for: profile) else {
                 _ = challengeIfNeeded(.missingPassword)
                 return
             }
@@ -719,6 +719,7 @@ public final class SessionViewModel {
 
     private func endTransport() {
         pendingProxmoxPassword = nil
+        if profile.usesMacHighPerformance { sharedClipboard = false }
         cancelRecovery()
         stopRecentering()
         previewRecorder.flush()
@@ -804,6 +805,7 @@ public final class SessionViewModel {
                 reconcileDisplaySelection()
             }
             if case .disconnected(let reason, let kind) = newState {
+                if profile.usesMacHighPerformance { sessionPassword = nil }
                 resetDisplaySelection()
                 resetTransferProgress()
                 resetClipboard()
@@ -1136,6 +1138,7 @@ public final class SessionViewModel {
     }
 
     private func handleTransportFailure(_ error: Error, isReconnect: Bool) {
+        if profile.usesMacHighPerformance { sessionPassword = nil }
         let failure = error as? RemoteSessionFailure
         if temporarySpiceFileUsed {
             endTemporarySpiceFile(failure?.kind ?? .unknown, reason: failure?.reason ?? error.localizedDescription)

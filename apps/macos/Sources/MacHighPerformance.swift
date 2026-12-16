@@ -48,10 +48,12 @@ private struct DecodedPicture: @unchecked Sendable {
 private typealias VideoSequence = HPVideoSequence<DecodedPicture>
 
 private func consumeVideo(_ session: HpSession, size mode: String, feedback: @escaping @Sendable (Data) -> Void,
+                          onReady: @escaping @Sendable () -> Void,
                           clipboard: @escaping @Sendable (UInt32, String?) -> Void,
                           to frames: AsyncStream<VideoSequence.Update>.Continuation) {
     defer { frames.finish() }
     guard case let .ready(ssrc, payload, tiled)? = session.nextEvent(waitMs: 0) else { return }
+    onReady()
     guard tiled == (mode == "4k") else { return }
     let decoder = HEVCRTPDecoder(payloadType: payload, ssrc: ssrc,
                                  packetization: tiled ? .fourStrips4K : .rfc7798)
@@ -134,12 +136,21 @@ private final class HighPerformancePlayer: NativeCanvasSession {
     }
     var running = false
     var visible = false
+    private var streamReady = false
+    private var displayed = false
     var failure = false {
         didSet {
             guard failure else { return }
-            let message = interrupted
-                ? String(localized: "Video did not recover. Reconnect to continue.")
-                : String(localized: "Mac screen sharing ended before the video stream could continue.")
+            let message: String
+            if interrupted {
+                message = String(localized: "Video did not recover. Reconnect to continue.")
+            } else if displayed {
+                message = String(localized: "Mac screen sharing ended before the video stream could continue.")
+            } else if streamReady {
+                message = String(localized: "Connected to the Mac, but no complete HEVC frame was displayed.")
+            } else {
+                message = String(localized: "Could not start Mac screen sharing. Check the address, account and Screen Sharing settings.")
+            }
             output.yield(.state(.disconnected(reason: message)))
             output.finish()
         }
@@ -373,8 +384,14 @@ private final class HighPerformancePlayer: NativeCanvasSession {
                 self.receiveClipboard(token, text)
             }
         }
+        let onReady: @Sendable () -> Void = { [weak self, weak active] in
+            Task { @MainActor in
+                guard let self, let active, self.session === active else { return }
+                self.streamReady = true
+            }
+        }
         DispatchQueue(label: "org.scrctl.hp.decode", qos: .userInitiated).async {
-            consumeVideo(active, size: target.size, feedback: feedback, clipboard: receive, to: continuation)
+            consumeVideo(active, size: target.size, feedback: feedback, onReady: onReady, clipboard: receive, to: continuation)
         }
         consumer = Task { [weak self] in
             var lastEpoch: UInt64 = 0
@@ -403,6 +420,7 @@ private final class HighPerformancePlayer: NativeCanvasSession {
                             let geometry = HPInputGeometry(target.size)
                             guard target.checkedProfile(store) != nil else { stop(); failure = true; return }
                             visible = true
+                            displayed = true
                             output.yield(.serverFeatures(appleRemote: true, fileUpload: false, fileDownload: false))
                             output.yield(.framebufferSize(width: geometry.width, height: geometry.height))
                             output.yield(.state(.connected))

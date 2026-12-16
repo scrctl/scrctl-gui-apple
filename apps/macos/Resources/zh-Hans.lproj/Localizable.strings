@@ -742,3 +742,5 @@
 "Connection failed. Check the tunnel, TCP and UDP routes, and Mac account. No direct connection was attempted." = "连接失败。请检查隧道、TCP 和 UDP 路由及 Mac 账户。未尝试直连。";
 "Mac screen sharing ended before the video stream could continue." = "Mac 屏幕共享已结束，视频传输中断。";
 "This connection type is unavailable on this device." = "当前设备不支持此连接类型。";
+"Connected to the Mac, but no complete HEVC frame was displayed." = "已连接到 Mac，但未能显示完整的 HEVC 画面。";
+"Could not start Mac screen sharing. Check the address, account and Screen Sharing settings." = "未能建立 Mac 屏幕共享会话，请检查地址、账户和屏幕共享设置。";

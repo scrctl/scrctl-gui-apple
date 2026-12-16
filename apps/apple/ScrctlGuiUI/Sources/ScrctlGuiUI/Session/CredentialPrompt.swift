@@ -20,14 +20,8 @@ public struct CredentialPrompt: View {
 
     var hpCanRemember = false
 
-    public static func highPerformance(
-        endpoint: String, username: String, validate: @escaping (String) -> Bool,
-        canRemember: Bool, onConnect: @escaping (String, Bool) -> Void, onCancel: @escaping () -> Void
-    ) -> Self {
-        Self(endpoint: endpoint, challenge: .missingPassword, isSpice: false, isProxmox: false,
-             isConnecting: false, isAwaitingMacPermission: false, username: username, remember: false,
-             onConnect: { _, password, remember in onConnect(password, remember && canRemember) }, onRequestPermission: {},
-             onCancel: onCancel, highPerformanceValidator: validate, hpCanRemember: canRemember)
+    private var showsProgress: Bool {
+        isConnecting && (isProxmox || highPerformanceValidator != nil)
     }
 
     @State private var password = ""
@@ -74,7 +68,7 @@ public struct CredentialPrompt: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: onCancel)
                 }
-                if !isAwaitingMacPermission && !(isProxmox && isConnecting) {
+                if !isAwaitingMacPermission && !showsProgress {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Connect", action: submit)
                             .disabled(!canConnect)
@@ -116,13 +110,13 @@ public struct CredentialPrompt: View {
                         focused = .username
                     }
                 }
-                if isProxmox && isConnecting {
+                if showsProgress {
                     connectionProgress
                 } else {
                     passwordEntry
                 }
             }
-            .disabled(isConnecting && !isProxmox)
+            .disabled(isConnecting && !showsProgress)
         } header: {
             Text(verbatim: endpoint)
         } footer: {
