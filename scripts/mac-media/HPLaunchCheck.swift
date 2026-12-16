@@ -25,6 +25,11 @@ struct HPLaunchCheck {
         let baseTime = ContinuousClock.Instant.now
         let id = UUID()
         let base = HighPerformanceTarget(user: "alice", host: "example.invalid", size: "1080p", id: id)
+        let saved = HighPerformanceTarget.saved(profileID: id, user: base.user, host: base.host, size: base.size)
+        let repeated = HighPerformanceTarget.saved(profileID: id, user: base.user, host: base.host, size: base.size)
+        let other = HighPerformanceTarget.saved(profileID: UUID(), user: base.user, host: base.host, size: base.size)
+        precondition(Set([saved, repeated, other, base]).count == 3)
+        precondition(saved == repeated && saved != base && saved != other)
         let requests = HPLaunchRequests()
 
         // Direct connections accept 1...63 UTF-8 bytes, with no NUL.

@@ -186,9 +186,10 @@ struct MacLibraryView: View {
                 hpUnavailable = true
                 return
             }
-            let target = HighPerformanceTarget(user: saved.username, host: saved.host,
-                                               size: (saved.macDisplaySize ?? .hd).rawValue,
-                                               id: UUID(), profileID: saved.id)
+            let target = HighPerformanceTarget.saved(
+                profileID: saved.id, user: saved.username, host: saved.host,
+                size: (saved.macDisplaySize ?? .hd).rawValue
+            )
             openWindow(id: "mac-high-performance", value: target)
             return
         }

@@ -8,6 +8,13 @@ struct HighPerformanceTarget: Codable, Hashable {
     let id: UUID
     var profileID: UUID? = nil
 
+    // WindowGroup uses the whole value to find an existing scene. Repeated
+    // activation of one saved tile must bring its window forward. Quick
+    // Connect keeps a fresh UUID for each one-shot password instead.
+    static func saved(profileID: UUID, user: String, host: String, size: String) -> Self {
+        Self(user: user, host: host, size: size, id: profileID, profileID: profileID)
+    }
+
     var destination: String { "\(user)@\(host)" }
 }
 
