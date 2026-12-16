@@ -102,8 +102,8 @@ private final class MobileHPSession: NativeCanvasSession {
         let (pictures, sink) = AsyncStream.makeStream(of: MobilePicture.self, bufferingPolicy: .bufferingNewest(1))
         let onReady: @Sendable () -> Void = { [weak self, weak active] in
             Task { @MainActor in
-                guard let self, let active, session === active else { return }
-                negotiated = true
+                guard let self, let active, self.session === active else { return }
+                self.negotiated = true
             }
         }
         DispatchQueue(label: "org.scrctl.mobile.hp.decode", qos: .userInitiated).async {
