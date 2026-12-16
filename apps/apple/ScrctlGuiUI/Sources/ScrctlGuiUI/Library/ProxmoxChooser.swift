@@ -56,7 +56,7 @@ final class ProxmoxLookup {
         message = nil
     }
 
-    func fetch(_ account: ProxmoxAccount) {
+    func fetch(_ account: ProxmoxAccount, tunnel: TunnelConfiguration?) {
         guard !loading else { return }
         loading = true
         pendingFingerprint = nil
@@ -64,7 +64,7 @@ final class ProxmoxLookup {
         machines = nil
         task = Task { [weak self, password] in
             do {
-                let list = try await ProxmoxSessions.shared.machines(account, password: password)
+                let list = try await ProxmoxSessions.shared.machines(account, password: password, tunnel: tunnel)
                 guard !Task.isCancelled else { return }
                 self?.machines = list
             } catch ProxmoxError.verify(let fingerprint) {
@@ -120,6 +120,7 @@ struct ProxmoxCredentialFields: View {
 }
 
 struct ProxmoxChooser: View {
+    @Environment(ConnectionStore.self) private var store
     let showCredentials: Bool
     @Binding var draft: ConnectionProfile
     @Bindable var lookup: ProxmoxLookup
@@ -217,6 +218,8 @@ struct ProxmoxChooser: View {
 
     private func fetch() {
         guard let account, signedIn || !lookup.password.isEmpty else { return }
-        lookup.fetch(account)
+        do {
+            lookup.fetch(account, tunnel: try store.resolveTunnel(for: draft))
+        } catch { lookup.message = error.localizedDescription }
     }
 }

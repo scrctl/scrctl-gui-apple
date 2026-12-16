@@ -163,6 +163,18 @@ public enum ConnectionQuality: String, Codable, CaseIterable, Identifiable, Send
 
 public enum DesktopProtocol: String, Codable, Sendable {
     case vnc, spice, proxmox
+
+    func accepts(_ capabilities: Set<TunnelCapability>) -> Bool {
+        switch self {
+        case .vnc: capabilities.contains(.tcpStream)
+        case .spice: capabilities.contains(.tcpStream)
+        case .proxmox: capabilities.contains(.tcpStream)
+        }
+    }
+
+    var availableTunnelKinds: [TunnelKind] {
+        TunnelKind.allCases.filter { accepts($0.capabilities) }
+    }
 }
 
 /// A saved remote computer.
@@ -304,7 +316,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     }
 
     public var hasTunnel: Bool { tunnelID != nil || hasInlineTunnel }
-    var hasInlineTunnel: Bool { ssh?.enabled == true || hasWireGuardConfig || hasOpenVpnConfig }
+    public var hasInlineTunnel: Bool { ssh?.enabled == true || hasWireGuardConfig || hasOpenVpnConfig }
 
     public var remembersSelectedDisplay: Bool { rememberSelectedDisplay ?? true }
     public var initialQuality: ConnectionQuality { quality ?? .high }
@@ -317,7 +329,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         !trimmedName.isEmpty
             && !trimmedHost.isEmpty
             && (1...65535).contains(connectionPort)
-            && (usesSpice ? !hasTunnel && spiceCAIsValid : sshIsValid)
+            && (usesSpice ? !hasInlineTunnel && spiceCAIsValid : sshIsValid)
             && (!usesProxmox || (ProxmoxAccount(self) != nil && (proxmoxVMID ?? 0) > 0))
     }
 

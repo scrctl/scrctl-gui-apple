@@ -500,7 +500,10 @@ public final class ConnectionStore {
             _ = tunnelSecrets.remove(tunnel.revision)
             throw TunnelFailure.storage
         }
-        if let old { _ = tunnelSecrets.remove(old.revision) }
+        if let old {
+            ProxmoxSessions.shared.invalidate(tunnelID: old.id)
+            _ = tunnelSecrets.remove(old.revision)
+        }
         return tunnel
     }
 
@@ -513,6 +516,7 @@ public final class ConnectionStore {
             tunnels = previous
             throw TunnelFailure.storage
         }
+        ProxmoxSessions.shared.invalidate(tunnelID: tunnel.id)
         guard tunnelSecrets.remove(tunnel.revision) else {
             tunnels = previous
             persist()

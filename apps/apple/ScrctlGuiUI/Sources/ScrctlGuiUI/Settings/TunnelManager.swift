@@ -78,6 +78,7 @@ struct TunnelEditor: View {
     @State private var wireGuardConfig: String?
     @State private var openVpnConfig: String?
     private let legacy: ConnectionProfile?
+    private let allowedKinds: [TunnelKind]
     private let onSaved: (NamedTunnel) -> Void
     @State private var sshHost = ""
     @State private var sshPort = "22"
@@ -104,9 +105,11 @@ struct TunnelEditor: View {
     private static let openVpnByteLimit = 256 * 1024
 
 
-    init(tunnel: NamedTunnel, legacy: ConnectionProfile? = nil, onSaved: @escaping (NamedTunnel) -> Void = { _ in }) {
+    init(tunnel: NamedTunnel, legacy: ConnectionProfile? = nil,
+         allowedKinds: [TunnelKind] = TunnelKind.allCases, onSaved: @escaping (NamedTunnel) -> Void = { _ in }) {
         _tunnel = State(initialValue: tunnel)
         self.legacy = legacy
+        self.allowedKinds = allowedKinds
         self.onSaved = onSaved
     }
 
@@ -116,7 +119,7 @@ struct TunnelEditor: View {
                 Section {
                     TextField("Name", text: $tunnel.name)
                     Picker("Type", selection: $tunnel.kind) {
-                        ForEach(TunnelKind.allCases, id: \.self) { kind in
+                        ForEach(allowedKinds, id: \.self) { kind in
                             Text(verbatim: kind.rawValue).tag(kind)
                         }
                     }
@@ -143,7 +146,7 @@ struct TunnelEditor: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
                         .disabled(unavailable || tunnel.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                                  configuration?.isValid != true)
+                                  !allowedKinds.contains(tunnel.kind) || configuration?.isValid != true)
                 }
             }
         }

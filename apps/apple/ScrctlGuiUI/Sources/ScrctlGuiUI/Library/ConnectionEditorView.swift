@@ -76,7 +76,8 @@ public struct ConnectionEditorView: View {
             }
         }
         .sheet(item: $newTunnel) { tunnel in
-            TunnelEditor(tunnel: tunnel, legacy: legacySource) { saved in
+            TunnelEditor(tunnel: tunnel, legacy: legacySource,
+                         allowedKinds: (draft.protocolKind ?? .vnc).availableTunnelKinds) { saved in
                 selectTunnel(.named(saved.id))
             }
         }
@@ -465,9 +466,11 @@ public struct ConnectionEditorView: View {
     private func selectTunnel(_ choice: RouteChoice) {
         if choice == .create {
             legacySource = nil
-            newTunnel = NamedTunnel(name: "", kind: .ssh)
+            guard let kind = (draft.protocolKind ?? .vnc).availableTunnelKinds.first else { return }
+            newTunnel = NamedTunnel(name: "", kind: kind)
             return
         }
+        if draft.usesProxmox && choice != routeChoice { resetProxmoxOrigin() }
         draft.ssh = nil
         draft.wireGuardConfig = nil
         draft.openVpnConfig = nil
@@ -487,11 +490,11 @@ public struct ConnectionEditorView: View {
     @ViewBuilder
     private var tunnelPicker: some View {
         let transport = draft.protocolKind ?? .vnc
-        let available = TunnelKind.allCases.contains { transport.accepts($0.capabilities) }
+        let available = !transport.availableTunnelKinds.isEmpty
         Picker("Tunnel", selection: Binding(get: { routeChoice }, set: selectTunnel)) {
             Text("Direct connection").tag(RouteChoice.direct)
             if case .edit(let old) = mode, old.hasInlineTunnel {
-                Text("This connection only").tag(RouteChoice.inline).disabled(!available)
+                Text("This connection only").tag(RouteChoice.inline).disabled(draft.usesSpice)
             }
             ForEach(store.tunnels) { tunnel in
                 Text(verbatim: "\(tunnel.name) · \(tunnel.kind.rawValue)")
@@ -510,7 +513,8 @@ public struct ConnectionEditorView: View {
         if routeChoice == .inline && available {
             Button("Save as Shared Tunnel…") {
                 legacySource = draft
-                newTunnel = NamedTunnel(name: draft.name, kind: .ssh)
+                guard let kind = transport.availableTunnelKinds.first else { return }
+                newTunnel = NamedTunnel(name: draft.name, kind: kind)
             }
         }
         if let id = draft.tunnelID, !store.tunnels.contains(where: { $0.id == id }) {
@@ -636,7 +640,7 @@ public struct ConnectionEditorView: View {
         if let id = draft.tunnelID, let named = store.tunnels.first(where: { $0.id == id }) {
             return !transport.accepts(named.kind.capabilities)
         }
-        return !transport.accepts([.tcpStream])
+        return draft.usesSpice && draft.hasInlineTunnel
     }
 
     private var passwordRequiredError: String? {

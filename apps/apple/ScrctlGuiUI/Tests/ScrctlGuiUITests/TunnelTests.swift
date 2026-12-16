@@ -5,14 +5,14 @@ import Synchronization
 @MainActor
 final class TunnelTests: XCTestCase {
     func testProtocolChoosesUsingCapabilities() throws {
-        XCTAssertFalse(DesktopProtocol.vnc.accepts([.udpDatagrams]))
-        XCTAssertTrue(DesktopProtocol.vnc.accepts([.tcpStream, .udpDatagrams]))
-        for kind in TunnelKind.allCases {
-            XCTAssertTrue(DesktopProtocol.vnc.accepts(kind.capabilities))
-            XCTAssertFalse(kind.capabilities.contains(.udpDatagrams))
-            XCTAssertFalse(DesktopProtocol.spice.accepts(kind.capabilities))
-            XCTAssertFalse(DesktopProtocol.proxmox.accepts(kind.capabilities))
+        for desktop in [DesktopProtocol.vnc, .spice, .proxmox] {
+            XCTAssertFalse(desktop.accepts([]))
+            XCTAssertFalse(desktop.accepts([.udpDatagrams]))
+            XCTAssertTrue(desktop.accepts([.tcpStream]))
+            XCTAssertTrue(desktop.accepts([.tcpStream, .udpDatagrams]))
+            XCTAssertEqual(desktop.availableTunnelKinds, TunnelKind.allCases)
         }
+        XCTAssertEqual(TunnelKind.ssh.capabilities, [.tcpStream])
     }
 
     func testMissingOrIncompatibleTunnelCannotFallBackToDirect() throws {
@@ -24,12 +24,31 @@ final class TunnelTests: XCTestCase {
         XCTAssertThrowsError(try profile.validateTunnel(nil))
         XCTAssertNoThrow(try profile.validateTunnel(.wireGuard("fixture")))
         profile.protocolKind = .proxmox
-        XCTAssertThrowsError(try profile.resolveTunnel(in: [named]))
-        XCTAssertThrowsError(try profile.validateTunnel(.wireGuard("fixture")))
+        let unavailable = TunnelSecrets(read: { _ in nil }, write: { _, _ in false }, remove: { _ in false })
+        XCTAssertThrowsError(try profile.resolveTunnel(in: [named], using: unavailable))
+        XCTAssertNoThrow(try profile.validateTunnel(.wireGuard("fixture")))
+        XCTAssertThrowsError(try profile.validateTunnel(nil))
         profile.protocolKind = .vnc
         profile.openVpnConfig = "legacy"
         XCTAssertTrue(profile.hasTunnelConflict)
         XCTAssertThrowsError(try profile.validateTunnel(.wireGuard("fixture")))
+    }
+
+    func testProxmoxLoginAndPasswordCannotCrossRoutes() async throws {
+        var profile = ConnectionProfile(name: "VM", host: "desktop.invalid", protocolKind: .proxmox, username: "alice")
+        profile.proxmoxVMID = 110
+        let direct = try XCTUnwrap(ProxmoxAccount(profile))
+        profile.tunnelID = UUID()
+        XCTAssertTrue(profile.isValid)
+        let routed = try XCTUnwrap(ProxmoxAccount(profile))
+        XCTAssertNotEqual(direct, routed)
+        XCTAssertNotEqual(direct.passwordKind, routed.passwordKind)
+        let sessions = ProxmoxSessions(certificate: { _ in XCTFail("Unexpected direct probe"); return "" },
+                                       login: { _, _ in throw TunnelFailure.unavailable })
+        do {
+            _ = try await sessions.openConsole(profile: profile, password: "fixture")
+            XCTFail("Missing route should fail")
+        } catch TunnelFailure.unavailable {}
     }
 
     func testImportedKeyAndSystemFileAreBothValidSources() throws {

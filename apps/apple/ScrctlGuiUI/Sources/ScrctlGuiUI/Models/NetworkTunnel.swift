@@ -1,26 +1,19 @@
 import Foundation
+import ScrctlGuiCore
 
-/// Capabilities describe what a destination can use *inside* this tunnel.
-enum TunnelCapability: Hashable, Sendable { case tcpStream, udpDatagrams }
+typealias TunnelCapability = NetworkCapability
 
 enum TunnelKind: String, CaseIterable, Codable, Sendable {
     case ssh = "SSH", wireGuard = "WireGuard", openVPN = "OpenVPN"
 
+    // Core reports the inner transports without loading a profile or opening a connection.
     var capabilities: Set<TunnelCapability> {
-        switch self {
-        case .ssh: [.tcpStream]
-        case .wireGuard, .openVPN: [.tcpStream] // Until the userspace stacks expose datagrams.
+        let kind: NetworkTunnelKind = switch self {
+        case .ssh: .ssh
+        case .wireGuard: .wireGuard
+        case .openVPN: .openVpn
         }
-    }
-}
-
-extension DesktopProtocol {
-    func accepts(_ capabilities: Set<TunnelCapability>) -> Bool {
-        switch self {
-        case .vnc: capabilities.contains(.tcpStream)
-        // Keep the UI and connection path consistent until every channel can use a tunnel.
-        case .spice, .proxmox: false
-        }
+        return Set(networkTunnelCapabilities(kind: kind))
     }
 }
 
@@ -51,9 +44,10 @@ struct NamedTunnel: Identifiable, Codable, Equatable, Sendable {
 }
 
 enum TunnelFailure: LocalizedError {
-    case unavailable, storage, inUse, duplicate, unsupported
+    case unavailable, storage, inUse, duplicate, unsupported, key
     var errorDescription: String? {
         switch self {
+        case .key: String(localized: "Choose an SSH private key for this connection.")
         case .unavailable: String(localized: "Tunnel unavailable. Check its settings before connecting.")
         case .storage: String(localized: "Could not save tunnel settings.")
         case .inUse: String(localized: "Change the connections using this tunnel before deleting it.")
@@ -113,5 +107,48 @@ extension ConnectionProfile {
         guard tunnelID != nil, !hasInlineTunnel, configuration.isValid,
               (protocolKind ?? .vnc).accepts(configuration.kind.capabilities)
         else { throw TunnelFailure.unsupported }
+    }
+}
+
+extension TunnelConfiguration {
+    public func openRoute() async throws -> NetworkRoute {
+        guard isValid else { throw TunnelFailure.unavailable }
+        let spec: TunnelSpec
+        switch self {
+        case .wireGuard(let text): spec = .wireGuard(profile: text)
+        case .openVPN(let text): spec = .openVpn(profile: text)
+        case .ssh(let ssh, let secret):
+            let auth = try ssh.authentication(secret: secret)
+            spec = .ssh(host: ssh.host, port: UInt16(ssh.port), username: ssh.username,
+                        auth: auth, fingerprint: ssh.hostKeyFingerprint.isEmpty ? nil : ssh.hostKeyFingerprint)
+        }
+        do {
+            return try await openNetworkTunnel(spec: spec)
+        } catch {
+            try Task.checkCancellation()
+            throw TunnelFailure.unavailable
+        }
+    }
+}
+
+extension SSHProfile {
+    public func authentication(secret: String) throws -> SshAuthConfig {
+        guard authMethod == .privateKey else { return .password(password: secret) }
+        let pem: String
+        if let key = importedKeyID {
+            guard let stored = OpenScreensCredentials.secret(kind: SSHKeyVault.secretKind, for: key),
+                  !stored.isEmpty else { throw TunnelFailure.key }
+            pem = stored
+        } else {
+            #if os(macOS)
+            let path = (keyPath as NSString).expandingTildeInPath
+            guard !path.isEmpty, let file = try? String(contentsOfFile: path, encoding: .utf8)
+            else { throw TunnelFailure.key }
+            pem = file
+            #else
+            throw TunnelFailure.key
+            #endif
+        }
+        return .privateKey(pem: pem, passphrase: secret.isEmpty ? nil : secret)
     }
 }

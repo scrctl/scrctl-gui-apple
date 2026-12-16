@@ -10,11 +10,12 @@ struct ProxmoxAccount: Hashable, Sendable {
     let port: UInt16
     let username: String
     let fingerprint: String?
+    let tunnelID: UUID?
 
     // Keep the credential separate from other protocols and never reuse it
     // across a change of HTTPS origin, account or certificate trust.
     var passwordKind: String {
-        let fields = [host, String(port), username, fingerprint ?? ""]
+        let fields = [host, String(port), username, fingerprint ?? ""] + (tunnelID.map { [$0.uuidString] } ?? [])
         let key = fields.map { "\($0.utf8.count):\($0)" }.joined()
         return "pve-" + Data(SHA256.hash(data: Data(key.utf8))).base64EncodedString()
     }
@@ -36,6 +37,7 @@ struct ProxmoxAccount: Hashable, Sendable {
         self.port = port
         self.username = user
         self.fingerprint = profile.proxmoxFingerprint
+        self.tunnelID = profile.tunnelID
     }
 }
 
@@ -97,15 +99,32 @@ public final class ProxmoxSessions {
 
     func forget(_ account: ProxmoxAccount) { clients[account] = nil }
 
-    private func client(_ account: ProxmoxAccount, password: String?) async throws -> any ProxmoxClientProtocol {
+    private var generations: [UUID: Int] = [:]
+
+    func invalidate(tunnelID: UUID) {
+        generations[tunnelID, default: 0] += 1
+        clients = clients.filter { $0.key.tunnelID != tunnelID }
+    }
+
+    private func client(_ account: ProxmoxAccount, password: String?,
+                        tunnel: TunnelConfiguration?) async throws -> any ProxmoxClientProtocol {
+        guard (account.tunnelID == nil) == (tunnel == nil) else { throw TunnelFailure.unavailable }
+        let generation = account.tunnelID.flatMap { generations[$0] }
+
         try Task.checkCancellation()
         if let cached = clients[account] { return cached }
         guard let password, !password.isEmpty else {
             throw RemoteSessionFailure(kind: .missingPassword, reason: "")
         }
+        let route = try await tunnel?.openRoute()
+        try Task.checkCancellation()
         let observed: String
         do {
-            observed = try await certificate(account)
+            if let route {
+                observed = try await route.certificate(host: account.host, port: account.port)
+            } else {
+                observed = try await certificate(account)
+            }
         } catch {
             throw ProxmoxError.certificate
         }
@@ -114,7 +133,15 @@ public final class ProxmoxSessions {
         // A pinned origin must not silently revert to system trust.
         if observed.isEmpty, account.fingerprint != nil { throw ProxmoxError.changed }
         do {
-            let authenticated = try await login(account, password)
+            let authenticated: any ProxmoxClientProtocol
+            if let route {
+                authenticated = try await route.login(host: account.host, port: account.port,
+                                                       username: account.username, password: password,
+                                                       fingerprint: account.fingerprint)
+            } else {
+                authenticated = try await login(account, password)
+            }
+            guard generation == account.tunnelID.flatMap({ generations[$0] }) else { throw CancellationError() }
             try Task.checkCancellation()
             signedOut.remove(account)
             clients[account] = authenticated
@@ -124,8 +151,8 @@ public final class ProxmoxSessions {
         }
     }
 
-    func machines(_ account: ProxmoxAccount, password: String) async throws -> [ProxmoxMachine] {
-        let client = try await client(account, password: password)
+    func machines(_ account: ProxmoxAccount, password: String, tunnel: TunnelConfiguration? = nil) async throws -> [ProxmoxMachine] {
+        let client = try await client(account, password: password, tunnel: tunnel)
         do {
             return try await client.machines()
         } catch {
@@ -133,11 +160,12 @@ public final class ProxmoxSessions {
         }
     }
 
-    public func openConsole(profile: ConnectionProfile, password: String?) async throws -> SpiceViewerFile {
+    public func openConsole(profile: ConnectionProfile, password: String?, tunnel: TunnelConfiguration? = nil) async throws -> SpiceViewerFile {
+        try profile.validateTunnel(tunnel)
         guard profile.isValid, let account = ProxmoxAccount(profile), let vmID = profile.proxmoxVMID else {
             throw ProxmoxError.settings
         }
-        let client = try await client(account, password: password)
+        let client = try await client(account, password: password, tunnel: tunnel)
         do {
             return try await client.openConsole(vmId: vmID)
         } catch {
@@ -153,7 +181,9 @@ public final class ProxmoxSessions {
         case .authenticationFailed:
             if let account, let client, clients[account] === client { forget(account) }
             return RemoteSessionFailure(kind: .authenticationFailed, reason: "")
-        case .network, .connectionRefused: return ProxmoxError.network
+        case .network, .connectionRefused, .tunnel, .sshTunnel:
+            if account?.tunnelID != nil, let account, let client, clients[account] === client { forget(account) }
+            return ProxmoxError.network
         case .invalidInput:
             if let account, let client, clients[account] === client {
                 forget(account)
