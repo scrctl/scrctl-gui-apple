@@ -4,7 +4,7 @@ set -euo pipefail
 app="${1:?Pass the path to Scrctl.app}"
 exe="$app/Contents/MacOS/Scrctl"
 test -x "$exe"
-lipo -verify_arch arm64 "$exe"
+lipo "$exe" -verify_arch arm64
 if find "$app/Contents" \( -name ScrctlHP -o -name scrctl-hp -o -name apple_media_probe \
     -o -name media-probe -o -name negotiate -o -name first-frame \) -print | grep .; then
   echo 'Unexpected standalone media program in Scrctl.app' >&2
