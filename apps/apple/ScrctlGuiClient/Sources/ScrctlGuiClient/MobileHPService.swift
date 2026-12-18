@@ -61,7 +61,13 @@ private struct MobilePicture: @unchecked Sendable {
 }
 
 @MainActor
-private final class MobileHPSession: NativeCanvasSession {
+private final class MobileHPSession: NativeCanvasSession, HPTextTarget {
+    var localIME = false
+    func pasteCommit(_ text: String) -> Bool {
+        guard localIME, ready, !observing, input.buttons == 0, let record = HPTextRecord.encode(text) else { return false }
+        return session?.submit(record: record) == true
+    }
+
     private let service: MobileHPService
     private weak var renderer: RemoteCanvasRenderer?
     private var synchronize: (@MainActor (Bool, Bool) -> Void)?

@@ -696,5 +696,9 @@
 "Mac screen sharing ended before the video stream could continue." = "Mac 屏幕共享已结束，视频传输中断。";
 "Connected to the Mac, but no complete HEVC frame was displayed." = "已连接到 Mac，但未能显示完整的 HEVC 画面。";
 "Could not start Mac screen sharing. Check the address, account and Screen Sharing settings." = "未能建立 Mac 屏幕共享会话，请检查地址、账户和屏幕共享设置。";
-"Mac High Performance currently supports US keyboard characters only." = "Mac 高性能目前仅支持美式键盘字符。";
+"Local Input Method" = "本地输入法";
+"Switch Remote Input Source" = "切换远端输入法";
+"Committed text replaces the remote clipboard and is pasted automatically." = "提交的文字会覆盖远端剪贴板并自动粘贴。";
+"Enable Local Input Method to send composed text." = "请开启「本地输入法」发送中文。";
+"Could not send text. Release modifiers or try a shorter message." = "文字未发送。请松开组合键或缩短文字后重试。";
 "This connection has changed. Open it again." = "此连接已更改，请重新打开。";

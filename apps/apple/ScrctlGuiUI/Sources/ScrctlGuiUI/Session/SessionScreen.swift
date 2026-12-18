@@ -15,6 +15,20 @@ public protocol NativeCanvasSessionService: RemoteSessionService {
     var tunnelRevision: UUID? { get }
 }
 
+@MainActor
+public protocol HPTextTarget: AnyObject {
+    var localIME: Bool { get set }
+    func pasteCommit(_ text: String) -> Bool
+}
+
+public enum HPTextRecord {
+    public static func encode(_ text: String) -> Data? {
+        let bytes = text.utf8
+        guard (1...4088).contains(bytes.count), !bytes.contains(0) else { return nil }
+        return Data([6, 0, 0, 0, 0, 0, UInt8(bytes.count >> 8), UInt8(truncatingIfNeeded: bytes.count)]) + Data(bytes)
+    }
+}
+
 /// A transport that renders directly into the session's Metal canvas.
 @MainActor
 public protocol NativeCanvasSession: AnyObject, RemoteSessionProtocol {

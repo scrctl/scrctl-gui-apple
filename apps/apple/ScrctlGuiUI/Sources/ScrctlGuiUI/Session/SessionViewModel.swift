@@ -153,6 +153,18 @@ public final class SessionViewModel {
     public var scaling: RemoteContentMode
     public var showsChrome = true
     public var zoomEnabled: Bool { profile.controls.zoomEnabled ?? true }
+    var hpLocalIME = false
+
+    func toggleHPInput() {
+        guard state.isConnected, !isObserving, let target = nativeCanvas as? any HPTextTarget else { return }
+        clearStickyModifiers()
+        hpLocalIME.toggle()
+        target.localIME = hpLocalIME
+        if hpLocalIME {
+            showMessage(String(localized: "Committed text replaces the remote clipboard and is pasted automatically."))
+        }
+    }
+
     public var isKeyboardActive = false
     public var keyboardModifiers: RemoteModifiers = []
 
@@ -638,6 +650,7 @@ public final class SessionViewModel {
         temporarySpiceFileUsed = service.usesTemporarySpiceFile
         let session = service.makeSession()
         self.session = session
+        hpLocalIME = false
         if let native = nativeCanvas {
             native.bind(renderer) { [weak self, weak native] observing, sharing in
                 guard let self, let native, self.nativeCanvas === native else { return }
@@ -1825,11 +1838,16 @@ public final class SessionViewModel {
     // MARK: - Keyboard input
 
     private func acceptsKeyboardText(_ text: String) -> Bool {
-        // Reject the entire IME commit before queuing any modifiers or ASCII
-        // fragments. Sending to the clipboard requires a separate user action.
+        if profile.usesMacHighPerformance, hpLocalIME, keyboardModifiers.isEmpty,
+           !["\r", "\n", "\t"].contains(text) {
+            if (nativeCanvas as? any HPTextTarget)?.pasteCommit(text) != true {
+                showMessage(String(localized: "Could not send text. Release modifiers or try a shorter message."))
+            }
+            return false
+        }
         if profile.usesMacHighPerformance && !text.unicodeScalars.allSatisfy(\.isASCII) {
             clearStickyModifiers()
-            showMessage(String(localized: "Mac High Performance currently supports US keyboard characters only."))
+            showMessage(String(localized: "Enable Local Input Method to send composed text."))
             return false
         }
         guard profile.usesSpice, !text.unicodeScalars.allSatisfy(\.isASCII) else { return true }

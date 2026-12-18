@@ -8,6 +8,14 @@ struct SessionKeyboardAccessoryRow: View {
         HStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
+                    if model.profile.usesMacHighPerformance {
+                        Button { model.toggleHPInput() } label: {
+                            Label("Local Input Method", systemImage: model.hpLocalIME ? "checkmark.circle.fill" : "circle")
+                        }
+                        if !model.hpLocalIME {
+                            Button("Switch Remote Input Source") { model.sendCommand(.inputSource) }
+                        }
+                    }
                     keycap(title: "esc", label: "Escape") {
                         model.sendKey(.escape)
                     }

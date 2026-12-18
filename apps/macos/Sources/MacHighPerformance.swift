@@ -50,7 +50,16 @@ private typealias VideoSequence = HPVideoSequence<DecodedPicture>
 
 @MainActor
 @Observable
-private final class HighPerformancePlayer: DesktopNativeCanvasSession {
+private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTarget {
+    var localIME = false {
+        didSet { surface?.localIME = localIME }
+    }
+
+    func pasteCommit(_ text: String) -> Bool {
+        guard localIME, foregroundControl, surface?.idle == true, let record = HPTextRecord.encode(text) else { return false }
+        return session?.submit(record: record) == true
+    }
+
     private let target: HighPerformanceTarget
     private let store: ConnectionStore
     @ObservationIgnored private var renderer: RemoteCanvasRenderer!
@@ -458,6 +467,10 @@ extension HighPerformancePlayer {
             } else if visible && controlling {
                 HPInputSurface(geometry: HPInputGeometry(target.size), send: send, onCreate: { [weak self] view in
                     self?.attach(view)
+                    view.localIME = self?.localIME == true
+                    view.commit = { [weak self] text in
+                        if self?.pasteCommit(text) != true { NSSound.beep() }
+                    }
                     Task { @MainActor [weak self, weak view] in
                         await Task.yield()
                         guard let self, let view, surface === view, visible, shareOnControl else { return }

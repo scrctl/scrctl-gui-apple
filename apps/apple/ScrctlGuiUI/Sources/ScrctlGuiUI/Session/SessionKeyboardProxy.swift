@@ -32,6 +32,7 @@ final class SessionKeyboardProxyView: UIView, UIKeyInput {
 
     override var canBecomeFirstResponder: Bool { true }
     var hasText: Bool { true }
+    var keyboardType: UIKeyboardType = .default
 
     override var inputAccessoryView: UIView? {
         accessoryHost?.view
@@ -49,6 +50,11 @@ final class SessionKeyboardProxyView: UIView, UIKeyInput {
     }
 
     func configure(model: SessionViewModel) {
+        let type: UIKeyboardType = model.profile.usesMacHighPerformance && !model.hpLocalIME ? .asciiCapable : .default
+        if keyboardType != type {
+            keyboardType = type
+            if isFirstResponder { reloadInputViews() }
+        }
         guard self.model !== model else { return }
         self.model = model
 

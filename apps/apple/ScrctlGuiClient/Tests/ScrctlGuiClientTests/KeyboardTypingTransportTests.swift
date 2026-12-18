@@ -4,6 +4,13 @@ import Foundation
 import XCTest
 
 final class KeyboardTypingTransportTests: XCTestCase {
+    func testHPCommitUsesUtf8LengthAndRejectsPartialText() {
+        XCTAssertEqual(HPTextRecord.encode("A中🍎"), Data([6,0,0,0,0,0,0,8]) + Data("A中🍎".utf8))
+        XCTAssertNil(HPTextRecord.encode(""))
+        XCTAssertNil(HPTextRecord.encode("A\0B"))
+        XCTAssertNil(HPTextRecord.encode(String(repeating: "中", count: 1363)))
+    }
+
     func testMobileHPKeepsDragButtonsAndClampsToLastPixel() throws {
         var input = MobileHPInput(width: 3840, height: 2160)
         XCTAssertNil(input.pointer(.init(action: .down, x: .nan, y: 0)))

@@ -12,6 +12,7 @@ struct RemoteDesktopCommand: Identifiable {
         self.event = RemoteKeyEvent(key: key, modifiers: modifiers)
     }
 
+    static let inputSource = Self("Switch Remote Input Source", .text(" "), .control)
     static let lockMac = Self("Lock Screen", .text("q"), [.command, .control])
     static let lockWindows = Self("Lock Screen", .text("l"), .command)
     static let ctrlAltDelete = Self("Ctrl-Alt-Delete", .deleteForward, [.control, .option])
@@ -62,6 +63,15 @@ public struct RemoteCommandMenu: View {
 
     public var body: some View {
         Menu {
+            if model.profile.usesMacHighPerformance {
+                Toggle("Local Input Method", isOn: Binding(get: { model.hpLocalIME }, set: { value in
+                    if value != model.hpLocalIME { model.toggleHPInput() }
+                }))
+                if !model.hpLocalIME {
+                    Button("Switch Remote Input Source") { model.sendCommand(.inputSource) }
+                }
+                Divider()
+            }
             ForEach(RemoteDesktopCommand.commands(for: model.isAppleRemote ? .macos : model.profile.platform)) { command in
                 Button(NSLocalizedString(command.title, comment: "Remote desktop command")) {
                     model.sendCommand(command)

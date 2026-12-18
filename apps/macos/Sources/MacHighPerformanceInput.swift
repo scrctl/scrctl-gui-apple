@@ -115,7 +115,51 @@ struct HPInputSurface: NSViewRepresentable {
         view.send = nil
     }
 
-    final class Surface: NSView {
+    final class Surface: NSView, @MainActor NSTextInputClient {
+        var localIME = false {
+            willSet { if newValue != localIME { releaseAll() } }
+        }
+        var commit: ((String) -> Void)?
+        private var marked = ""
+        private var selection = NSRange(location: NSNotFound, length: 0)
+
+        private func plainText(_ value: Any) -> String {
+            (value as? NSAttributedString)?.string ?? (value as? String ?? "")
+        }
+
+        func hasMarkedText() -> Bool { !marked.isEmpty }
+        func markedRange() -> NSRange {
+            NSRange(location: marked.isEmpty ? NSNotFound : 0, length: marked.utf16.count)
+        }
+        func selectedRange() -> NSRange { selection }
+        func setMarkedText(_ value: Any, selectedRange: NSRange, replacementRange: NSRange) {
+            guard localIME else { return }
+            marked = plainText(value)
+            selection = selectedRange
+        }
+        func unmarkText() {
+            marked = ""
+            selection = NSRange(location: NSNotFound, length: 0)
+        }
+        func insertText(_ value: Any, replacementRange: NSRange) {
+            unmarkText()
+            let text = plainText(value)
+            guard localIME, window?.isKeyWindow == true, !text.isEmpty else { return }
+            commit?(text)
+        }
+        func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
+        func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+            guard let sub = Range(range, in: marked) else { return nil }
+            actualRange?.pointee = range
+            return NSAttributedString(string: String(marked[sub]))
+        }
+        func characterIndex(for point: NSPoint) -> Int { NSNotFound }
+        func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+            guard let window else { return .zero }
+            let anchor = NSRect(x: bounds.midX, y: bounds.midY, width: 1, height: 20)
+            return window.convertToScreen(convert(anchor, to: nil))
+        }
+
         var geometry = HPInputGeometry("720p")
         var send: ((Data) -> Void)?
         // Filter before mutating the button mask, key set or scroll remainder.
@@ -155,6 +199,10 @@ struct HPInputSurface: NSViewRepresentable {
         }
 
         @objc func releaseAll() {
+            if hasMarkedText() {
+                unmarkText()
+                inputContext?.discardMarkedText()
+            }
             if !held.isEmpty || !keys.isEmpty { send?(HPInputRecord.release) }
             held.removeAll()
             keys.removeAll()
@@ -219,6 +267,13 @@ struct HPInputSurface: NSViewRepresentable {
 
         override func keyDown(with event: NSEvent) {
             guard acceptsEvent(event), window?.isKeyWindow == true else { return }
+            if localIME && event.type == .keyDown &&
+                event.modifierFlags.intersection([.command, .control]).isEmpty &&
+                (hasMarkedText() || ![36, 48, 51, 53, 76, 117, 123, 124, 125, 126].contains(event.keyCode)) &&
+                (hasMarkedText() || !event.modifierFlags.contains(.function)) {
+                interpretKeyEvents([event])
+                return
+            }
             if event.type == .keyDown && event.isARepeat && !keys.contains(event.keyCode) { return }
             keys.insert(event.keyCode)
             send?(HPInputRecord.key(event.keyCode, down: true))
@@ -228,6 +283,9 @@ struct HPInputSurface: NSViewRepresentable {
             if keys.remove(event.keyCode) != nil { send?(HPInputRecord.key(event.keyCode, down: false)) }
         }
         override func flagsChanged(with event: NSEvent) {
+            if localIME && [56, 60, 58, 61].contains(event.keyCode) &&
+                event.modifierFlags.intersection([.command, .control]).isEmpty &&
+                !keys.contains(event.keyCode) { return }
             let flag: NSEvent.ModifierFlags
             switch event.keyCode {
             case 54, 55: flag = .command
