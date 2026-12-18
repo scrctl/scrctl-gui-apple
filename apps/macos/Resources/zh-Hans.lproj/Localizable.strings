@@ -762,3 +762,6 @@
 "Invalid XDB video frame." = "XDB 视频帧无效。";
 "Retry" = "重试";
 "iPhone screen" = "iPhone 屏幕";
+
+"Connection info" = "连接信息";
+"XDB local service" = "XDB 本地服务";

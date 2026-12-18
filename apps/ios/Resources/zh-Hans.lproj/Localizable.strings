@@ -702,3 +702,6 @@
 "Enable Local Input Method to send composed text." = "请开启「本地输入法」发送中文。";
 "Could not send text. Release modifiers or try a shorter message." = "文字未发送。请松开组合键或缩短文字后重试。";
 "This connection has changed. Open it again." = "此连接已更改，请重新打开。";
+
+"Connection info" = "连接信息";
+"XDB local service" = "XDB 本地服务";

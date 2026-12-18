@@ -446,6 +446,7 @@ public struct FrameDiagnosticsSnapshot: Sendable {
 }
 
 public protocol RemoteSessionProtocol: Sendable {
+    func trafficBytes() async -> (UInt64, UInt64)?
     func setFrameDiagnosticsEnabled(_ enabled: Bool) async
     func frameDiagnostics() async -> FrameDiagnosticsSnapshot?
     var events: AsyncStream<RemoteSessionEvent> { get }
@@ -506,6 +507,7 @@ public extension RemoteSessionProtocol {
         await batch.perform { key in await self.sendKey(key) }
     }
 
+    func trafficBytes() async -> (UInt64, UInt64)? { nil }
     func setFrameDiagnosticsEnabled(_ enabled: Bool) async {}
     func frameDiagnostics() async -> FrameDiagnosticsSnapshot? { nil }
 

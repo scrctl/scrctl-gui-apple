@@ -207,3 +207,61 @@ struct SessionDiagnosticsPanel: View {
         }
     }
 }
+
+
+public struct TrafficPanel: View {
+    private let local: Bool
+    private let read: @MainActor () async -> (UInt64, UInt64)?
+    @State private var rows = ""
+    @Environment(\.scenePhase) private var phase
+
+    public init(local: Bool = false, read: @escaping @MainActor () async -> (UInt64, UInt64)?) {
+        self.local = local
+        self.read = read
+    }
+
+    static func rate(_ value: UInt64, _ previous: UInt64?, _ elapsed: Double) -> Double? {
+        guard let previous, value >= previous, elapsed > 0 else { return nil }
+        return Double(value - previous) / elapsed
+    }
+
+    private func size(_ bytes: Double?) -> String {
+        guard var value = bytes else { return "—" }
+        let units = ["B", "KiB", "MiB", "GiB", "TiB"]
+        var i = 0
+        while value >= 1024 && i < units.count - 1 { value /= 1024; i += 1 }
+        return value.formatted(.number.precision(.fractionLength(0...1))) + " " + units[i]
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if local { Text("XDB local service") }
+            Text(verbatim: rows)
+        }
+        .font(.system(size: 11, weight: .medium, design: .monospaced))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 10))
+        .opacity(rows.isEmpty ? 0 : 1)
+        .allowsHitTesting(false)
+        .task(id: phase) {
+            guard phase == .active else { return }
+            var previous: (UInt64, UInt64)?
+            var then = ProcessInfo.processInfo.systemUptime
+            while !Task.isCancelled {
+                let totals = await read()
+                guard !Task.isCancelled else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                if let totals {
+                    let rx = Self.rate(totals.0, previous?.0, now - then)
+                    let tx = Self.rate(totals.1, previous?.1, now - then)
+                    rows = "↓ " + size(rx) + "/s   Σ " + size(Double(totals.0)) +
+                        "\n↑ " + size(tx) + "/s   Σ " + size(Double(totals.1))
+                } else { rows = "" }
+                previous = totals
+                then = now
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+}

@@ -12,6 +12,7 @@ struct MacXdbSessionView: View {
     @State private var geometry: XdbGeometry?
     @State private var failure: String?
     @State private var held: CGPoint?
+    @State private var showTraffic = false
     @State private var observing = false
     @State private var attempt = 0
     @FocusState private var focused: Bool
@@ -31,9 +32,17 @@ struct MacXdbSessionView: View {
                 ProgressView("Connecting…")
             }
         }
+        .overlay(alignment: .topLeading) {
+            if showTraffic, let session {
+                TrafficPanel(local: true) { (session.serviceReceived(), session.serviceSent()) }
+                    .padding(8)
+            }
+        }
         .overlay(alignment: .bottom) {
             FloatingBar {
                 if session != nil {
+                    FloatingIconButton(systemImage: "arrow.up.arrow.down", title: String(localized: "Connection info"),
+                                       isSelected: showTraffic) { showTraffic.toggle() }
                     FloatingIconButton(systemImage: "eye", title: String(localized: "Toggle Observe Mode"),
                                        isSelected: observing) {
                         release()

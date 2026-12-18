@@ -55,6 +55,11 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
         didSet { surface?.localIME = localIME }
     }
 
+    func trafficBytes() async -> (UInt64, UInt64)? {
+        guard let totals = session?.trafficTotals() else { return nil }
+        return (totals.received, totals.sent)
+    }
+
     func pasteCommit(_ text: String) -> Bool {
         guard localIME, foregroundControl, surface?.idle == true, let record = HPTextRecord.encode(text) else { return false }
         return session?.submit(record: record) == true

@@ -3,6 +3,13 @@ import XCTest
 @testable import ScrctlGuiUI
 
 final class TCPReceiveSampleTests: XCTestCase {
+    @MainActor func testTrafficRateResets() {
+        XCTAssertNil(TrafficPanel.rate(10, nil, 1))
+        XCTAssertNil(TrafficPanel.rate(2, 3, 1))
+        XCTAssertNil(TrafficPanel.rate(10, 2, 0))
+        XCTAssertEqual(TrafficPanel.rate(10, 2, 0.5), 16)
+    }
+
     func testManualPanelCornerOverridesAutomaticPlacementAndFitsAfterRotation() {
         func point(_ position: DiagnosticsPanelLayout.Position, _ width: CGFloat = 360) -> CGPoint {
             DiagnosticsPanelLayout.origin(

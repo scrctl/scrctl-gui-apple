@@ -140,6 +140,9 @@ struct SessionToolbar: View {
                     showingDisplaySettings = false
                     onToggleFullscreen()
                 }
+                if model.state.isConnected {
+                    displayRow("Connection info", selected: model.showsTraffic) { model.showsTraffic.toggle() }
+                }
                 if model.diagnosticsSession != nil {
                     displayRow("Debug information", selected: showsDiagnostics, action: onToggleDiagnostics)
                     if showsDiagnostics {
@@ -590,9 +593,14 @@ private struct SessionToolbarControl: View {
                     Button("Disable Curtain Mode") { model.requestCurtainMode(false) }
                 }
             }
-            if model.state.isConnected, model.diagnosticsSession != nil {
+            if model.state.isConnected {
                 Section {
-                    Toggle("Debug information", isOn: diagnosticsEnabled)
+                    Toggle("Connection info", isOn: Binding(
+                        get: { model.showsTraffic }, set: { model.showsTraffic = $0 }
+                    ))
+                    if model.diagnosticsSession != nil {
+                        Toggle("Debug information", isOn: diagnosticsEnabled)
+                    }
                 }
             }
             if model.supportsSpiceAudio { SpiceAudioToggle(model: model) }

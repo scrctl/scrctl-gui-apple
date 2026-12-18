@@ -100,23 +100,20 @@ public struct SessionScreen: View {
         sessionLayers
         .background(Theme.Colors.canvas)
         .overlay(alignment: .topLeading) {
-            if showsDiagnostics, let session = model.diagnosticsSession, model.state.isConnected {
+            if model.state.isConnected, (model.showsTraffic || showsDiagnostics), let session = model.trafficSession {
                 #if os(iOS)
                 GeometryReader { proxy in
                     DiagnosticsPanelLayout(
                         image: model.displayedImageRect(in: proxy.size), position: diagnosticsPosition
                     ) {
-                        SessionDiagnosticsPanel(
-                            session: session, renderer: model.renderer,
-                            mode: model.frameUpdateMode, detailed: detailedDiagnostics
-                        )
+                        infoPanels(session)
                         .padding(8)
                     }
                 }
                 .padding(toolbarInsets)
                 .allowsHitTesting(false)
                 #else
-                SessionDiagnosticsPanel(session: session, renderer: model.renderer, mode: model.frameUpdateMode)
+                infoPanels(session)
                     .padding(8)
                     .allowsHitTesting(false)
                 #endif
@@ -244,6 +241,21 @@ public struct SessionScreen: View {
                 hpCanRemember: model.nativeService?.canRemember == true
             )
             .interactiveDismissDisabled()
+        }
+    }
+
+    private func infoPanels(_ session: any RemoteSessionProtocol) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if model.showsTraffic {
+                TrafficPanel { await session.trafficBytes() }
+            }
+            if showsDiagnostics, model.diagnosticsSession != nil {
+                #if os(iOS)
+                SessionDiagnosticsPanel(session: session, renderer: model.renderer, mode: model.frameUpdateMode, detailed: detailedDiagnostics)
+                #else
+                SessionDiagnosticsPanel(session: session, renderer: model.renderer, mode: model.frameUpdateMode)
+                #endif
+            }
         }
     }
 

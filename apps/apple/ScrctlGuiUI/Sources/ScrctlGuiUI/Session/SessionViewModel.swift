@@ -2525,5 +2525,7 @@ public final class SessionViewModel {
 }
 
 extension SessionViewModel {
+    var showsTraffic = false
+    var trafficSession: (any RemoteSessionProtocol)? { session }
     var diagnosticsSession: (any RemoteSessionProtocol)? { profile.usesSpice || profile.usesMacHighPerformance ? nil : session }
 }

@@ -670,6 +670,11 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         session?.setFrameDiagnosticsEnabled(enabled: enabled)
     }
 
+    public func trafficBytes() async -> (UInt64, UInt64)? {
+        guard let totals = session?.trafficTotals() else { return nil }
+        return (totals.received, totals.sent)
+    }
+
     public func frameDiagnostics() async -> FrameDiagnosticsSnapshot? {
         guard !isSpice else { return nil }
         return session?.frameDiagnostics().map {

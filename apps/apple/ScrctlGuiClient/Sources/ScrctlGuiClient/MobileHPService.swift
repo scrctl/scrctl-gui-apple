@@ -63,6 +63,11 @@ private struct MobilePicture: @unchecked Sendable {
 @MainActor
 private final class MobileHPSession: NativeCanvasSession, HPTextTarget {
     var localIME = false
+    func trafficBytes() async -> (UInt64, UInt64)? {
+        guard let totals = session?.trafficTotals() else { return nil }
+        return (totals.received, totals.sent)
+    }
+
     func pasteCommit(_ text: String) -> Bool {
         guard localIME, ready, !observing, input.buttons == 0, let record = HPTextRecord.encode(text) else { return false }
         return session?.submit(record: record) == true
