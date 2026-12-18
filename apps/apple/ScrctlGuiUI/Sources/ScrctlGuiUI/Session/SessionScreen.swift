@@ -440,7 +440,7 @@ public struct SessionScreen: View {
                         model.showsChrome.toggle()
                     }
                 },
-                onScroll: { model.scroll(by: $0, began: $1) },
+                onScroll: { model.scrollGesture($0, began: $1) },
                 onDragZoomed: {
                     model.panZoom(by: $0, in: proxy.size)
                     model.scheduleCurrentViewport()

@@ -9,17 +9,6 @@ struct SessionToolbar: View {
     @State private var showingDisplaySettings = false
     #endif
 
-    @AppStorage(HPScroll.speedKey) private var scrollSpeed = "normal"
-    @AppStorage(HPScroll.accelerationKey) private var accelerateScroll = true
-
-    private var scrollPicker: some View {
-        Picker("Two-finger scrolling", selection: $scrollSpeed) {
-            Text("Slow").tag("slow")
-            Text("Standard").tag("normal")
-            Text("Fast").tag("fast")
-        }
-    }
-
     let model: SessionViewModel
     let orientation: FloatingBarOrientation
     let items: [SessionToolbarItem]
@@ -154,12 +143,13 @@ struct SessionToolbar: View {
                 if model.state.isConnected {
                     if model.profile.usesMacHighPerformance {
                         displayRow("Refresh picture", icon: "arrow.clockwise") { model.refreshHPPicture() }
-                        if !model.isObserving {
-                            displayHeading("Two-finger scrolling")
-                            scrollPicker.pickerStyle(.segmented).labelsHidden().padding(.vertical, 4)
-                            displayRow("Accelerate fast swipes", selected: accelerateScroll) { accelerateScroll.toggle() }
-                            Divider().padding(.vertical, 6)
+                    }
+                    if !model.isObserving {
+                        DisclosureGroup("Controls") {
+                            GestureControls()
+                            GestureControls.scope.font(.caption).foregroundStyle(.secondary)
                         }
+                        .padding(.vertical, 6)
                     }
                     displayRow("Connection info", selected: model.showsTraffic) { model.showsTraffic.toggle() }
                 }
@@ -617,9 +607,12 @@ private struct SessionToolbarControl: View {
                 Section {
                     if model.profile.usesMacHighPerformance {
                         Button("Refresh picture", systemImage: "arrow.clockwise") { model.refreshHPPicture() }
-                        if !model.isObserving {
-                            scrollPicker.pickerStyle(.menu)
-                            Toggle("Accelerate fast swipes", isOn: $accelerateScroll)
+                    }
+                    if !model.isObserving {
+                        Menu("Controls") {
+                            GestureControls().pickerStyle(.menu)
+                            Divider()
+                            GestureControls.scope
                         }
                     }
                     Toggle("Connection info", isOn: Binding(

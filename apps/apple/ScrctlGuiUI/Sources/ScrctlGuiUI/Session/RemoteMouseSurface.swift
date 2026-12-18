@@ -194,6 +194,8 @@ final class RemoteMouseInput {
     private var held: [Int: PointerButton] = [:]
     private var lastPosition = CGPoint.zero
     private var wheelRemainder = CGSize.zero
+    private var wheelMotion = GestureMotion()
+    private var pointerMotion = GestureMotion(pointer: true)
 
     private var remainder = CGPoint.zero
     private var releaseMonitor: Any?
@@ -244,8 +246,10 @@ final class RemoteMouseInput {
 
     func delta(_ dx: CGFloat, _ dy: CGFloat) {
         guard model.usesRelativeMouse, model.mouseCaptured else { return }
-        remainder.x += dx
-        remainder.y += dy
+        let gain = pointerMotion.gain(for: CGSize(width: dx, height: dy),
+                                      at: ProcessInfo.processInfo.systemUptime, began: false)
+        remainder.x += dx * gain
+        remainder.y += dy * gain
         let x = Int32(clamping: Int(remainder.x))
         let y = Int32(clamping: Int(remainder.y))
         guard x != 0 || y != 0 else { return }
@@ -297,6 +301,7 @@ final class RemoteMouseInput {
         if model.mouseCaptured {
             if !held.isEmpty { model.sendCapturedMotion(mask: 0) }
             held.removeAll()
+            pointerMotion = GestureMotion(pointer: true)
             remainder = .zero
             wheelRemainder = .zero
             _ = setSystemCapture(false)
@@ -325,9 +330,10 @@ final class RemoteMouseInput {
         if model.usesRelativeMouse && !model.mouseCaptured { return }
         if began { wheelRemainder = .zero }
         // Precise trackpad deltas are points. A conventional wheel supplies line units.
-        let unit: CGFloat = precise ? 24 : 1
-        wheelRemainder.width += delta.width / unit
-        wheelRemainder.height += delta.height / unit
+        let scale = precise
+            ? wheelMotion.gain(for: delta, at: ProcessInfo.processInfo.systemUptime, began: began) / 24 : 1
+        wheelRemainder.width += delta.width * scale
+        wheelRemainder.height += delta.height * scale
         let x = Int32(wheelRemainder.width)
         let y = Int32(wheelRemainder.height)
         guard x != 0 || y != 0 else { return }

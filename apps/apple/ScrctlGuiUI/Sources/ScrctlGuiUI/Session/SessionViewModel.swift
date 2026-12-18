@@ -260,7 +260,9 @@ public final class SessionViewModel {
     @ObservationIgnored private var connectionDeadlineTask: Task<Void, Never>?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
     @ObservationIgnored private var messageTask: Task<Void, Never>?
-    @ObservationIgnored private var dragAnchor: CGPoint?
+    @ObservationIgnored private var dragAnchor: CGPoint? {
+        didSet { if oldValue == nil { touchPointerMotion = GestureMotion(pointer: true) } }
+    }
     @ObservationIgnored private var recenterTask: Task<Void, Never>?
     @ObservationIgnored private var recenterStart: CGSize?
     @ObservationIgnored private var recenterProgress: CGFloat = 1
@@ -283,7 +285,8 @@ public final class SessionViewModel {
     @ObservationIgnored private var pathMonitorGeneration: UInt64 = 0
     @ObservationIgnored private var pathMonitorHasUpdate = false
     #endif
-    @ObservationIgnored private var hpScroll = HPScroll()
+    @ObservationIgnored private var touchPointerMotion = GestureMotion(pointer: true)
+    @ObservationIgnored private var touchScrollMotion = GestureMotion()
     @ObservationIgnored private var scrollRemainder = CGSize.zero
     @ObservationIgnored private var viewportDirty = false
     @ObservationIgnored private var viewportTask: Task<Void, Never>?
@@ -1306,9 +1309,11 @@ public final class SessionViewModel {
         }
         guard let rect = displayedImageRect(in: size) else { return }
         recenterTrackpad(in: size)
+        let delta = CGSize(width: point.x - anchor.x, height: point.y - anchor.y)
+        let gain = touchPointerMotion.gain(for: delta, at: ProcessInfo.processInfo.systemUptime, began: false)
         remoteCursor = CGPoint(
-            x: min(max(remoteCursor.x + (point.x - anchor.x) / rect.width, 0), 1),
-            y: min(max(remoteCursor.y + (point.y - anchor.y) / rect.height, 0), 1)
+            x: min(max(remoteCursor.x + delta.width * gain / rect.width, 0), 1),
+            y: min(max(remoteCursor.y + delta.height * gain / rect.height, 0), 1)
         )
         followTrackpadCursor(in: size)
         queuePointer([PointerEvent(action: .move, x: remoteCursor.x, y: remoteCursor.y)])
@@ -1469,15 +1474,17 @@ public final class SessionViewModel {
 
     /// Translates two-finger travel into wheel clicks. Callers pass natural
     /// deltas: dragging fingers down scrolls the remote content down.
-    public func scroll(by delta: CGSize, began: Bool = false) {
+    func scrollGesture(_ delta: CGSize, began: Bool) {
+        if began { scrollRemainder = .zero }
+        let gain = touchScrollMotion.gain(for: delta, at: ProcessInfo.processInfo.systemUptime, began: began)
+        scroll(by: CGSize(width: delta.width * gain, height: delta.height * gain))
+    }
+
+    public func scroll(by delta: CGSize) {
         guard state.isConnected, !isObserving,
               delta.width != 0 || delta.height != 0
         else { return }
-        var multiplier = touchScrollMultiplier
-        if profile.usesMacHighPerformance {
-            if began { scrollRemainder = .zero }
-            multiplier *= hpScroll.gain(for: delta, at: ProcessInfo.processInfo.systemUptime, began: began)
-        }
+        let multiplier = touchScrollMultiplier
         scrollRemainder.width += delta.width * multiplier
         scrollRemainder.height += delta.height * multiplier
         let stepsX = Int(scrollRemainder.width / Self.scrollStepPoints)

@@ -477,7 +477,7 @@ extension HighPerformancePlayer {
                 HPInputSurface(geometry: HPInputGeometry(target.size), send: send, onCreate: { [weak self] view in
                     self?.attach(view)
                     view.localIME = self?.localIME == true
-                    var scroll = HPScroll()
+                    var scroll = GestureMotion()
                     view.scrollGain = { delta, time, began in
                         scroll.gain(for: delta, at: time, began: began)
                     }

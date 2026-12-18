@@ -1,6 +1,38 @@
 import ScrctlGuiCore
 import SwiftUI
 
+struct GestureControls: View {
+    @AppStorage(GestureMotion.speedKey) private var scrollSpeed = "normal"
+    @AppStorage(GestureMotion.accelerationKey) private var accelerateScroll = true
+    @AppStorage(GestureMotion.pointerSpeedKey) private var pointerSpeed = "normal"
+    @AppStorage(GestureMotion.pointerAccelerationKey) private var acceleratePointer = false
+
+    private func speed(_ title: LocalizedStringKey, _ selection: Binding<String>) -> some View {
+        Picker(title, selection: selection) {
+            Text("Slow").tag("slow")
+            Text("Standard").tag("normal")
+            Text("Fast").tag("fast")
+        }
+    }
+
+    var body: some View {
+        Group {
+            speed("Pointer speed", $pointerSpeed)
+            Toggle("Pointer acceleration", isOn: $acceleratePointer)
+            speed("Two-finger scrolling", $scrollSpeed)
+            Toggle("Accelerate fast swipes", isOn: $accelerateScroll)
+        }
+    }
+
+    static var scope: Text {
+        #if os(macOS)
+        Text("Applies across sessions on this Mac. Pointer settings affect captured relative motion only.")
+        #else
+        Text("Applies across sessions on this device. Pointer settings affect trackpad movement only.")
+        #endif
+    }
+}
+
 /// Settings form shared by the macOS Settings scene and the iOS settings sheet.
 public struct SettingsView: View {
     @Environment(SettingsStore.self) private var settings
@@ -74,6 +106,14 @@ public struct SettingsView: View {
                 Text("Session Defaults")
             } footer: {
                 Text("Defaults apply to new connections. Existing connections keep their own settings.")
+            }
+
+            Section {
+                GestureControls()
+            } header: {
+                Text("Controls")
+            } footer: {
+                GestureControls.scope
             }
 
             Section {
