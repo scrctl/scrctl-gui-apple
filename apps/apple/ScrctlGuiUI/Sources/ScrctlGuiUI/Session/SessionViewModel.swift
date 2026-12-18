@@ -154,6 +154,7 @@ public final class SessionViewModel {
     public var showsChrome = true
     public var zoomEnabled: Bool { profile.controls.zoomEnabled ?? true }
     var hpLocalIME = false
+    var showsTraffic = false
 
     func toggleHPInput() {
         guard state.isConnected, !isObserving, let target = nativeCanvas as? any HPTextTarget else { return }
@@ -2525,7 +2526,6 @@ public final class SessionViewModel {
 }
 
 extension SessionViewModel {
-    var showsTraffic = false
     var trafficSession: (any RemoteSessionProtocol)? { session }
     var diagnosticsSession: (any RemoteSessionProtocol)? { profile.usesSpice || profile.usesMacHighPerformance ? nil : session }
 }
