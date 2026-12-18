@@ -156,6 +156,13 @@ public final class SessionViewModel {
     var hpLocalIME = false
     var showsTraffic = false
 
+    func refreshHPPicture() {
+        guard state.isConnected, profile.usesMacHighPerformance else { return }
+        if (nativeCanvas as? any HPPictureTarget)?.refreshPicture() != true {
+            showMessage(String(localized: "Could not request a fresh picture. Try again."))
+        }
+    }
+
     func toggleHPInput() {
         guard state.isConnected, !isObserving, let target = nativeCanvas as? any HPTextTarget else { return }
         clearStickyModifiers()
@@ -276,6 +283,7 @@ public final class SessionViewModel {
     @ObservationIgnored private var pathMonitorGeneration: UInt64 = 0
     @ObservationIgnored private var pathMonitorHasUpdate = false
     #endif
+    @ObservationIgnored private var hpScroll = HPScroll()
     @ObservationIgnored private var scrollRemainder = CGSize.zero
     @ObservationIgnored private var viewportDirty = false
     @ObservationIgnored private var viewportTask: Task<Void, Never>?
@@ -1461,11 +1469,15 @@ public final class SessionViewModel {
 
     /// Translates two-finger travel into wheel clicks. Callers pass natural
     /// deltas: dragging fingers down scrolls the remote content down.
-    public func scroll(by delta: CGSize) {
+    public func scroll(by delta: CGSize, began: Bool = false) {
         guard state.isConnected, !isObserving,
               delta.width != 0 || delta.height != 0
         else { return }
-        let multiplier = touchScrollMultiplier
+        var multiplier = touchScrollMultiplier
+        if profile.usesMacHighPerformance {
+            if began { scrollRemainder = .zero }
+            multiplier *= hpScroll.gain(for: delta, at: ProcessInfo.processInfo.systemUptime, began: began)
+        }
         scrollRemainder.width += delta.width * multiplier
         scrollRemainder.height += delta.height * multiplier
         let stepsX = Int(scrollRemainder.width / Self.scrollStepPoints)

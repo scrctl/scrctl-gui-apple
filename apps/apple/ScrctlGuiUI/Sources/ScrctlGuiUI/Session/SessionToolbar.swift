@@ -9,6 +9,17 @@ struct SessionToolbar: View {
     @State private var showingDisplaySettings = false
     #endif
 
+    @AppStorage(HPScroll.speedKey) private var scrollSpeed = "normal"
+    @AppStorage(HPScroll.accelerationKey) private var accelerateScroll = true
+
+    private var scrollPicker: some View {
+        Picker("Two-finger scrolling", selection: $scrollSpeed) {
+            Text("Slow").tag("slow")
+            Text("Standard").tag("normal")
+            Text("Fast").tag("fast")
+        }
+    }
+
     let model: SessionViewModel
     let orientation: FloatingBarOrientation
     let items: [SessionToolbarItem]
@@ -141,6 +152,15 @@ struct SessionToolbar: View {
                     onToggleFullscreen()
                 }
                 if model.state.isConnected {
+                    if model.profile.usesMacHighPerformance {
+                        displayRow("Refresh picture", icon: "arrow.clockwise") { model.refreshHPPicture() }
+                        if !model.isObserving {
+                            displayHeading("Two-finger scrolling")
+                            scrollPicker.pickerStyle(.segmented).labelsHidden().padding(.vertical, 4)
+                            displayRow("Accelerate fast swipes", selected: accelerateScroll) { accelerateScroll.toggle() }
+                            Divider().padding(.vertical, 6)
+                        }
+                    }
                     displayRow("Connection info", selected: model.showsTraffic) { model.showsTraffic.toggle() }
                 }
                 if model.diagnosticsSession != nil {
@@ -595,6 +615,13 @@ private struct SessionToolbarControl: View {
             }
             if model.state.isConnected {
                 Section {
+                    if model.profile.usesMacHighPerformance {
+                        Button("Refresh picture", systemImage: "arrow.clockwise") { model.refreshHPPicture() }
+                        if !model.isObserving {
+                            scrollPicker.pickerStyle(.menu)
+                            Toggle("Accelerate fast swipes", isOn: $accelerateScroll)
+                        }
+                    }
                     Toggle("Connection info", isOn: Binding(
                         get: { model.showsTraffic }, set: { model.showsTraffic = $0 }
                     ))

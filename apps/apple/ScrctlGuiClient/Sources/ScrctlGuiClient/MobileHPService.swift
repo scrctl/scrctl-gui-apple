@@ -61,7 +61,11 @@ private struct MobilePicture: @unchecked Sendable {
 }
 
 @MainActor
-private final class MobileHPSession: NativeCanvasSession, HPTextTarget {
+private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictureTarget {
+    func refreshPicture() -> Bool {
+        session?.submit(record: Data([4, 0, 0, 0, 0, 0, 0, 0])) == true
+    }
+
     var localIME = false
     func trafficBytes() async -> (UInt64, UInt64)? {
         guard let totals = session?.trafficTotals() else { return nil }

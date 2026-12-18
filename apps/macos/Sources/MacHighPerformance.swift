@@ -50,7 +50,11 @@ private typealias VideoSequence = HPVideoSequence<DecodedPicture>
 
 @MainActor
 @Observable
-private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTarget {
+private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTarget, HPPictureTarget {
+    func refreshPicture() -> Bool {
+        session?.submit(record: Data([4, 0, 0, 0, 0, 0, 0, 0])) == true
+    }
+
     var localIME = false {
         didSet { surface?.localIME = localIME }
     }
@@ -473,6 +477,10 @@ extension HighPerformancePlayer {
                 HPInputSurface(geometry: HPInputGeometry(target.size), send: send, onCreate: { [weak self] view in
                     self?.attach(view)
                     view.localIME = self?.localIME == true
+                    var scroll = HPScroll()
+                    view.scrollGain = { delta, time, began in
+                        scroll.gain(for: delta, at: time, began: began)
+                    }
                     view.commit = { [weak self] text in
                         if self?.pasteCommit(text) != true { NSSound.beep() }
                     }

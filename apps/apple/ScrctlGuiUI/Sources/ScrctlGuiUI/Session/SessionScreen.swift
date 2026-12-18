@@ -16,6 +16,11 @@ public protocol NativeCanvasSessionService: RemoteSessionService {
 }
 
 @MainActor
+public protocol HPPictureTarget: AnyObject {
+    func refreshPicture() -> Bool
+}
+
+@MainActor
 public protocol HPTextTarget: AnyObject {
     var localIME: Bool { get set }
     func pasteCommit(_ text: String) -> Bool
@@ -435,7 +440,7 @@ public struct SessionScreen: View {
                         model.showsChrome.toggle()
                     }
                 },
-                onScroll: { model.scroll(by: $0) },
+                onScroll: { model.scroll(by: $0, began: $1) },
                 onDragZoomed: {
                     model.panZoom(by: $0, in: proxy.size)
                     model.scheduleCurrentViewport()

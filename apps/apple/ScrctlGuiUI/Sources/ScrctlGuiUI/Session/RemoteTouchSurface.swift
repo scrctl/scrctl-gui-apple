@@ -15,7 +15,7 @@ struct RemoteTouchSurface: UIViewRepresentable {
     var onRightClick: (CGPoint) -> Void
     var onMiddleClick: () -> Void
     var onToggleChrome: () -> Void
-    var onScroll: (CGSize) -> Void
+    var onScroll: (CGSize, Bool) -> Void
     var onDragZoomed: (CGSize) -> Void
     var isZoomed: () -> Bool
     var isCenteredTrackpad: () -> Bool
@@ -169,10 +169,13 @@ final class TouchGestureView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    private var firstScroll = true
+
     @objc private func handleTwoPan(_ gesture: UIPanGestureRecognizer) {
         let translation = gesture.translation(in: self)
         switch gesture.state {
         case .began:
+            firstScroll = true
             twoPanTranslation = .zero
         case .changed:
             guard !pinchActive, !pressActive else {
@@ -187,7 +190,8 @@ final class TouchGestureView: UIView, UIGestureRecognizerDelegate {
             if handlers?.isZoomed() == true {
                 handlers?.onDragZoomed(delta)
             } else {
-                handlers?.onScroll(CGSize(width: -delta.width, height: -delta.height))
+                handlers?.onScroll(CGSize(width: -delta.width, height: -delta.height), firstScroll)
+                firstScroll = false
             }
         case .ended, .cancelled, .failed:
             twoPanTranslation = .zero
@@ -202,7 +206,7 @@ final class TouchGestureView: UIView, UIGestureRecognizerDelegate {
             guard !pressActive else { return }
             switch gesture.mode {
             case .scroll:
-                handlers?.onScroll(CGSize(width: -gesture.delta.x, height: -gesture.delta.y))
+                handlers?.onScroll(CGSize(width: -gesture.delta.x, height: -gesture.delta.y), gesture.state == .began)
             case .pinch:
                 if gesture.state == .began {
                     handlers?.onPinchBegan(gesture.startCenter)

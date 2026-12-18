@@ -168,6 +168,7 @@ struct HPInputSurface: NSViewRepresentable {
         private var mask: UInt8 { held.values.reduce(0, |) }
         private var keys = Set<UInt16>()
         var idle: Bool { held.isEmpty && keys.isEmpty }
+        var scrollGain: ((CGSize, TimeInterval, Bool) -> CGFloat)?
         private var wheel = CGPoint.zero
         private var tracking: NSTrackingArea?
 
@@ -256,9 +257,11 @@ struct HPInputSurface: NSViewRepresentable {
         override func scrollWheel(with event: NSEvent) {
             guard let point = position(event) else { return }
             if event.phase.contains(.began) { wheel = .zero }
-            let unit: CGFloat = event.hasPreciseScrollingDeltas ? 24 : 1
-            wheel.x -= event.scrollingDeltaX / unit
-            wheel.y -= event.scrollingDeltaY / unit
+            let delta = CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY)
+            let gain = event.hasPreciseScrollingDeltas
+                ? (scrollGain?(delta, event.timestamp, event.phase.contains(.began)) ?? 1) / 24 : 1
+            wheel.x -= delta.width * gain
+            wheel.y -= delta.height * gain
             let dx = Int(wheel.x), dy = Int(wheel.y)
             wheel.x -= CGFloat(dx)
             wheel.y -= CGFloat(dy)

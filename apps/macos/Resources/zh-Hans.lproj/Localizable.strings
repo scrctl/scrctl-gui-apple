@@ -18,7 +18,7 @@
 "Disconnect" = "断开连接";
 "Reconnect" = "重新连接";
 "Delete" = "删除";
-"Duplicate" = "复制";
+"Duplicate" = "克隆连接";
 "Edit" = "编辑";
 "Import" = "导入";
 "Download" = "下载";
@@ -765,3 +765,9 @@
 
 "Connection info" = "连接信息";
 "XDB local service" = "XDB 本地服务";
+"Slow" = "慢速";
+"Fast" = "快速";
+"Two-finger scrolling" = "双指滚动";
+"Accelerate fast swipes" = "快滑加速";
+"Refresh picture" = "刷新画面";
+"Could not request a fresh picture. Try again." = "无法请求刷新画面，请重试。";
