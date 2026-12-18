@@ -64,6 +64,18 @@ private enum InputCheck {
         surface.geometry = HPInputGeometry("4k")
         var records: [Data] = []
         surface.send = { records.append($0) }
+        var commits: [String] = []
+        surface.commit = { commits.append($0) }
+        let none = NSRange(location: NSNotFound, length: 0)
+        surface.insertText("remote", replacementRange: none)
+        surface.localIME = true
+        surface.setMarkedText("nihao", selectedRange: NSRange(location: 5, length: 0), replacementRange: none)
+        precondition(surface.hasMarkedText() && commits.isEmpty && records.isEmpty)
+        surface.insertText(NSAttributedString(string: "你好🍎"), replacementRange: none)
+        precondition(!surface.hasMarkedText() && commits == ["你好🍎"] && records.isEmpty)
+        surface.setMarkedText("pending", selectedRange: none, replacementRange: none)
+        surface.localIME = false
+        precondition(!surface.hasMarkedText() && commits.count == 1 && records.isEmpty)
         func mouse(_ type: NSEvent.EventType, _ x: Int, _ y: Int) -> NSEvent {
             NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: y), modifierFlags: [],
                                timestamp: 0, windowNumber: window.windowNumber, context: nil,
