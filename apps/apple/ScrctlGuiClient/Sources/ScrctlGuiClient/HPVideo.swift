@@ -48,6 +48,10 @@ public func consumeHPVideo(_ session: HpSession, size mode: String, feedback: @e
             bytes = packet
         }
         let decoded = try? decoder.decode(authenticatedRTP: bytes)
+        if let order = decoder.decodedAnchorOrder {
+            // Best effort: do not disconnect a busy session for a missed ACK.
+            _ = session.submit(record: Data([7, 0, 0, 0, 0, 0, UInt8(order >> 8), UInt8(truncatingIfNeeded: order)]))
+        }
         if let request = decoder.pictureLossRequest() { feedback(request) }
         // The decoder may also return the previous desktop on a strip
         // boundary. Never treat that stale image as a recovery.

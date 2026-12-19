@@ -114,8 +114,12 @@ public final class HEVCRTPDecoder {
     /// Unknown until a valid format creates a VideoToolbox session.
     public var hardwareAccelerated: Bool? { decoder?.hardwareAccelerated }
 
+    /// Valid only for the current call, after a base strip decoded successfully.
+    public private(set) var decodedAnchorOrder: UInt16?
+
     /// Returns one decoded frame at most. Incomplete access units are discarded.
     public func decode(authenticatedRTP datagram: Data) throws -> CVPixelBuffer? {
+        decodedAnchorOrder = nil
         guard trace != nil else { return try decodePacket(datagram) }
         let wasReady = !awaitingDesktop
         defer {
@@ -158,6 +162,7 @@ public final class HEVCRTPDecoder {
                     discardDesktop()
                     return previous
                 }
+                if lane == 0 { decodedAnchorOrder = Self.stripOrder(bytes) }
                 stripImages[Int(lane)] = image
                 dirty = true
                 return lane == 3 ? (flushDesktop() ?? previous) : previous
