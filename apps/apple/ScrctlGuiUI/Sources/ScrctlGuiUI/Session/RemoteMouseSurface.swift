@@ -95,6 +95,7 @@ final class RemoteMouseView: NSView {
         }
     }
 
+    private var flagsMonitor: Any?
     private var tracking: NSTrackingArea?
     private static let invisibleCursor = NSCursor(image: NSImage(size: NSSize(width: 1, height: 1)), hotSpot: .zero)
 
@@ -115,13 +116,26 @@ final class RemoteMouseView: NSView {
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let flagsMonitor {
+            NSEvent.removeMonitor(flagsMonitor)
+            self.flagsMonitor = nil
+        }
         if let window {
+            model?.setPhysicalModifiers([])
             NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
             NotificationCenter.default.removeObserver(self, name: NSApplication.didResignActiveNotification, object: nil)
             model?.mouseInput.cancel()
         }
         super.viewWillMove(toWindow: newWindow)
         if let newWindow {
+            flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+                MainActor.assumeIsolated {
+                    if let self, self.window?.isKeyWindow == true, self.window?.attachedSheet == nil {
+                        self.updateModifiers(event.modifierFlags)
+                    }
+                }
+                return event
+            }
             NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey),
                 name: NSWindow.didResignKeyNotification, object: newWindow)
             NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey),
@@ -129,7 +143,19 @@ final class RemoteMouseView: NSView {
         }
     }
 
-    @objc private func windowResignedKey() { model?.mouseInput.cancel() }
+    @objc private func windowResignedKey() {
+        model?.mouseInput.cancel()
+        model?.clearStickyModifiers()
+    }
+
+    private func updateModifiers(_ flags: NSEvent.ModifierFlags) {
+        var keys: RemoteModifiers = []
+        if flags.contains(.control) { keys.insert(.control) }
+        if flags.contains(.option) { keys.insert(.option) }
+        if flags.contains(.command) { keys.insert(.command) }
+        if flags.contains(.shift) { keys.insert(.shift) }
+        model?.setPhysicalModifiers(keys)
+    }
 
     private func position(_ event: NSEvent) -> CGPoint {
         convert(event.locationInWindow, from: nil)
@@ -143,7 +169,8 @@ final class RemoteMouseView: NSView {
             model.mouseInput.capture()
             return
         }
-        model?.mouseInput.down(event.buttonNumber, control: event.modifierFlags.contains(.control),
+        updateModifiers(event.modifierFlags)
+        model?.mouseInput.down(event.buttonNumber, control: false,
                                at: position(event), size: bounds.size)
     }
 
@@ -179,6 +206,7 @@ final class RemoteMouseView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        updateModifiers(event.modifierFlags)
         // AppKit reports content movement; the transport takes wheel steps (positive = down/right).
         model?.mouseInput.scroll(at: position(event), size: bounds.size, precise: event.hasPreciseScrollingDeltas,
                                  delta: CGSize(width: -event.scrollingDeltaX, height: -event.scrollingDeltaY),

@@ -462,6 +462,7 @@ public protocol RemoteSessionProtocol: Sendable {
     /// Sends wheel clicks at a normalized remote position. Positive Y scrolls
     /// the remote content down; positive X scrolls it right.
     func sendScroll(at point: CGPoint, stepsX: Int32, stepsY: Int32) async
+    func sendModifier(_ modifier: RemoteModifiers, down: Bool) async
     func sendKey(_ event: RemoteKeyEvent) async
     func sendTyping(_ batch: RemoteTypingBatch) async
     func sendClipboard(_ text: String, automatic: Bool) async throws
@@ -498,6 +499,7 @@ public protocol RemoteSessionProtocol: Sendable {
 }
 
 public extension RemoteSessionProtocol {
+    func sendModifier(_ modifier: RemoteModifiers, down: Bool) async {}
     func setSpiceAudio(_ enabled: Bool) async throws { throw RemoteTransferError.unsupported }
     func sendSpiceFile(_ file: URL) async throws { throw RemoteTransferError.unsupported }
     func requestSpiceMouseMode(absolute: Bool) async {}

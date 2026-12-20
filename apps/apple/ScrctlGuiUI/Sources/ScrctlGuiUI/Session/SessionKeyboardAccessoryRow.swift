@@ -25,6 +25,7 @@ struct SessionKeyboardAccessoryRow: View {
 
                     modifierKey("⌃", label: "Control", modifier: .control)
                     modifierKey("⌥", label: "Option", modifier: .option)
+                    modifierKey("⇧", label: "Shift", modifier: .shift)
                     modifierKey("⌘", label: "Command", modifier: .command)
 
                     Divider()
@@ -83,15 +84,7 @@ struct SessionKeyboardAccessoryRow: View {
         label: String,
         modifier: RemoteModifiers
     ) -> some View {
-        Toggle(isOn: Binding(
-            get: { model.keyboardModifiers.contains(modifier) },
-            set: { _ in model.toggleStickyModifier(modifier) }
-        )) {
-            Text(symbol)
-                .frame(minWidth: 24, minHeight: 26)
-        }
-        .toggleStyle(.button)
-        .accessibilityLabel(NSLocalizedString(label, comment: "Keyboard key"))
+        ModifierCap(model: model, symbol: symbol, label: label, key: modifier)
     }
 
     private func keycap(title: String, label: String, action: @escaping () -> Void) -> some View {
@@ -119,5 +112,55 @@ struct SessionKeyboardAccessoryRow: View {
         }
         .buttonStyle(.bordered)
         .accessibilityLabel(NSLocalizedString(label, comment: "Keyboard key"))
+    }
+}
+
+private struct ModifierCap: View {
+    let model: SessionViewModel
+    let symbol: String
+    let label: String
+    let key: RemoteModifiers
+    @State private var started: TimeInterval?
+    @GestureState private var touching = false
+
+    var body: some View {
+        let locked = model.lockedModifiers.contains(key)
+        let selected = model.keyboardModifiers.contains(key)
+        Text(symbol)
+            .frame(minWidth: 32, minHeight: 32)
+            .foregroundStyle(selected ? Color.white : Color.primary)
+            .background(selected ? Color.accentColor : Color.secondary.opacity(0.13),
+                        in: RoundedRectangle(cornerRadius: 7))
+            .overlay(alignment: .topTrailing) {
+                if locked { Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(.white) }
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(DragGesture(minimumDistance: 0)
+                .updating($touching) { _, active, _ in active = true }
+                .onChanged { _ in
+                    guard started == nil else { return }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    started = now
+                    model.beginModifier(key, at: now)
+                }
+                .onEnded { value in
+                    guard let started else { return }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    let tap = now - started < 0.5 && abs(value.translation.width) < 12 && abs(value.translation.height) < 12
+                    model.endModifier(key, at: now, tap: tap)
+                    self.started = nil
+                })
+            .onChange(of: touching) { if !touching { cancel() } }
+            .onDisappear { cancel() }
+            .accessibilityLabel(NSLocalizedString(label, comment: "Keyboard key"))
+            .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+            .accessibilityValue(locked ? Text("Locked") : Text(""))
+            .accessibilityAction { model.toggleStickyModifier(key) }
+    }
+
+    private func cancel() {
+        guard started != nil else { return }
+        started = nil
+        model.endModifier(key, at: ProcessInfo.processInfo.systemUptime, tap: false)
     }
 }

@@ -22,6 +22,17 @@ final class KeyboardTypingTransportTests: XCTestCase {
         XCTAssertEqual(input.buttons, 0)
     }
 
+    func testHPMouseBetweenModifierEdges() {
+        var input = MobileHPInput(width: 1920, height: 1080)
+        for (flag, code): (RemoteModifiers, UInt8) in [(.control,59), (.shift,56), (.command,55), (.option,58)] {
+            XCTAssertEqual(MobileHPInput.modifier(flag, down: true), Data([2,1,0,code,0,0,0,0]))
+            XCTAssertEqual(input.pointer(.init(action: .down, x: 0, y: 0))?[1], 1)
+            XCTAssertEqual(input.pointer(.init(action: .up, x: 0, y: 0))?[1], 0)
+            XCTAssertEqual(MobileHPInput.modifier(flag, down: false), Data([2,0,0,code,0,0,0,0]))
+        }
+        XCTAssertEqual(MobileHPInput.key(.init(key: .text("A")), held: .shift).count, 2)
+    }
+
     func testMobileHPKeyChordsAndUnsupportedCommits() {
         let chord = MobileHPInput.key(.init(key: .text("A"), modifiers: .command))
         XCTAssertEqual(chord.map { $0[3] }, [56,55,0,0,55,56])
@@ -43,6 +54,10 @@ final class KeyboardTypingTransportTests: XCTestCase {
                     withUnsafeBytes(of: symbol.bigEndian) { expected.append(contentsOf: $0) }
                     XCTAssertEqual(try peer.read(8), expected)
                 }
+                try key(0xffe3, down: true)
+                XCTAssertEqual(try peer.read(6), Data([5, 1, 0, 0, 0, 0]))
+                XCTAssertEqual(try peer.read(6), Data([5, 0, 0, 0, 0, 0]))
+                try key(0xffe3, down: false)
                 for symbol: UInt32 in [0x61, 0x41, 0x21, 0xff0d, 0xff09, 0x01004e2d, 0x0101f642] {
                     let shift = symbol == 0x41 || symbol == 0x21
                     if shift { try key(0xffe1, down: true) }
@@ -65,6 +80,10 @@ final class KeyboardTypingTransportTests: XCTestCase {
             isCurrent: { true },
             finish: { success in signal.yield(success); signal.finish() }
         )
+        await client.sendModifier(.control, down: true)
+        await client.sendPointer(.init(action: .down, x: 0, y: 0))
+        await client.sendPointer(.init(action: .up, x: 0, y: 0))
+        await client.sendModifier(.control, down: false)
         await client.sendTyping(batch)
         await client.sendKey(RemoteKeyEvent(key: .escape))
         let timeout = Task {

@@ -16,6 +16,7 @@ struct RemoteTouchSurface: UIViewRepresentable {
     var onMiddleClick: () -> Void
     var onToggleChrome: () -> Void
     var onScroll: (CGSize, Bool) -> Void
+    var onScrollEnded: () -> Void
     var onDragZoomed: (CGSize) -> Void
     var isZoomed: () -> Bool
     var isCenteredTrackpad: () -> Bool
@@ -194,6 +195,7 @@ final class TouchGestureView: UIView, UIGestureRecognizerDelegate {
                 firstScroll = false
             }
         case .ended, .cancelled, .failed:
+            handlers?.onScrollEnded()
             twoPanTranslation = .zero
         default:
             break
@@ -215,7 +217,8 @@ final class TouchGestureView: UIView, UIGestureRecognizerDelegate {
             case nil:
                 break
             }
-        case .ended, .cancelled:
+        case .ended, .cancelled, .failed:
+            handlers?.onScrollEnded()
             if gesture.mode == .pinch {
                 handlers?.onPinchEnded()
             }

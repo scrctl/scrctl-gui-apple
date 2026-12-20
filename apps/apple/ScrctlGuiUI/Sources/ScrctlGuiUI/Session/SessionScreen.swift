@@ -442,6 +442,7 @@ public struct SessionScreen: View {
                     }
                 },
                 onScroll: { model.scrollGesture($0, began: $1) },
+                onScrollEnded: { model.endScrollGesture() },
                 onDragZoomed: {
                     model.panZoom(by: $0, in: proxy.size)
                     model.scheduleCurrentViewport()

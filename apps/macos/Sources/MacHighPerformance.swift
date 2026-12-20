@@ -568,6 +568,12 @@ extension HighPerformancePlayer {
 
     // Commands exposed by RemoteCommandMenu for macOS. Physical typing comes
     // from HPInputSurface, including modifier releases and key repeat.
+    func sendModifier(_ modifier: RemoteModifiers, down: Bool) async {
+        guard foregroundControl else { return }
+        let codes: [RemoteModifiers: UInt16] = [.control: 59, .option: 58, .shift: 56, .command: 55]
+        if let code = codes[modifier] { send(HPInputRecord.key(code, down: down)) }
+    }
+
     func sendKey(_ event: RemoteKeyEvent) async {
         guard foregroundControl else { return }
         let code: UInt16

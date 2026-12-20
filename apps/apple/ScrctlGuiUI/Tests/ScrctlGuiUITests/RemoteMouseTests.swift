@@ -7,6 +7,7 @@ private actor InputRecorder: RemoteSessionProtocol, RemoteSessionService {
     enum Event: Equatable {
         case pointer(PointerAction, PointerButton, CGPoint)
         case scroll(CGPoint, Int32, Int32)
+        case modifier(RemoteModifiers, Bool)
         case key(RemoteKey, RemoteModifiers)
         case observe(Bool)
         case mode(Bool)
@@ -34,6 +35,7 @@ private actor InputRecorder: RemoteSessionProtocol, RemoteSessionService {
         recorded.append(.pointer(event.action, event.button, CGPoint(x: event.x, y: event.y)))
     }
     func sendScroll(at point: CGPoint, stepsX: Int32, stepsY: Int32) { recorded.append(.scroll(point, stepsX, stepsY)) }
+    func sendModifier(_ modifier: RemoteModifiers, down: Bool) async { recorded.append(.modifier(modifier, down)) }
     func sendKey(_ event: RemoteKeyEvent) { recorded.append(.key(event.key, event.modifiers)) }
     func setObserveMode(_ observing: Bool) { recorded.append(.observe(observing)) }
     func setClipboardSharing(_ enabled: Bool) async {}
@@ -133,7 +135,8 @@ final class RemoteMouseTests: XCTestCase {
         XCTAssertTrue(model.keyboardModifiers.isEmpty)
         model.type("b")
 
-        await verify([.key(.text("a"), [.command, .shift]),
+        await verify([.modifier(.command, true), .modifier(.shift, true), .key(.text("a"), []),
+                      .modifier(.command, false), .modifier(.shift, false),
                       .key(.text("你😀"), []), .key(.text("b"), [])],
                      model: model, recorder: recorder)
     }
@@ -248,8 +251,58 @@ final class RemoteMouseTests: XCTestCase {
         model.toggleStickyModifier(.option)
         model.sendCommand(cmd)
         await verify([.pointer(.down, .right, target), .pointer(.move, .right, target), .pointer(.move, .right, target),
-                      .pointer(.up, .right, target), .observe(true), .observe(false), .key(.arrowUp, .control)],
+                      .pointer(.up, .right, target), .observe(true), .observe(false), .modifier(.option, true), .modifier(.option, false), .key(.arrowUp, .control)],
                      model: model, recorder: recorder)
+    }
+
+    func testRealModifiersSurroundPointerAndSurviveLockedClicks() async throws {
+        let (model, recorder) = try await connected()
+        model.setScaling(.stretch)
+        let p = CGPoint(x: 50, y: 50)
+        let target = CGPoint(x: 0.5, y: 0.5)
+        model.toggleStickyModifier(.control)
+        model.mouseInput.down(0, control: false, at: p, size: size)
+        model.mouseInput.up(0, at: p, size: size)
+        XCTAssertTrue(model.keyboardModifiers.isEmpty)
+        model.toggleStickyModifier(.shift)
+        model.toggleStickyModifier(.shift)
+        model.sendKey(.tab)
+        XCTAssertTrue(model.lockedModifiers.contains(.shift))
+        model.toggleObserveMode()
+        await verify([.modifier(.control, true), .pointer(.down, .left, target),
+                      .pointer(.up, .left, target), .modifier(.control, false),
+                      .modifier(.shift, true), .key(.tab, []), .modifier(.shift, false),
+                      .observe(true)], model: model, recorder: recorder)
+    }
+
+    func testPressLiftAndSceneRelease() async throws {
+        let (model, recorder) = try await connected()
+        model.beginModifier(.option, at: 1)
+        model.sendKey(.tab)
+        XCTAssertTrue(model.keyboardModifiers.contains(.option))
+        model.endModifier(.option, at: 1.1, tap: true)
+        XCTAssertTrue(model.keyboardModifiers.isEmpty)
+        model.beginModifier(.command, at: 2)
+        model.handleScenePhase(.inactive)
+        model.endModifier(.command, at: 3, tap: false)
+        await verify([.modifier(.option, true), .key(.tab, []), .modifier(.option, false),
+                      .modifier(.command, true), .modifier(.command, false)], model: model, recorder: recorder)
+    }
+
+    func testWheelConsumesOnlyAtGestureEnd() async throws {
+        let (model, recorder) = try await connected()
+        model.toggleStickyModifier(.control)
+        model.scroll(by: CGSize(width: 0, height: 120))
+        model.scroll(by: CGSize(width: 0, height: 120))
+        XCTAssertTrue(model.keyboardModifiers.contains(.control))
+        model.endScrollGesture()
+        XCTAssertTrue(model.keyboardModifiers.isEmpty)
+        model.stop()
+        for await _ in recorder.disconnected {}
+        let events = await recorder.recorded
+        XCTAssertEqual(events.first, .modifier(.control, true))
+        XCTAssertEqual(events.last, .modifier(.control, false))
+        XCTAssertEqual(events.count, 4)
     }
 
     func testDiscreteAndPreciseWheelAtEventPosition() async throws {

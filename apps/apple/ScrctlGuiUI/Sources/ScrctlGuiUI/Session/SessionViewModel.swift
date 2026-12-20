@@ -174,8 +174,17 @@ public final class SessionViewModel {
         }
     }
 
-    public var isKeyboardActive = false
+    public var isKeyboardActive = false {
+        didSet { if !isKeyboardActive { clearStickyModifiers() } }
+    }
     public var keyboardModifiers: RemoteModifiers = []
+    private(set) var lockedModifiers: RemoteModifiers = []
+    private var pressedModifiers: RemoteModifiers = []
+    private var usedWhilePressed: RemoteModifiers = []
+    private var physicalModifiers: RemoteModifiers = []
+    private var sentModifiers: RemoteModifiers = []
+    private var lastModifierTap: [RemoteModifiers: TimeInterval] = [:]
+    private var didScrollWithModifier = false
 
     public private(set) var clipboardMessage: String?
     public private(set) var failureMessage: String?
@@ -491,6 +500,8 @@ public final class SessionViewModel {
             }
         }
         if !sceneIsActive {
+            releasePointerInput()
+            clearStickyModifiers()
             cancelClipboardFetch()
             cancelKeyboardTyping()
         }
@@ -787,6 +798,7 @@ public final class SessionViewModel {
         canUseSpiceAbsolute = false
         canUseSpiceRelative = false
         #endif
+        clearStickyModifiers()
         inputQueue?.close()
         inputQueue = nil
         resetClipboard()
@@ -1481,6 +1493,11 @@ public final class SessionViewModel {
         scroll(by: CGSize(width: delta.width * gain, height: delta.height * gain))
     }
 
+    func endScrollGesture() {
+        if didScrollWithModifier { consumeModifiers() }
+        didScrollWithModifier = false
+    }
+
     public func scroll(by delta: CGSize) {
         guard state.isConnected, !isObserving,
               delta.width != 0 || delta.height != 0
@@ -1494,6 +1511,7 @@ public final class SessionViewModel {
         scrollRemainder.width -= CGFloat(stepsX) * Self.scrollStepPoints
         scrollRemainder.height -= CGFloat(stepsY) * Self.scrollStepPoints
         inputQueue?.events.yield(.scroll(remoteCursor, Int32(stepsX), Int32(stepsY)))
+        if !keyboardModifiers.isEmpty { didScrollWithModifier = true }
         verifyAfterInput()
     }
 
@@ -1748,7 +1766,10 @@ public final class SessionViewModel {
     }
 
     private func queuePointer(_ events: [PointerEvent]) {
-        for event in events { inputQueue?.events.yield(.pointer(event)) }
+        for event in events {
+            inputQueue?.events.yield(.pointer(event))
+            if event.action == .up { consumeModifiers() }
+        }
         if !events.isEmpty { verifyAfterInput() }
     }
 
@@ -1756,6 +1777,7 @@ public final class SessionViewModel {
     func sendMousePointer(_ action: PointerAction, button: PointerButton, to point: CGPoint) {
         remoteCursor = point
         inputQueue?.events.yield(.pointer(PointerEvent(action: action, button: button, x: point.x, y: point.y)))
+        if action == .up { consumeModifiers() }
     }
 
     func sendMouseScroll(at point: CGPoint, x: Int32, y: Int32) {
@@ -1900,28 +1922,82 @@ public final class SessionViewModel {
         guard typingPreview == nil, state.isConnected, !isObserving else { return }
         if case .text(let text) = key, !acceptsKeyboardText(text) { return }
         verifyAfterInput()
-        let modifiers = keyboardModifiers.union(extraModifiers)
-        keyboardModifiers = []
+        let modifiers = keyboardModifiers.union(extraModifiers).subtracting(sentModifiers)
         inputQueue?.events.yield(.key(RemoteKeyEvent(key: key, modifiers: modifiers)))
+        consumeModifiers()
     }
 
     /// A menu command has an exact chord, independent of the accessory row's sticky modifiers.
     func sendCommand(_ command: RemoteDesktopCommand) {
         guard state.isConnected, !isObserving else { return }
         verifyAfterInput()
+        clearStickyModifiers()
         inputQueue?.events.yield(.key(command.event))
     }
 
-    public func toggleStickyModifier(_ modifier: RemoteModifiers) {
-        if keyboardModifiers.contains(modifier) {
-            keyboardModifiers.remove(modifier)
-        } else {
-            keyboardModifiers.insert(modifier)
+    private func syncModifiers() {
+        let desired = keyboardModifiers.union(physicalModifiers)
+        guard desired != sentModifiers else { return }
+        let keys: [RemoteModifiers] = [.control, .option, .shift, .command]
+        for key in keys.reversed() where sentModifiers.contains(key) && !desired.contains(key) {
+            inputQueue?.events.yield(.modifier(key, false))
         }
+        for key in keys where desired.contains(key) && !sentModifiers.contains(key) {
+            inputQueue?.events.yield(.modifier(key, true))
+        }
+        sentModifiers = desired
+    }
+
+    func setPhysicalModifiers(_ flags: RemoteModifiers) {
+        physicalModifiers = state.isConnected && !isObserving && sceneIsActive ? flags : []
+        syncModifiers()
+    }
+
+    func beginModifier(_ key: RemoteModifiers, at now: TimeInterval) {
+        guard state.isConnected, !isObserving, sceneIsActive, typingPreview == nil else { return }
+        let last = lastModifierTap.removeValue(forKey: key)
+        if keyboardModifiers.contains(key) {
+            if let last, now - last <= 0.3 { lockedModifiers.insert(key) }
+            else {
+                keyboardModifiers.remove(key)
+                lockedModifiers.remove(key)
+            }
+        } else {
+            pressedModifiers.insert(key)
+            keyboardModifiers.insert(key)
+        }
+        syncModifiers()
+    }
+
+    func endModifier(_ key: RemoteModifiers, at now: TimeInterval, tap: Bool) {
+        guard pressedModifiers.remove(key) != nil else { return }
+        if usedWhilePressed.remove(key) == nil && tap { lastModifierTap[key] = now }
+        else { keyboardModifiers.remove(key); syncModifiers() }
+    }
+
+    public func toggleStickyModifier(_ modifier: RemoteModifiers) {
+        let now = ProcessInfo.processInfo.systemUptime
+        beginModifier(modifier, at: now)
+        endModifier(modifier, at: now, tap: true)
+    }
+
+    private func consumeModifiers() {
+        guard !keyboardModifiers.isEmpty else { return }
+        usedWhilePressed.formUnion(pressedModifiers)
+        keyboardModifiers.formIntersection(lockedModifiers.union(pressedModifiers))
+        lastModifierTap.removeAll()
+        syncModifiers()
     }
 
     public func clearStickyModifiers() {
         keyboardModifiers = []
+        pressedModifiers = []
+        usedWhilePressed = []
+        lockedModifiers = []
+        physicalModifiers = []
+        lastModifierTap.removeAll()
+        didScrollWithModifier = false
+        syncModifiers()
     }
 
     public func setKeyboardActive(_ active: Bool) {

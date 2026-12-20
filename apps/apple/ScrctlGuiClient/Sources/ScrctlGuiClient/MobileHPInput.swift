@@ -29,7 +29,14 @@ struct MobileHPInput {
         29,18,19,20,21,23,22,26,28,25,49,27,24,33,30,42,41,39,43,47,44,50,
     ]
 
-    static func key(_ event: RemoteKeyEvent) -> [Data] {
+    static let flags: [(RemoteModifiers, UInt8)] = [(.control,59), (.option,58), (.shift,56), (.command,55)]
+
+    static func modifier(_ flag: RemoteModifiers, down: Bool) -> Data? {
+        guard let code = flags.first(where: { $0.0 == flag })?.1 else { return nil }
+        return Data([2, down ? 1 : 0, 0, code, 0, 0, 0, 0])
+    }
+
+    static func key(_ event: RemoteKeyEvent, held: RemoteModifiers = []) -> [Data] {
         let modifiers = event.modifiers
         let code: UInt8
         switch event.key {
@@ -39,7 +46,7 @@ struct MobileHPInput {
                 if character == "\n" || character == "\r" || character == "\r\n" { return chord(36, modifiers) }
                 if character == "\t" { return chord(48, modifiers) }
                 if let index = plain.firstIndex(of: character) { return chord(keys[index], modifiers) }
-                if let index = shifted.firstIndex(of: character) { return chord(keys[index], modifiers.union(.shift)) }
+                if let index = shifted.firstIndex(of: character) { return chord(keys[index], modifiers.union(.shift).subtracting(held)) }
                 return []
             }
         case .escape: code = 53
@@ -65,7 +72,6 @@ struct MobileHPInput {
     }
 
     private static func chord(_ code: UInt8, _ mods: RemoteModifiers) -> [Data] {
-        let flags: [(RemoteModifiers, UInt8)] = [(.control,59), (.option,58), (.shift,56), (.command,55)]
         let held = flags.compactMap { mods.contains($0.0) ? $0.1 : nil } + [code]
         return held.map { Data([2,1,0,$0,0,0,0,0]) } + held.reversed().map { Data([2,0,0,$0,0,0,0,0]) }
     }

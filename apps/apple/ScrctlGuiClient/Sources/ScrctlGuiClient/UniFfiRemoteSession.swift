@@ -578,6 +578,13 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         }
     }
 
+    public func sendModifier(_ modifier: RemoteModifiers, down: Bool) async {
+        guard !down || !observing else { return }
+        for symbol in Keysym.modifiers(modifier) {
+            inputContinuation.yield(.key(down: down, keysym: symbol))
+        }
+    }
+
     public func sendKey(_ event: RemoteKeyEvent) async {
         guard !observing else { return }
         let modifiers = Keysym.modifiers(event.modifiers)

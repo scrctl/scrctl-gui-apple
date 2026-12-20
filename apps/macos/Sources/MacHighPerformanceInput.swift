@@ -70,9 +70,9 @@ struct HPInputGeometry {
 
 enum HPInputRecord {
     // Core accepts standard RFB masks and converts to Apple order once.
-    static func buttonMask(_ number: Int, control: Bool) -> UInt8? {
+    static func buttonMask(_ number: Int) -> UInt8? {
         switch number {
-        case 0: control ? 4 : 1
+        case 0: 1
         case 1: 4
         case 2: 2
         default: nil
@@ -227,7 +227,7 @@ struct HPInputSurface: NSViewRepresentable {
             guard let point = position(event) else { return }
             window?.makeFirstResponder(self)
             let number = button(event)
-            guard let bit = HPInputRecord.buttonMask(number, control: event.modifierFlags.contains(.control)) else { return }
+            guard let bit = HPInputRecord.buttonMask(number) else { return }
             held[number] = bit
             send?(HPInputRecord.pointer(point, mask: mask))
         }
@@ -286,9 +286,6 @@ struct HPInputSurface: NSViewRepresentable {
             if keys.remove(event.keyCode) != nil { send?(HPInputRecord.key(event.keyCode, down: false)) }
         }
         override func flagsChanged(with event: NSEvent) {
-            if localIME && [56, 60, 58, 61].contains(event.keyCode) &&
-                event.modifierFlags.intersection([.command, .control]).isEmpty &&
-                !keys.contains(event.keyCode) { return }
             let flag: NSEvent.ModifierFlags
             switch event.keyCode {
             case 54, 55: flag = .command

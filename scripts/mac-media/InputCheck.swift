@@ -93,13 +93,25 @@ private enum InputCheck {
         precondition(records.last == Data([1,4,7,128,4,56,0,0]))
         surface.rightMouseUp(with: mouse(.rightMouseUp, 480, 300))
         precondition(records.last == Data([1,0,7,128,4,56,0,0]))
-        precondition(HPInputRecord.buttonMask(2, control: false) == 2)
-        precondition(HPInputRecord.buttonMask(2, control: true) == 2)
-        precondition(HPInputRecord.buttonMask(3, control: false) == nil)
+        precondition(HPInputRecord.buttonMask(2) == 2)
+        precondition(HPInputRecord.buttonMask(3) == nil)
+        func flags(_ flags: NSEvent.ModifierFlags, _ code: UInt16) {
+            surface.flagsChanged(with: NSEvent.keyEvent(with: .flagsChanged, location: .zero,
+                modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!)
+            precondition(records.last == HPInputRecord.key(code, down: !flags.isEmpty))
+        }
+        surface.localIME = true
+        flags(.shift, 56)
+        flags([], 56)
+        flags(.option, 58)
+        flags([], 58)
+        surface.localIME = false
+        flags(.control, 59)
         surface.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: CGPoint(x: 480, y: 300),
             modifierFlags: [.control], timestamp: 0, windowNumber: window.windowNumber, context: nil,
             eventNumber: 0, clickCount: 1, pressure: 1)!)
-        precondition(records.last == Data([1,4,7,128,4,56,0,0]))
+        precondition(records.last == Data([1,1,7,128,4,56,0,0]))
         let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                    windowNumber: window.windowNumber, context: nil, characters: "a",
                                    charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!

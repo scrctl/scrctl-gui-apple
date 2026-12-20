@@ -268,8 +268,15 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         write(data)
     }
 
+    private var heldModifiers: RemoteModifiers = []
+
+    func sendModifier(_ modifier: RemoteModifiers, down: Bool) async {
+        if down { heldModifiers.insert(modifier) } else { heldModifiers.remove(modifier) }
+        write(MobileHPInput.modifier(modifier, down: down))
+    }
+
     func sendKey(_ event: RemoteKeyEvent) async {
-        for record in MobileHPInput.key(event) { write(record) }
+        for record in MobileHPInput.key(event, held: heldModifiers) { write(record) }
     }
 
     func sendClipboard(_ text: String, automatic: Bool) async throws {

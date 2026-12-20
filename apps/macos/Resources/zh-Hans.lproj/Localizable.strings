@@ -789,3 +789,4 @@
 "Show Password" = "显示密码";
 "Hide Password" = "隐藏密码";
 "The password will be saved for the selected protocol." = "密码将保存在当前所选协议下。";
+"Locked" = "已锁定";
