@@ -584,6 +584,8 @@ extension HighPerformancePlayer {
         case .arrowRight: code = 124
         case .tab: code = 48
         case .escape: code = 53
+        case .returnKey: code = 36
+        case .backspace: code = 51
         case .text(" "): code = 49
         case .text("q"): code = 12
         default: return
