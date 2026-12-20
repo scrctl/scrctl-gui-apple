@@ -627,7 +627,6 @@ public final class RemoteCanvasRenderer {
             measurePresentation(of: texture, visible: visible, meter: meter,
                                 command: commandBuffer, drawable: drawable)
         }
-        #endif
         if !asMirror, let id = presentationID {
             drawable.addPresentedHandler { [weak self] shown in
                 guard shown.presentedTime > 0 else { return }
@@ -639,6 +638,7 @@ public final class RemoteCanvasRenderer {
                 }
             }
         }
+        #endif
         if let directFrame {
             #if !targetEnvironment(simulator)
             if !asMirror, !recordedDirectPresentation {
