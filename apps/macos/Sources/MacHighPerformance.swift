@@ -570,32 +570,12 @@ extension HighPerformancePlayer {
     // from HPInputSurface, including modifier releases and key repeat.
     func sendModifier(_ modifier: RemoteModifiers, down: Bool) async {
         guard foregroundControl else { return }
-        let codes: [RemoteModifiers: UInt16] = [.control: 59, .option: 58, .shift: 56, .command: 55]
-        if let code = codes[modifier] { send(HPInputRecord.key(code, down: down)) }
+        if let record = MobileHPInput.modifier(modifier, down: down) { send(record) }
     }
 
     func sendKey(_ event: RemoteKeyEvent) async {
         guard foregroundControl else { return }
-        let code: UInt16
-        switch event.key {
-        case .arrowUp: code = 126
-        case .arrowDown: code = 125
-        case .arrowLeft: code = 123
-        case .arrowRight: code = 124
-        case .tab: code = 48
-        case .escape: code = 53
-        case .returnKey: code = 36
-        case .backspace: code = 51
-        case .text(" "): code = 49
-        case .text("q"): code = 12
-        default: return
-        }
-        let flags: [(RemoteModifiers, UInt16)] = [(.control, 59), (.option, 58), (.shift, 56), (.command, 55)]
-        let held = flags.filter { event.modifiers.contains($0.0) }
-        for (_, key) in held { send(HPInputRecord.key(key, down: true)) }
-        send(HPInputRecord.key(code, down: true))
-        send(HPInputRecord.key(code, down: false))
-        for (_, key) in held.reversed() { send(HPInputRecord.key(key, down: false)) }
+        for record in MobileHPInput.key(event) { send(record) }
     }
 
     func sendClipboard(_ text: String, automatic: Bool) async throws {

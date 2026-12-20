@@ -4,6 +4,22 @@ import Foundation
 import XCTest
 
 final class KeyboardTypingTransportTests: XCTestCase {
+    func testHPSpecialKeyRecords() {
+        let editing: [(RemoteKey, UInt8)] = [
+            (.tab, 48), (.escape, 53), (.backspace, 51), (.returnKey, 36),
+            (.deleteForward, 117), (.insert, 114), (.home, 115), (.end, 119),
+            (.pageUp, 116), (.pageDown, 121), (.arrowLeft, 123), (.arrowRight, 124),
+            (.arrowUp, 126), (.arrowDown, 125),
+        ]
+        let functions: [UInt8] = [122,120,99,118,96,97,98,100,101,109,103,111]
+        for (key, code) in editing + functions.enumerated().map({ (RemoteKey.function($0.offset + 1), $0.element) }) {
+            XCTAssertEqual(MobileHPInput.key(.init(key: key)), [
+                Data([2,1,0,code,0,0,0,0]), Data([2,0,0,code,0,0,0,0]),
+            ])
+        }
+        XCTAssertTrue(MobileHPInput.key(.init(key: .function(13))).isEmpty)
+    }
+
     func testHPCommitUsesUtf8LengthAndRejectsPartialText() {
         XCTAssertEqual(HPTextRecord.encode("A中🍎"), Data([6,0,0,0,0,0,0,8]) + Data("A中🍎".utf8))
         XCTAssertNil(HPTextRecord.encode(""))

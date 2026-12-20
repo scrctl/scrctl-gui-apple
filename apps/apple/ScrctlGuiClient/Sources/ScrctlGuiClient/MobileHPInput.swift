@@ -1,7 +1,7 @@
 import Foundation
 import ScrctlGuiUI
 
-struct MobileHPInput {
+public struct MobileHPInput {
     var width = 0
     var height = 0
     var buttons: UInt8 = 0
@@ -31,12 +31,12 @@ struct MobileHPInput {
 
     static let flags: [(RemoteModifiers, UInt8)] = [(.control,59), (.option,58), (.shift,56), (.command,55)]
 
-    static func modifier(_ flag: RemoteModifiers, down: Bool) -> Data? {
+    public static func modifier(_ flag: RemoteModifiers, down: Bool) -> Data? {
         guard let code = flags.first(where: { $0.0 == flag })?.1 else { return nil }
         return Data([2, down ? 1 : 0, 0, code, 0, 0, 0, 0])
     }
 
-    static func key(_ event: RemoteKeyEvent, held: RemoteModifiers = []) -> [Data] {
+    public static func key(_ event: RemoteKeyEvent, held: RemoteModifiers = []) -> [Data] {
         let modifiers = event.modifiers
         let code: UInt8
         switch event.key {
