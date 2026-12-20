@@ -104,6 +104,8 @@ public struct CredentialPrompt: View {
                         .focused($focused, equals: .username)
                         .submitLabel(.next)
                         .onSubmit { focused = .password }
+                        .usernameMenu(.vnc, query: username) { username = $0 }
+                        .onChange(of: username) { _, _ in password = "" }
                 } else if !isSpice {
                     Button("Use a Mac account") {
                         showUsername = true
@@ -197,6 +199,7 @@ public struct CredentialPrompt: View {
 
     private func submit() {
         guard canConnect else { return }
+        if !isSpice && !isHighPerformance { RecentUsernames.record(username, for: .vnc) }
         let entered = password
         password = ""
         onConnect(isSpice && !isProxmox ? "" : username, entered, remember)

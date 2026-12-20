@@ -24,6 +24,10 @@ public struct ConnectionEditorView: View {
 
     @State private var draft: ConnectionProfile
     @State private var password: String = ""
+    @State private var removeVNC = false
+    @State private var removeTicket = false
+    @State private var rememberVNC = false
+    @State private var rememberTicket = false
     @State private var hpPassword = ""
     @State private var hpRemember = false
     @State private var hpPasswordChanged = false
@@ -83,8 +87,10 @@ public struct ConnectionEditorView: View {
             } else if !isCreating {
                 if draft.usesSpice {
                     spiceTicket = OpenScreensCredentials.secret(kind: OpenScreensCredentials.spiceTicketKind, for: draft.id) ?? ""
+                    rememberTicket = !spiceTicket.isEmpty
                 } else {
                     password = OpenScreensCredentials.password(for: draft.id) ?? ""
+                    rememberVNC = !password.isEmpty
                 }
             }
         }
@@ -382,8 +388,11 @@ public struct ConnectionEditorView: View {
     private var securitySection: some View {
         if draft.usesMacHighPerformance {
             Section {
-                TextField("Mac account", text: $draft.username).modifier(PlainInputStyle())
-                Toggle("Remember Credentials", isOn: Binding(
+                TextField("User Name", text: $draft.username).modifier(PlainInputStyle())
+                    .usernameMenu(.macHighPerformance, query: draft.username, saved: store.connections) {
+                        draft.username = $0
+                    }
+                Toggle("Remember password for this connection", isOn: Binding(
                     get: { hpRemember },
                     set: { value in
                         hpRemember = value
@@ -404,7 +413,7 @@ public struct ConnectionEditorView: View {
                 Text("Authentication")
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Passwords are stored in the system Keychain for this connection.")
+                    if hpRemember { Text("Passwords are stored in the system Keychain for this connection.") }
                     Text("Scrctl cannot verify this Mac’s identity. Only connect on a trusted network.")
                 }
             }
@@ -415,7 +424,7 @@ public struct ConnectionEditorView: View {
                 } header: {
                     Text("Authentication")
                 } footer: {
-                    Text("Passwords are stored in the system Keychain for this connection.")
+                    if proxmox.rememberPassword { Text("Passwords are stored in the system Keychain for this connection.") }
                 }
             }
             Section {
@@ -438,12 +447,16 @@ public struct ConnectionEditorView: View {
             }
         } else if draft.usesSpice {
             Section {
-                SecureField("SPICE Ticket", text: $spiceTicket, prompt: Text("Optional"))
-                    .modifier(PlainInputStyle())
+                Toggle("Remember ticket", isOn: $rememberTicket)
+                    .onChange(of: rememberTicket) { _, enabled in if !enabled { spiceTicket = ""; removeTicket = true } }
+                if rememberTicket {
+                    SecureField("SPICE Ticket", text: $spiceTicket, prompt: Text("Optional"))
+                        .modifier(PlainInputStyle())
+                }
             } header: {
                 Text("Authentication")
             } footer: {
-                Text("The ticket is stored separately from your VNC password in Keychain.")
+                if rememberTicket { Text("The ticket is stored separately from your VNC password in Keychain.") }
             }
 
             Section {
@@ -487,9 +500,15 @@ public struct ConnectionEditorView: View {
             if draft.authentication.requiresUsername {
                 TextField("User Name", text: $draft.username, prompt: Text("Remote account"))
                     .modifier(PlainInputStyle())
+                    .usernameMenu(.vnc, query: draft.username, saved: store.connections) { draft.username = $0 }
+                    .onChange(of: draft.username) { _, _ in password = ""; removeVNC = true }
             }
 
             if draft.authentication != .none {
+                Toggle("Remember password for this connection", isOn: $rememberVNC)
+                    .onChange(of: rememberVNC) { _, enabled in if !enabled { password = ""; removeVNC = true } }
+            }
+            if draft.authentication != .none && rememberVNC {
                 SecureField("Password", text: $password, prompt: Text("Connection password"))
                     .modifier(PlainInputStyle())
                 if let passwordRequiredError {
@@ -501,7 +520,7 @@ public struct ConnectionEditorView: View {
         } header: {
             Text("Authentication")
         } footer: {
-            Text("Passwords are stored in the system Keychain for this connection.")
+            if rememberVNC && draft.authentication != .none { Text("Passwords are stored in the system Keychain for this connection.") }
         }
 
     }
@@ -742,7 +761,7 @@ public struct ConnectionEditorView: View {
     }
 
     private var passwordRequiredError: String? {
-        guard draft.usesVNC else { return nil }
+        guard draft.usesVNC && rememberVNC else { return nil }
         guard draft.authentication != .none, password.isEmpty else { return nil }
         return NSLocalizedString("Enter a password to continue.", comment: "Missing password")
     }
@@ -791,6 +810,10 @@ public struct ConnectionEditorView: View {
                 #endif
             }
         }
+        rememberVNC = false
+        rememberTicket = false
+        password = ""
+        spiceTicket = ""
         draft.protocolKind = kind == .vnc ? nil : kind
     }
 
@@ -843,15 +866,21 @@ public struct ConnectionEditorView: View {
             proxmox.clear()
         } else if profile.usesSpice {
             let kind = OpenScreensCredentials.spiceTicketKind
-            if spiceTicket.isEmpty {
-                if !isCreating { OpenScreensCredentials.deleteSecret(kind: kind, for: profile.id) }
+            if !rememberTicket || spiceTicket.isEmpty {
+                if !isCreating && removeTicket && !OpenScreensCredentials.deleteSecret(kind: kind, for: profile.id) {
+                    saveError = NSLocalizedString("Could not remove the saved password.", comment: "Ticket removal")
+                    return
+                }
             } else if !OpenScreensCredentials.setSecret(spiceTicket, kind: kind, for: profile.id) {
                 saveError = NSLocalizedString("The SPICE ticket could not be saved to Keychain.", comment: "SPICE ticket")
                 return
             }
-        } else if profile.authentication == .none {
-            if !isCreating || storedNewVNCPassword {
-                OpenScreensCredentials.deletePassword(for: profile.id)
+        } else if profile.authentication == .none || !rememberVNC {
+            if (!isCreating && (removeVNC || profile.authentication == .none)) || storedNewVNCPassword {
+                guard OpenScreensCredentials.deleteSecret(kind: "vnc", for: profile.id) else {
+                    saveError = NSLocalizedString("Could not remove the saved password.", comment: "VNC password")
+                    return
+                }
                 storedNewVNCPassword = false
             }
         } else if !OpenScreensCredentials.setPassword(password, for: profile.id) {
@@ -885,6 +914,9 @@ public struct ConnectionEditorView: View {
             store.add(profile)
         } else {
             store.update(profile)
+        }
+        if !profile.usesVNC || profile.authentication.requiresUsername {
+            RecentUsernames.record(profile.username, for: profile.protocolKind ?? .vnc)
         }
         onSaved?(profile)
         dismiss()
@@ -1058,5 +1090,57 @@ struct HPResolutionPicker: View {
             }
         }
         .pickerStyle(.menu)
+    }
+}
+
+@MainActor
+enum RecentUsernames {
+    static func names(_ kind: DesktopProtocol, saved: [ConnectionProfile] = []) -> [String] {
+        let recent = UserDefaults.standard.stringArray(forKey: "recentUsers." + kind.rawValue) ?? []
+        let accounts = saved.filter { !$0.isDiscovered && ($0.protocolKind ?? .vnc) == kind }
+        var seen = Set<String>()
+        return (recent + accounts.map(\.username)).map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        }.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    static func record(_ value: String, for kind: DesktopProtocol) {
+        let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard kind != .spice, !name.isEmpty, name.count <= 256,
+              name.rangeOfCharacter(from: .controlCharacters) == nil else { return }
+        let recent = [name] + names(kind).filter { $0 != name }
+        UserDefaults.standard.set(Array(recent.prefix(10)), forKey: "recentUsers." + kind.rawValue)
+    }
+
+    static func address(_ raw: String, with name: String) -> String {
+        let input = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasScheme = input.lowercased().hasPrefix("vnc://")
+        let remainder = input.dropFirst(hasScheme ? 6 : 0)
+        let endpoint = remainder.lastIndex(of: "@").map { remainder[remainder.index(after: $0)...] } ?? remainder
+        var components = URLComponents()
+        components.user = name
+        return (hasScheme ? "vnc://" : "") + (components.percentEncodedUser ?? "") + "@" + endpoint
+    }
+}
+
+extension View {
+    @MainActor
+    func usernameMenu(_ kind: DesktopProtocol, query: String, saved: [ConnectionProfile] = [],
+                      select: @escaping (String) -> Void) -> some View {
+        let names = RecentUsernames.names(kind, saved: saved)
+        let matches = names.filter { $0.lowercased().hasPrefix(query.lowercased()) }
+        return HStack {
+            self
+            if !names.isEmpty {
+                Menu {
+                    ForEach(matches + names.filter { !matches.contains($0) }, id: \.self) { name in
+                        Button { select(name) } label: { Text(verbatim: name) }
+                    }
+                } label: {
+                    Label("Recent usernames", systemImage: "chevron.down").labelStyle(.iconOnly)
+                }
+                .fixedSize()
+            }
+        }
     }
 }

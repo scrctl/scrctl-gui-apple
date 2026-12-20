@@ -779,3 +779,8 @@
 
 "Connection Type" = "连接类型";
 "Enter a name in Library to continue." = "请在「连接库」中填写名称。";
+
+"Recent usernames" = "历史用户名";
+"Remember ticket" = "为此连接记住票据";
+"Remember password for this connection" = "为此连接记住密码";
+"Password for this login only" = "密码（仅本次登录）";

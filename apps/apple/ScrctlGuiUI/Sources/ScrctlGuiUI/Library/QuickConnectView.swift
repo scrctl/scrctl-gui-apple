@@ -65,6 +65,7 @@ public struct QuickConnectView: View {
                             .autocorrectionDisabled()
                         HPQuickTunnelPicker(id: $tunnelID)
                         TextField("Mac account", text: $account)
+                            .usernameMenu(.macHighPerformance, query: account, saved: store.connections) { account = $0 }
                             .textContentType(.username)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -135,6 +136,7 @@ public struct QuickConnectView: View {
                 }
                 HPQuickTunnelPicker(id: $tunnelID)
                 TextField("Mac account", text: $account)
+                    .usernameMenu(.macHighPerformance, query: account, saved: store.connections) { account = $0 }
                 if !user.isEmpty && !ConnectionProfile.validMacAccount(user) {
                     Text("Enter a Mac account of up to 63 UTF-8 bytes.").foregroundStyle(.red)
                 }
@@ -187,6 +189,9 @@ public struct QuickConnectView: View {
         TextField("vnc://user@host:5900", text: $address)
             .focused($addressFocused)
             .onSubmit(connect)
+            .usernameMenu(.vnc, query: link?.username ?? "", saved: store.connections) {
+                address = RecentUsernames.address(address, with: $0)
+            }
             #if os(iOS)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -206,6 +211,7 @@ public struct QuickConnectView: View {
     private func connect() {
         if kind == .macHighPerformance {
             guard canConnect else { return }
+            RecentUsernames.record(user, for: .macHighPerformance)
             var profile = ConnectionProfile(name: host, host: host, protocolKind: .macHighPerformance, username: user)
             profile.tunnelID = tunnelID
             profile.macDisplaySize = size
@@ -229,7 +235,8 @@ public struct QuickConnectView: View {
             dismiss()
             return
         }
-        guard let url = link?.url else { return }
+        guard let link, let url = link.url else { return }
+        RecentUsernames.record(link.username, for: .vnc)
         dismiss()
         onConnect(url)
     }

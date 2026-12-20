@@ -6,6 +6,12 @@ import SwiftUI
 final class ProxmoxLookup {
     private(set) var password = ""
     private(set) var edited = false
+    private(set) var rememberPassword = false
+
+    func setRememberPassword(_ enabled: Bool) {
+        rememberPassword = enabled
+        if !enabled { editPassword("") }
+    }
 
     func editPassword(_ value: String) {
         password = value
@@ -20,6 +26,7 @@ final class ProxmoxLookup {
         guard !restored, !edited, let account = ProxmoxAccount(profile) else { return }
         restored = true
         if let saved = read(account.passwordKind, profile.id) {
+            rememberPassword = true
             password = saved
             restoredAccount = account
         }
@@ -32,7 +39,7 @@ final class ProxmoxLookup {
 
     func passwordChange(for account: ProxmoxAccount) -> PasswordChange {
         guard edited else { return .unchanged }
-        if !password.isEmpty { return .save }
+        if rememberPassword && !password.isEmpty { return .save }
         return restoredAccount == account ? .remove : .unchanged
     }
 
@@ -49,6 +56,7 @@ final class ProxmoxLookup {
         if !keepingPassword {
             password = ""
             edited = false
+            rememberPassword = false
             restoredAccount = nil
         }
         machines = nil
@@ -86,11 +94,12 @@ final class ProxmoxLookup {
 }
 
 struct ProxmoxCredentialFields: View {
+    @Environment(ConnectionStore.self) private var store
     @Binding var draft: ConnectionProfile
     @Bindable var lookup: ProxmoxLookup
 
-    var body: some View {
-        TextField("User Name", text: Binding(
+    private var user: Binding<String> {
+        Binding(
             get: { draft.username },
             set: { value in
                 if value != draft.username {
@@ -99,7 +108,12 @@ struct ProxmoxCredentialFields: View {
                     draft.username = value
                 }
             }
-        ), prompt: Text(verbatim: "root@pam"))
+        )
+    }
+
+    var body: some View {
+        TextField("User Name", text: user, prompt: Text(verbatim: "root@pam"))
+        .usernameMenu(.proxmox, query: draft.username, saved: store.connections) { user.wrappedValue = $0 }
         .textContentType(.username)
         .autocorrectionDisabled()
         #if os(iOS)
@@ -111,7 +125,11 @@ struct ProxmoxCredentialFields: View {
                     .foregroundStyle(.secondary)
             }
         }
-        SecureField("Password", text: Binding(
+        Toggle("Remember password for this connection", isOn: Binding(
+            get: { lookup.rememberPassword }, set: { lookup.setRememberPassword($0) }
+        ))
+        .disabled(lookup.loading)
+        SecureField(lookup.rememberPassword ? "Password" : "Password for this login only", text: Binding(
             get: { lookup.password }, set: { lookup.editPassword($0) }
         ), prompt: Text("Connection password"))
             .textContentType(.password)
@@ -177,7 +195,7 @@ struct ProxmoxChooser: View {
         } header: {
             Text("Proxmox VE")
         } footer: {
-            if showCredentials || !signedIn {
+            if lookup.rememberPassword && (showCredentials || !signedIn) {
                 Text("Passwords are stored in the system Keychain for this connection.")
             }
             if !signedIn {

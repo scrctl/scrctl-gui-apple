@@ -50,6 +50,33 @@ final class SpiceConnectionTests: XCTestCase {
         XCTAssertNil(profile.normalized().proxmoxPort)
     }
 
+    @MainActor
+    func testTemporaryProxmoxPasswordIsNotSaved() throws {
+        let profile = proxmoxProfile()
+        let account = try XCTUnwrap(ProxmoxAccount(profile))
+        let lookup = ProxmoxLookup()
+        lookup.editPassword("temporary")
+        XCTAssertEqual(lookup.passwordChange(for: account), .unchanged)
+        lookup.setRememberPassword(true)
+        XCTAssertEqual(lookup.passwordChange(for: account), .save)
+        lookup.setRememberPassword(false)
+        XCTAssertTrue(lookup.password.isEmpty)
+        lookup.clear()
+        lookup.restore(profile) { _, _ in "fixture" }
+        XCTAssertTrue(lookup.rememberPassword)
+        lookup.setRememberPassword(false)
+        lookup.editPassword("temporary")
+        XCTAssertEqual(lookup.passwordChange(for: account), .remove)
+    }
+
+    @MainActor
+    func testUsernameSelectionKeepsHostAndPort() {
+        let address = RecentUsernames.address("vnc://old@[::1]:5901", with: "a@b")
+        XCTAssertEqual(VNCLink.parse(userInput: address)?.username, "a@b")
+        XCTAssertEqual(VNCLink.parse(userInput: address)?.port, 5901)
+        XCTAssertEqual(RecentUsernames.address("mac.local", with: "user"), "user@mac.local")
+    }
+
     func testProxmoxPasswordFollowsExplicitEditsAndIsBoundToAccount() throws {
         let profile = proxmoxProfile()
         let account = try XCTUnwrap(ProxmoxAccount(profile))
