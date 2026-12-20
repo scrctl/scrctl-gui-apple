@@ -165,8 +165,8 @@ public struct ConnectionEditorView: View {
                 connectionSection
                 securitySection
                 displaySection
-                librarySection
                 controlsSection
+                librarySection
                 if draft.usesVNC {
                     Section {
                         DisclosureGroup("Advanced") { streamingOptions }
@@ -260,8 +260,8 @@ public struct ConnectionEditorView: View {
         case .connection: connectionSection
         case .security: securitySection
         case .display: displaySection
-        case .library: librarySection
         case .controls: controlsSection
+        case .library: librarySection
         case .advanced: Section { streamingOptions } header: { Text("Advanced") }
         }
     }
@@ -269,9 +269,6 @@ public struct ConnectionEditorView: View {
     @ViewBuilder
     private var connectionSection: some View {
         Section {
-            if !draft.usesProxmox || draft.proxmoxVMID != nil {
-                TextField("Name", text: $draft.name, prompt: Text("Studio Mac"))
-            }
             ConnectionProtocolPicker(selection: Binding(
                 get: { draft.protocolKind ?? .vnc },
                 // Avoid the isolated method-reference thunk that crashes Swift 6.3.3 in Release.
@@ -336,7 +333,7 @@ public struct ConnectionEditorView: View {
                 }
             }
         } header: {
-            Text("Basic Information")
+            Text("Connection")
         } footer: {
             Text(addressFooter)
             if case .edit(let old) = mode, (old.protocolKind ?? .vnc) != (draft.protocolKind ?? .vnc) {
@@ -353,6 +350,9 @@ public struct ConnectionEditorView: View {
 
     private var librarySection: some View {
         Section {
+            if !draft.usesProxmox || draft.proxmoxVMID != nil {
+                TextField("Name", text: $draft.name, prompt: Text("Studio Mac"))
+            }
             if draft.section == .custom, !store.groups.isEmpty {
                 Picker("Group", selection: $draft.groupID) {
                     Text("None").tag(UUID?.none)
@@ -951,7 +951,7 @@ public struct ConnectionEditorView: View {
             return NSLocalizedString("Enter a name and a hostname to continue.", comment: "Missing fields")
         }
         if draft.trimmedName.isEmpty {
-            return NSLocalizedString("Enter a name to continue.", comment: "Missing fields")
+            return NSLocalizedString("Enter a name in Library to continue.", comment: "Missing fields")
         }
         return NSLocalizedString("Enter a hostname to continue.", comment: "Missing fields")
     }
@@ -961,8 +961,8 @@ private enum EditorSection: String, CaseIterable, Identifiable {
     case connection
     case security
     case display
-    case library
     case controls
+    case library
     case advanced
 
     var id: String { rawValue }
@@ -972,8 +972,8 @@ private enum EditorSection: String, CaseIterable, Identifiable {
         case .connection: NSLocalizedString("Connection", comment: "Editor section")
         case .security: NSLocalizedString("Security", comment: "Editor section")
         case .display: NSLocalizedString("Display", comment: "Editor section")
-        case .library: NSLocalizedString("Library", comment: "Editor section")
         case .controls: NSLocalizedString("Controls", comment: "Editor section")
+        case .library: NSLocalizedString("Library", comment: "Editor section")
         case .advanced: NSLocalizedString("Advanced", comment: "Editor section")
         }
     }
@@ -983,8 +983,8 @@ private enum EditorSection: String, CaseIterable, Identifiable {
         case .connection: "display"
         case .security: "lock.shield"
         case .display: "rectangle.on.rectangle"
-        case .library: "square.grid.2x2"
         case .controls: "hand.point.up.left"
+        case .library: "square.grid.2x2"
         case .advanced: "slider.horizontal.3"
         }
     }
