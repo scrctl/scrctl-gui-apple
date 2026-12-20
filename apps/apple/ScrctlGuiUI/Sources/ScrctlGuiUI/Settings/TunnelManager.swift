@@ -215,6 +215,7 @@ struct TunnelEditor: View {
         guard let configuration, !unavailable else { return }
         do {
             let saved = try store.saveTunnel(tunnel, configuration: configuration)
+            if tunnel.kind == .ssh { RecentUsernames.record(sshUsername, for: .vnc) }
             onSaved(saved)
             dismiss()
         } catch { message = error.localizedDescription }
@@ -274,14 +275,22 @@ struct TunnelEditor: View {
         }
     }
 
+    private func sshIdentity(_ field: Binding<String>) -> Binding<String> {
+        Binding(get: { field.wrappedValue }, set: { next in
+            if field.wrappedValue != next { sshPassword = "" }
+            field.wrappedValue = next
+        })
+    }
+
     private var sshSection: some View {
         Section {
-            TextField("SSH host", text: $sshHost)
+            TextField("SSH host", text: sshIdentity($sshHost))
                 .modifier(PlainInputStyle())
-            TextField("SSH port", text: $sshPort)
+            TextField("SSH port", text: sshIdentity($sshPort))
                 .modifier(PlainInputStyle())
                 .monospacedDigit()
-            TextField("SSH user name", text: $sshUsername)
+            TextField("SSH user name", text: sshIdentity($sshUsername))
+                .usernameMenu(.vnc, query: sshUsername, saved: store.connections, host: sshHost) { sshIdentity($sshUsername).wrappedValue = $0 }
                 .modifier(PlainInputStyle())
 
             Picker("SSH authentication", selection: $sshAuthMethod) {
@@ -290,11 +299,11 @@ struct TunnelEditor: View {
             }
 
             if sshAuthMethod == .password {
-                SecureField("SSH password", text: $sshPassword, prompt: Text("SSH password"))
+                ConnectionPasswordField(password: $sshPassword, customLabel: "SSH password")
                     .modifier(PlainInputStyle())
             } else {
                 keyPicker
-                SecureField("Key passphrase", text: $sshKeyPassphrase, prompt: Text("Optional"))
+                ConnectionPasswordField(password: $sshKeyPassphrase, customLabel: "Key passphrase", prompt: Text("Optional"))
                     .modifier(PlainInputStyle())
             }
 

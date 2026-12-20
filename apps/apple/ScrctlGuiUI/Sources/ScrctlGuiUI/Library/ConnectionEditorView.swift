@@ -357,13 +357,18 @@ public struct ConnectionEditorView: View {
         } footer: {
             Text(addressFooter)
             if case .edit(let old) = mode, (old.protocolKind ?? .vnc) != (draft.protocolKind ?? .vnc) {
-                Text("Saving a different protocol removes the previous protocol’s saved password or ticket.")
+                if Self.sameMacAccount(old, draft) &&
+                    ((old.usesVNC && draft.usesMacHighPerformance && hpRemember && !hpPassword.isEmpty) ||
+                     (old.usesMacHighPerformance && draft.usesVNC && rememberVNC && !password.isEmpty)) {
+                    Text("The password will be saved for the selected protocol.")
+                } else {
+                    Text("Saving a different protocol removes the previous protocol’s saved password or ticket.")
+                }
             }
         }
 
         if draft.usesProxmox && !unsupportedTunnel {
-            ProxmoxChooser(showCredentials: horizontalSizeClass == .compact || isCreating,
-                           draft: $draft, lookup: proxmox)
+            ProxmoxChooser(draft: $draft, lookup: proxmox)
         }
 
     }
@@ -426,15 +431,6 @@ public struct ConnectionEditorView: View {
                 }
             }
         } else if draft.usesProxmox {
-            if horizontalSizeClass != .compact {
-                Section {
-                    ProxmoxCredentialFields(draft: $draft, lookup: proxmox)
-                } header: {
-                    Text("Authentication")
-                } footer: {
-                    if proxmox.rememberPassword { Text("Passwords are stored in the system Keychain for this connection.") }
-                }
-            }
             Section {
                 if let pin = draft.proxmoxFingerprint {
                     Text("Trusted SHA-256 Fingerprint")
@@ -1215,7 +1211,7 @@ private struct UsernameMenu: View {
         let matches = names.filter { $0.lowercased().hasPrefix(query.lowercased()) }
         if !names.isEmpty {
             Menu {
-                ForEach(matches + names.filter { !matches.contains($0) }, id: \.self) { name in
+                ForEach(matches.isEmpty || names.contains(query) ? names : matches, id: \.self) { name in
                     Button { select(name) } label: { Text(verbatim: name) }
                 }
                 Divider()
@@ -1240,6 +1236,10 @@ struct ConnectionPasswordField: View {
     var remember: Binding<Bool>?
     var ticket = false
     var temporaryLogin = false
+    var customLabel: LocalizedStringKey?
+    var prompt: Text?
+    @State private var revealed = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         if let remember {
@@ -1252,13 +1252,35 @@ struct ConnectionPasswordField: View {
             ))
         }
         if remember?.wrappedValue != false || temporaryLogin {
-            SecureField(label, text: $password)
+            HStack {
+                Group {
+                    if revealed {
+                        TextField(label, text: $password, prompt: prompt)
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
+                    } else {
+                        SecureField(label, text: $password, prompt: prompt)
+                    }
+                }
                 .textContentType(.password)
                 .autocorrectionDisabled()
+                Button { revealed.toggle() } label: {
+                    Image(systemName: revealed ? "eye.slash" : "eye")
+                        .frame(minWidth: 32, minHeight: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(revealed ? Text("Hide Password") : Text("Show Password"))
+            }
+            .onChange(of: scenePhase) { if scenePhase != .active { revealed = false } }
+            .onChange(of: password) { if password.isEmpty { revealed = false } }
+            .onDisappear { revealed = false }
         }
     }
 
     private var label: LocalizedStringKey {
+        if let customLabel { return customLabel }
         if ticket { return "SPICE Ticket" }
         return temporaryLogin && remember?.wrappedValue == false ? "Password for this login only" : "Password"
     }

@@ -20,6 +20,7 @@ public struct CredentialPrompt: View {
 
     var hpCanRemember = false
     var savedAccounts: [ConnectionProfile] = []
+    var host = ""
 
     private var showsProgress: Bool {
         isConnecting && (isProxmox || isHighPerformance)
@@ -105,7 +106,7 @@ public struct CredentialPrompt: View {
                         .focused($focused, equals: .username)
                         .submitLabel(.next)
                         .onSubmit { focused = .password }
-                        .usernameMenu(.vnc, query: username, saved: savedAccounts) { username = $0 }
+                        .usernameMenu(.vnc, query: username, saved: savedAccounts, host: host) { username = $0 }
                         .onChange(of: username) { _, _ in password = "" }
                 } else if !isSpice {
                     Button("Use a Mac account") {

@@ -244,7 +244,7 @@ public struct SessionScreen: View {
                 },
                 isHighPerformance: model.profile.usesMacHighPerformance,
                 hpCanRemember: model.nativeService?.canRemember == true,
-                savedAccounts: store.connections
+                savedAccounts: store.connections, host: model.profile.trimmedHost
             )
             .interactiveDismissDisabled()
         }

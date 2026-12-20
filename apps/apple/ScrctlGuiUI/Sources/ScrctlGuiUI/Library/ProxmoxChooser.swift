@@ -136,7 +136,6 @@ struct ProxmoxCredentialFields: View {
 
 struct ProxmoxChooser: View {
     @Environment(ConnectionStore.self) private var store
-    let showCredentials: Bool
     @Binding var draft: ConnectionProfile
     @Bindable var lookup: ProxmoxLookup
 
@@ -145,10 +144,8 @@ struct ProxmoxChooser: View {
 
     var body: some View {
         Section {
-            if showCredentials || !signedIn {
-                ProxmoxCredentialFields(draft: $draft, lookup: lookup)
-                    .onSubmit { if lookup.pendingFingerprint == nil { fetch() } }
-            }
+            ProxmoxCredentialFields(draft: $draft, lookup: lookup)
+                .onSubmit { if lookup.pendingFingerprint == nil { fetch() } }
             if let pin = lookup.pendingFingerprint {
                 Label(LocalizedStringKey(draft.proxmoxFingerprint == nil ? "Verify Server Certificate" : "Server Certificate Changed"),
                       systemImage: "exclamationmark.shield")
@@ -192,7 +189,7 @@ struct ProxmoxChooser: View {
         } header: {
             Text("Proxmox VE")
         } footer: {
-            if lookup.rememberPassword && (showCredentials || !signedIn) {
+            if lookup.rememberPassword {
                 Text("Passwords are stored in the system Keychain for this connection.")
             }
             if !signedIn {

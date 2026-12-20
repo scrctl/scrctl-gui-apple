@@ -41,6 +41,21 @@ public struct VNCLink: Hashable, Sendable {
         return parse(url)
     }
 
+    static func splitInput(_ raw: String) -> (address: String, account: String?) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let at = trimmed.firstIndex(of: "@"), let parsed = parse(userInput: trimmed),
+              !parsed.username.isEmpty else { return (raw, nil) }
+        let prefix = trimmed.lowercased().hasPrefix("vnc://") ? "vnc://" : ""
+        return (prefix + trimmed[trimmed.index(after: at)...], parsed.username)
+    }
+
+    static func quick(_ address: String, account: String) -> VNCLink? {
+        guard let link = parse(userInput: address) else { return nil }
+        return link.username.isEmpty
+            ? VNCLink(host: link.host, port: link.port, username: account.trimmingCharacters(in: .whitespacesAndNewlines))
+            : link
+    }
+
     public var url: URL? {
         var components = URLComponents()
         components.scheme = "vnc"

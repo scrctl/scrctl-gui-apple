@@ -2,6 +2,20 @@ import XCTest
 @testable import ScrctlGuiUI
 
 final class VNCLinkTests: XCTestCase {
+    func testQuickAccountAndEmbeddedName() {
+        let parts = VNCLink.splitInput("vnc://alex:ignored@10.24.24.3:5901")
+        XCTAssertEqual(parts.address, "vnc://10.24.24.3:5901")
+        XCTAssertEqual(parts.account, "alex")
+        XCTAssertEqual(VNCLink.splitInput("user%40host@[::1]:5900").address, "[::1]:5900")
+        XCTAssertEqual(VNCLink.splitInput("user%40host@[::1]:5900").account, "user@host")
+        XCTAssertEqual(VNCLink.quick("10.0.0.3:5901", account: " alex "),
+                       VNCLink(host: "10.0.0.3", port: 5901, username: "alex"))
+        let embedded = VNCLink.quick("vnc://alice:ignored@10.0.0.3", account: "alex")
+        XCTAssertEqual(embedded?.username, "alice")
+        XCTAssertNil(embedded?.url?.password)
+        XCTAssertNil(VNCLink.quick("", account: "alex"))
+    }
+
     func testParsesHostPortAndUser() {
         XCTAssertEqual(
             VNCLink.parse(URL(string: "vnc://studio.local")!),

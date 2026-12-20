@@ -15,6 +15,10 @@ public struct QuickConnectView: View {
     @State private var remember = false
     @State private var launching = false
     @State private var address = ""
+    @State private var vncAccount = ""
+    @State private var macAddress = ""
+    @State private var visitedMac = false
+    @State private var editedVNC = false
     #if os(macOS)
     @State private var account = NSUserName()
     #else
@@ -22,8 +26,8 @@ public struct QuickConnectView: View {
     #endif
     @State private var size = MacDisplaySize.hd
     @State private var password = ""
-    private var host: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var user: String { account.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var host: String { macLink?.host ?? macAddress.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var user: String { macLink?.username ?? account.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canConnect: Bool {
         (tunnelID == nil || store.hpTunnelRevision(tunnelID) != nil)
             && kind == .macHighPerformance && !launching && ConnectionProfile.validMacHost(host)
@@ -44,7 +48,7 @@ public struct QuickConnectView: View {
     }
 
     private var link: VNCLink? {
-        VNCLink.parse(userInput: address)
+        VNCLink.quick(address, account: vncAccount)
     }
 
     private var showsError: Bool {
@@ -58,14 +62,14 @@ public struct QuickConnectView: View {
                 if onMobileMac != nil { protocolPicker }
                 if kind == .macHighPerformance {
                     Section {
-                        TextField("Mac LAN IPv4 address", text: $address)
+                        TextField("Mac LAN IPv4 address", text: $macAddress)
                             .focused($addressFocused)
                             .keyboardType(.numbersAndPunctuation)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         HPQuickTunnelPicker(id: $tunnelID)
-                        TextField("Mac account", text: $account)
-                            .usernameMenu(.macHighPerformance, query: account, saved: store.connections, host: host) { account = $0 }
+                        TextField("Mac account", text: macUser)
+                            .usernameMenu(.macHighPerformance, query: user, saved: store.connections, host: host) { macUser.wrappedValue = $0 }
                             .textContentType(.username)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -77,8 +81,7 @@ public struct QuickConnectView: View {
                 } else {
                     Section {
                         addressField.accessibilityLabel("Address")
-                    } header: {
-                        Text("Open a session by entering its vnc:// address.")
+                        vncUserField
                     } footer: {
                         addressHint
                     }
@@ -107,7 +110,7 @@ public struct QuickConnectView: View {
                 }
             }
         }
-        .onChange(of: kind) { address = ""; addressFocused = true }
+        .onChange(of: addressFocused) { if !addressFocused { finishAddress() } }
         .onAppear { addressFocused = true }
         #else
         VStack(alignment: .leading, spacing: 16) {
@@ -130,13 +133,13 @@ public struct QuickConnectView: View {
 
             if onPerformance != nil { protocolPicker }
             if kind == .macHighPerformance {
-                TextField("Mac LAN IPv4 address", text: $address).focused($addressFocused)
+                TextField("Mac LAN IPv4 address", text: $macAddress).focused($addressFocused)
                 if !host.isEmpty && !ConnectionProfile.validMacHost(host) {
                     Text("Enter a private IPv4 address.").foregroundStyle(.red)
                 }
                 HPQuickTunnelPicker(id: $tunnelID)
-                TextField("Mac account", text: $account)
-                    .usernameMenu(.macHighPerformance, query: account, saved: store.connections, host: host) { account = $0 }
+                TextField("Mac account", text: macUser)
+                    .usernameMenu(.macHighPerformance, query: user, saved: store.connections, host: host) { macUser.wrappedValue = $0 }
                 if !user.isEmpty && !ConnectionProfile.validMacAccount(user) {
                     Text("Enter a Mac account of up to 63 UTF-8 bytes.").foregroundStyle(.red)
                 }
@@ -150,6 +153,7 @@ public struct QuickConnectView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             } else {
                 addressField
+                vncUserField
                 addressHint
             }
 
@@ -165,12 +169,12 @@ public struct QuickConnectView: View {
             }
         }
         .padding(20)
-        .onChange(of: kind) { address = ""; clearPassword(); addressFocused = true }
         .onChange(of: host) { clearPassword() }
         .onChange(of: user) { clearPassword() }
         .onChange(of: tunnelID) { clearPassword() }
         .onChange(of: store.hpTunnelRevision(tunnelID)) { clearPassword() }
         .onDisappear { clearPassword() }
+        .onChange(of: addressFocused) { if !addressFocused { finishAddress() } }
         .onAppear {
             addressFocused = true
         }
@@ -178,7 +182,62 @@ public struct QuickConnectView: View {
     }
 
     private var protocolPicker: some View {
-        ConnectionProtocolPicker(selection: $kind, allowsHP: true, quick: true)
+        ConnectionProtocolPicker(selection: Binding(get: { kind }, set: { next in
+            guard next != kind else { return }
+            finishAddress()
+            if next == .macHighPerformance && !visitedMac {
+                visitedMac = true
+                macAddress = link?.host ?? address
+                if let name = link?.username, !name.isEmpty { account = name }
+            } else if next == .vnc && !editedVNC {
+                address = macAddress
+                vncAccount = account
+                editedVNC = true
+            }
+            kind = next
+            addressFocused = true
+        }), allowsHP: true, quick: true)
+    }
+
+    // Commit the split only after editing. Rewriting a live address can lose IME keystrokes.
+    private func finishAddress() {
+        if kind == .macHighPerformance {
+            if let macLink {
+                macAddress = macLink.host
+                account = macLink.username
+            }
+        } else {
+            let parts = VNCLink.splitInput(address)
+            address = parts.address
+            if let name = parts.account { vncAccount = name }
+        }
+    }
+
+    private var macLink: VNCLink? {
+        guard macAddress.contains("@") || macAddress.contains("＠"),
+              let link = VNCLink.parse(userInput: macAddress.replacingOccurrences(of: "＠", with: "@")),
+              !link.username.isEmpty, ConnectionProfile.validMacHost(link.host) else { return nil }
+        return link
+    }
+
+    private var macUser: Binding<String> {
+        Binding(get: { macLink?.username ?? account }, set: { finishAddress(); account = $0 })
+    }
+
+    private var vncUser: Binding<String> {
+        Binding(get: { link?.username ?? vncAccount }, set: { finishAddress(); editedVNC = true; vncAccount = $0 })
+    }
+
+    private var vncUserField: some View {
+        TextField("User Name", text: vncUser)
+            .textContentType(.username)
+            .autocorrectionDisabled()
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            #endif
+            .usernameMenu(.vnc, query: vncUser.wrappedValue, saved: store.connections,
+                          host: link?.host ?? "") { vncUser.wrappedValue = $0 }
+            .onSubmit(connect)
     }
 
     private var resolutionPicker: some View {
@@ -186,12 +245,9 @@ public struct QuickConnectView: View {
     }
 
     private var addressField: some View {
-        TextField("vnc://user@host:5900", text: $address)
+        TextField("vnc://user@host:5900", text: Binding(get: { address }, set: { editedVNC = true; address = $0 }))
             .focused($addressFocused)
             .onSubmit(connect)
-            .usernameMenu(.vnc, query: link?.username ?? "", saved: store.connections, host: link?.host ?? "") {
-                address = RecentUsernames.address(address, with: $0)
-            }
             #if os(iOS)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
