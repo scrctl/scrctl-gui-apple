@@ -63,11 +63,11 @@ public struct QuickConnectView: View {
                             .keyboardType(.numbersAndPunctuation)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+                        HPQuickTunnelPicker(id: $tunnelID)
                         TextField("Mac account", text: $account)
                             .textContentType(.username)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                        HPQuickTunnelPicker(id: $tunnelID)
                         resolutionPicker
                     } footer: {
                         Text("Scrctl cannot verify this Mac’s identity. Only connect on a trusted network.")
@@ -133,11 +133,11 @@ public struct QuickConnectView: View {
                 if !host.isEmpty && !ConnectionProfile.validMacHost(host) {
                     Text("Enter a private IPv4 address.").foregroundStyle(.red)
                 }
+                HPQuickTunnelPicker(id: $tunnelID)
                 TextField("Mac account", text: $account)
                 if !user.isEmpty && !ConnectionProfile.validMacAccount(user) {
                     Text("Enter a Mac account of up to 63 UTF-8 bytes.").foregroundStyle(.red)
                 }
-                HPQuickTunnelPicker(id: $tunnelID)
                 SecureField("Remote Mac password", text: $password).onSubmit(connect)
                 if !password.isEmpty && !ConnectionProfile.validHPPassword(password) {
                     Text("Use up to 63 UTF-8 bytes without null characters.").foregroundStyle(Theme.Colors.danger)
@@ -176,18 +176,11 @@ public struct QuickConnectView: View {
     }
 
     private var protocolPicker: some View {
-        Picker("Protocol", selection: $kind) {
-            Text("VNC").tag(DesktopProtocol.vnc)
-            Text("Mac High Performance (Experimental)").tag(DesktopProtocol.macHighPerformance)
-        }
+        ConnectionProtocolPicker(selection: $kind, allowsHP: true, quick: true)
     }
 
     private var resolutionPicker: some View {
-        Picker("Remote resolution", selection: $size) {
-            ForEach(MacDisplaySize.allCases, id: \.self) { choice in
-                Text(verbatim: choice.title).tag(choice)
-            }
-        }
+        HPResolutionPicker(selection: $size)
     }
 
     private var addressField: some View {

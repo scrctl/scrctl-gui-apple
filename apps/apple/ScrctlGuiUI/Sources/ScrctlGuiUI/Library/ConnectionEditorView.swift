@@ -164,8 +164,14 @@ public struct ConnectionEditorView: View {
             Form {
                 connectionSection
                 securitySection
+                displaySection
+                librarySection
                 controlsSection
-                advancedSection
+                if draft.usesVNC {
+                    Section {
+                        DisclosureGroup("Advanced") { streamingOptions }
+                    }
+                }
             }
             .modifier(EditorFormStyle())
         }
@@ -197,7 +203,7 @@ public struct ConnectionEditorView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 4)
 
-            ForEach(EditorSection.allCases) { section in
+            ForEach(EditorSection.allCases.filter { $0 != .advanced || draft.usesVNC }) { section in
                 Button {
                     selectedSection = section
                 } label: {
@@ -253,26 +259,24 @@ public struct ConnectionEditorView: View {
         switch selectedSection {
         case .connection: connectionSection
         case .security: securitySection
+        case .display: displaySection
+        case .library: librarySection
         case .controls: controlsSection
-        case .advanced: advancedSection
+        case .advanced: Section { streamingOptions } header: { Text("Advanced") }
         }
     }
 
     @ViewBuilder
     private var connectionSection: some View {
         Section {
-            Picker("Protocol", selection: Binding(
+            if !draft.usesProxmox || draft.proxmoxVMID != nil {
+                TextField("Name", text: $draft.name, prompt: Text("Studio Mac"))
+            }
+            ConnectionProtocolPicker(selection: Binding(
                 get: { draft.protocolKind ?? .vnc },
                 // Avoid the isolated method-reference thunk that crashes Swift 6.3.3 in Release.
                 set: { kind in selectProtocol(kind) }
-            )) {
-                Text("VNC").tag(DesktopProtocol.vnc)
-                if allowsMacHighPerformance || draft.usesMacHighPerformance {
-                    Text("Mac High Performance (Experimental)").tag(DesktopProtocol.macHighPerformance)
-                }
-                Text("SPICE TLS (Experimental)").tag(DesktopProtocol.spice)
-                Text("Proxmox VE").tag(DesktopProtocol.proxmox)
-            }
+            ), allowsHP: allowsMacHighPerformance || draft.usesMacHighPerformance)
             TextField("Hostname", text: Binding(
                 get: { draft.host },
                 set: { value in
@@ -296,26 +300,43 @@ public struct ConnectionEditorView: View {
                 #if os(iOS)
                 .keyboardType(.numberPad)
                 #endif
-            } else if draft.usesMacHighPerformance {
-                TextField("Mac account", text: $draft.username)
-                    .modifier(PlainInputStyle())
             } else if draft.usesSpice {
                 TextField("TLS Port", value: Binding(
                     get: { draft.connectionPort }, set: { draft.spiceTLSPort = $0 }
                 ), format: .number.grouping(.never))
                 .monospacedDigit()
-            } else {
+            } else if !draft.usesMacHighPerformance {
                 TextField("Port", value: $draft.port, format: .number)
                     .monospacedDigit()
             }
             tunnelPicker
+            if !draft.usesMacHighPerformance && (!draft.usesProxmox || draft.proxmoxVMID != nil) {
+                Picker("System", selection: $draft.platform) {
+                    ForEach(RemoteOS.allCases) { platform in
+                        Text(platform.title).tag(platform)
+                    }
+                }
+                .onChange(of: draft.platform) { _, _ in
+                    if draft.supportedDisconnectAction == .none { draft.disconnectAction = nil }
+                }
+            }
             if unsupportedTunnel {
                 Label("This protocol does not support the selected tunnel.",
                       systemImage: "exclamationmark.triangle")
                     .foregroundStyle(Theme.Colors.danger)
             }
+            if !draft.usesProxmox || draft.proxmoxVMID != nil {
+                if !draft.isValid && !unsupportedTunnel {
+                    Label(
+                        missingFieldsMessage,
+                        systemImage: "exclamationmark.circle.fill"
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(Theme.Colors.danger)
+                }
+            }
         } header: {
-            Text("Address")
+            Text("Basic Information")
         } footer: {
             Text(addressFooter)
             if case .edit(let old) = mode, (old.protocolKind ?? .vnc) != (draft.protocolKind ?? .vnc) {
@@ -328,33 +349,19 @@ public struct ConnectionEditorView: View {
                            draft: $draft, lookup: proxmox)
         }
 
-        if !draft.usesProxmox || draft.proxmoxVMID != nil {
-            Section {
-                TextField("Name", text: $draft.name, prompt: Text("Studio Mac"))
-                Picker("System", selection: $draft.platform) {
-                    ForEach(RemoteOS.allCases) { platform in
-                        Text(platform.title).tag(platform)
+    }
+
+    private var librarySection: some View {
+        Section {
+            if draft.section == .custom, !store.groups.isEmpty {
+                Picker("Group", selection: $draft.groupID) {
+                    Text("None").tag(UUID?.none)
+                    ForEach(store.groups) { group in
+                        Text(group.name).tag(UUID?.some(group.id))
                     }
                 }
-                .disabled(draft.usesMacHighPerformance)
-                .onChange(of: draft.platform) { _, _ in
-                    if draft.supportedDisconnectAction == .none { draft.disconnectAction = nil }
-                }
-
-                if !draft.isValid && !unsupportedTunnel {
-                    Label(
-                        missingFieldsMessage,
-                        systemImage: "exclamationmark.circle.fill"
-                    )
-                    .font(.footnote)
-                    .foregroundStyle(Theme.Colors.danger)
-                }
-            } header: {
-                Text("Details")
+                .pickerStyle(.menu)
             }
-        }
-
-        Section {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Tile Colour")
                     .font(.subheadline)
@@ -364,15 +371,6 @@ public struct ConnectionEditorView: View {
             .padding(.vertical, 2)
 
             Toggle("Favorite", isOn: $draft.isFavorite)
-
-            if draft.section == .custom, !store.groups.isEmpty {
-                Picker("Group", selection: $draft.groupID) {
-                    Text("None").tag(UUID?.none)
-                    ForEach(store.groups) { group in
-                        Text(group.name).tag(UUID?.some(group.id))
-                    }
-                }
-            }
         } header: {
             Text("Library")
         } footer: {
@@ -580,6 +578,7 @@ public struct ConnectionEditorView: View {
     private var controlsSection: some View {
         if draft.usesMacHighPerformance {
             Section {
+                awakeToggle
                 Toggle("Enable control on connection", isOn: Binding(
                     get: { draft.controls.hpControlOnConnect == true },
                     set: { draft.controls.hpControlOnConnect = $0 }
@@ -617,6 +616,7 @@ public struct ConnectionEditorView: View {
         #endif
 
         Section {
+            awakeToggle
             if DisconnectAction.options(for: draft.platform).count > 1 {
                 Picker("Before Disconnecting", selection: Binding(
                     get: { draft.supportedDisconnectAction },
@@ -653,51 +653,55 @@ public struct ConnectionEditorView: View {
     }
 
     @ViewBuilder
-    private var advancedSection: some View {
-        if draft.usesMacHighPerformance {
-            Section {
-                Picker("Remote resolution", selection: Binding(
-                    get: { draft.macDisplaySize ?? .hd }, set: { draft.macDisplaySize = $0 }
-                )) {
-                    ForEach(MacDisplaySize.allCases, id: \.self) { size in
-                        Text(verbatim: size.title).tag(size)
-                    }
-                }
-                #if os(macOS)
-                Toggle("Keep Mac Awake", isOn: $draft.controls.keepScreenAwake)
-                #else
-                Toggle("Keep Screen Awake", isOn: $draft.controls.keepScreenAwake)
-                #endif
-            } header: { Text("Display") } footer: {
-                Text("The remote display may go dark during the session.")
-            }
-        } else { standardAdvanced }
+    private var awakeToggle: some View {
+        #if os(macOS)
+        Toggle("Keep Mac Awake", isOn: $draft.controls.keepScreenAwake)
+            .help("Prevent idle sleep during a session. The display can still sleep.")
+        #else
+        Toggle("Keep Screen Awake", isOn: $draft.controls.keepScreenAwake)
+        #endif
     }
 
     @ViewBuilder
-    private var standardAdvanced: some View {
-        Section {
-            if !draft.usesSpice {
-                Picker("JPEG Quality", selection: Binding(
-                    get: { draft.initialQuality },
-                    set: { draft.quality = $0 }
-                )) {
-                    ForEach(ConnectionQuality.allCases) { quality in
-                        Text(quality.title).tag(quality)
-                    }
-                }
-                Picker("Frame Update Mode", selection: Binding(
-                    get: { draft.initialFrameUpdatePolicy },
-                    set: { draft.frameUpdatePolicy = $0 }
-                )) {
-                    ForEach(FrameUpdatePolicy.allCases) { policy in
-                        Text(policy.title).tag(policy)
-                    }
-                }
-                #if os(macOS)
-                .help("Live streaming requires server support. Other servers use on-demand updates.")
-                #endif
+    private var displaySection: some View {
+        if draft.usesMacHighPerformance {
+            Section {
+                HPResolutionPicker(selection: Binding(
+                    get: { draft.macDisplaySize ?? .hd }, set: { draft.macDisplaySize = $0 }
+                ))
+            } header: { Text("Display") } footer: {
+                Text("The remote display may go dark during the session.")
             }
+        } else {
+            standardDisplay
+        }
+    }
+
+    @ViewBuilder
+    private var streamingOptions: some View {
+        Picker("JPEG Quality", selection: Binding(
+            get: { draft.initialQuality },
+            set: { draft.quality = $0 }
+        )) {
+            ForEach(ConnectionQuality.allCases) { quality in
+                Text(quality.title).tag(quality)
+            }
+        }
+        Picker("Frame Update Mode", selection: Binding(
+            get: { draft.initialFrameUpdatePolicy },
+            set: { draft.frameUpdatePolicy = $0 }
+        )) {
+            ForEach(FrameUpdatePolicy.allCases) { policy in
+                Text(policy.title).tag(policy)
+            }
+        }
+        #if os(macOS)
+        .help("Live streaming requires server support. Other servers use on-demand updates.")
+        #endif
+    }
+
+    private var standardDisplay: some View {
+        Section {
             Picker("Display Scaling", selection: $draft.controls.scaling) {
                 ForEach([RemoteContentMode.fit, .fill]) { mode in
                     Text(mode.title).tag(mode)
@@ -721,12 +725,6 @@ public struct ConnectionEditorView: View {
                 )
             )
             Toggle("Reconnect Automatically", isOn: $draft.controls.autoReconnect)
-            #if os(macOS)
-            Toggle("Keep Mac Awake", isOn: $draft.controls.keepScreenAwake)
-                .help("Prevent idle sleep during a session. The display can still sleep.")
-            #else
-            Toggle("Keep Screen Awake", isOn: $draft.controls.keepScreenAwake)
-            #endif
         } header: {
             Text("Display")
         } footer: {
@@ -962,6 +960,8 @@ public struct ConnectionEditorView: View {
 private enum EditorSection: String, CaseIterable, Identifiable {
     case connection
     case security
+    case display
+    case library
     case controls
     case advanced
 
@@ -971,6 +971,8 @@ private enum EditorSection: String, CaseIterable, Identifiable {
         switch self {
         case .connection: NSLocalizedString("Connection", comment: "Editor section")
         case .security: NSLocalizedString("Security", comment: "Editor section")
+        case .display: NSLocalizedString("Display", comment: "Editor section")
+        case .library: NSLocalizedString("Library", comment: "Editor section")
         case .controls: NSLocalizedString("Controls", comment: "Editor section")
         case .advanced: NSLocalizedString("Advanced", comment: "Editor section")
         }
@@ -980,6 +982,8 @@ private enum EditorSection: String, CaseIterable, Identifiable {
         switch self {
         case .connection: "display"
         case .security: "lock.shield"
+        case .display: "rectangle.on.rectangle"
+        case .library: "square.grid.2x2"
         case .controls: "hand.point.up.left"
         case .advanced: "slider.horizontal.3"
         }
@@ -1021,5 +1025,38 @@ struct PlainInputStyle: ViewModifier {
         #else
         content.autocorrectionDisabled()
         #endif
+    }
+}
+
+struct ConnectionProtocolPicker: View {
+    @Binding var selection: DesktopProtocol
+    let allowsHP: Bool
+    var quick = false
+
+    var body: some View {
+        Picker("Connection Type", selection: $selection) {
+            Text("VNC").tag(DesktopProtocol.vnc)
+            if allowsHP {
+                Text("Mac High Performance (Experimental)").tag(DesktopProtocol.macHighPerformance)
+            }
+            if !quick {
+                Text("SPICE TLS (Experimental)").tag(DesktopProtocol.spice)
+                Text("Proxmox VE").tag(DesktopProtocol.proxmox)
+            }
+        }
+        .pickerStyle(.menu)
+    }
+}
+
+struct HPResolutionPicker: View {
+    @Binding var selection: MacDisplaySize
+
+    var body: some View {
+        Picker("Remote resolution", selection: $selection) {
+            ForEach(MacDisplaySize.allCases, id: \.self) { size in
+                Text(verbatim: size.title).tag(size)
+            }
+        }
+        .pickerStyle(.menu)
     }
 }
