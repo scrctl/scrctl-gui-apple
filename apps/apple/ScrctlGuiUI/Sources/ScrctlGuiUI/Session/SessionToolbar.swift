@@ -514,7 +514,7 @@ private struct SessionToolbarControl: View {
             } label: {
                 Label("Send Local Clipboard", systemImage: "arrow.up.doc")
             }
-            .disabled(model.isObserving || (model.profile.usesMacHighPerformance && !model.sharedClipboard))
+            .disabled(model.isObserving || (model.profile.usesMacHighPerformance && model.canShareClipboard && !model.sharedClipboard))
 
             if !model.profile.usesSpice && !model.profile.usesMacHighPerformance {
                 Button {
@@ -530,7 +530,7 @@ private struct SessionToolbarControl: View {
             } label: {
                 Label("Copy Remote Clipboard", systemImage: "arrow.down.doc")
             }
-            .disabled(model.profile.usesMacHighPerformance && !model.sharedClipboard)
+            .disabled(model.profile.usesMacHighPerformance && model.canShareClipboard && !model.sharedClipboard)
             if model.canShareClipboard {
                 Divider()
                 Toggle("Use Shared Clipboard", isOn: Binding(

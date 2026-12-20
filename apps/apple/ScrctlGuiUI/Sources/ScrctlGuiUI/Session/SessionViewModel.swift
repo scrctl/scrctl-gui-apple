@@ -128,15 +128,16 @@ public final class SessionViewModel {
     private(set) var spiceLayoutAllowsResize = true
     var clipboardAvailable: Bool {
         if profile.usesMacHighPerformance {
-            #if os(macOS)
             return state.isConnected && !isObserving
-            #else
-            return false
-            #endif
         }
         return !profile.usesSpice || (spiceClipboard && state.isConnected && !isObserving)
     }
-    var canShareClipboard: Bool { clipboardAvailable && !service.usesTemporarySpiceFile }
+    var canShareClipboard: Bool {
+        #if os(iOS)
+        if profile.usesMacHighPerformance { return false }
+        #endif
+        return clipboardAvailable && !service.usesTemporarySpiceFile
+    }
     var shouldWatchClipboard: Bool { !profile.usesMacHighPerformance && canShareClipboard && sharedClipboard && state.isConnected && !isObserving }
     @ObservationIgnored private var clipboardGeneration = 0
     public private(set) var canToggleObserveMode = true

@@ -143,6 +143,7 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
 
     /// Files announced to the server, keyed by their transfer handle. The
     /// server answers a drag-in with `.uploadRequest(handle:path:)`.
+    private var hpServices = false
     private var pendingUploads: [UInt32: [URL]] = [:]
     /// Last file name seen for an upload, so a bare ack can clear the UI.
     private var uploadFileNames: [UInt32: String] = [:]
@@ -1079,6 +1080,12 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                 handle: handle,
                 fileUrls: files.map(\.absoluteString)
             )
+            if hpServices {
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 15_000_000_000)
+                    await self?.expireUpload(handle)
+                }
+            }
         } catch {
             pendingUploads[handle] = nil
             uploadFileNames[handle] = nil
@@ -1091,6 +1098,15 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
             )))
             continuation.yield(.transferFinished(names: [], destination: ""))
         }
+    }
+
+    private func expireUpload(_ handle: UInt32) async {
+        guard pendingUploads.removeValue(forKey: handle) != nil else { return }
+        uploadFileNames[handle] = nil
+        continuation.yield(.failure(NSLocalizedString(
+            "The Mac did not accept the drop. Show the desktop and try again.", comment: "HP upload")))
+        continuation.yield(.transferFinished(names: [], destination: ""))
+        try? await session?.cancelTransfer(handle: handle)
     }
 
     private static func isUploadable(_ url: URL) -> Bool {
@@ -1430,6 +1446,24 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         default:
             break
         }
+    }
+
+    /// Only the HP service receiver is consumed here. The HP player owns video and input.
+    public func attachHPServices(_ native: ScrctlGuiCore.RemoteSession, observing: Bool) {
+        guard session == nil, !finished else { return }
+        self.observing = observing
+        sharedClipboard = false
+        hpServices = true
+        session = native
+        startEventPump(native)
+    }
+
+    public func observeHPServices(_ value: Bool) {
+        observing = value
+    }
+
+    public func detachHPServices() {
+        finish(reason: nil)
     }
 
     private func startEventPump(_ session: ScrctlGuiCore.RemoteSession) {

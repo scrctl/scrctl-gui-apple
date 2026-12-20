@@ -774,3 +774,5 @@
 "Pointer speed" = "指针速度";
 "Pointer acceleration" = "指针加速";
 "Applies across sessions on this Mac. Pointer settings affect captured relative motion only." = "适用于此 Mac 上的所有会话。指针设置仅影响捕获后的相对移动。";
+
+"The Mac did not accept the drop. Show the desktop and try again." = "Mac 未接受文件拖放，请显示桌面后重试。";

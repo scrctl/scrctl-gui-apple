@@ -899,6 +899,13 @@ public protocol HpSessionProtocol: AnyObject, Sendable {
 
     func submit(record: Data)  -> Bool
 
+    /**
+     * Claim once after Ready. Shares the authenticated transport and its lifetime.
+     */
+    func takeServices()  -> RemoteSession?
+
+    func trafficTotals()  -> TrafficTotals
+
 }
 open class HpSession: HpSessionProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -963,6 +970,19 @@ public static func `open`(host: String, size: String, username: String, password
 })
 }
 
+public static func openVia(host: String, size: String, username: String, password: String, route: NetworkRoute?)throws  -> HpSession  {
+    return try  FfiConverterTypeHpSession_lift(try rustCallWithError(FfiConverterTypeSessionFailure_lift) {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_constructor_hpsession_open_via(
+        FfiConverterString.lower(host),
+        FfiConverterString.lower(size),
+        FfiConverterString.lower(username),
+        FfiConverterString.lower(password),
+        FfiConverterOptionTypeNetworkRoute.lower(route),uniffiCallStatus
+    )
+})
+}
+
 
 
 open func disconnect()  {try! rustCall() {
@@ -993,6 +1013,27 @@ open func submit(record: Data) -> Bool  {
     uniffi_rfb_ffi_fn_method_hpsession_submit(
             self.uniffiCloneHandle(),
         FfiConverterData.lower(record),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Claim once after Ready. Shares the authenticated transport and its lifetime.
+     */
+open func takeServices() -> RemoteSession?  {
+    return try!  FfiConverterOptionTypeRemoteSession.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_hpsession_take_services(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func trafficTotals() -> TrafficTotals  {
+    return try!  FfiConverterTypeTrafficTotals_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_hpsession_traffic_totals(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -1471,6 +1512,8 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     func supportsFileUpload()  -> Bool
 
     func supportsSpiceAudio()  -> Bool
+
+    func trafficTotals()  -> TrafficTotals
 
     func uploadComplete(handle: UInt32) async throws 
     
@@ -2237,6 +2280,15 @@ open func supportsSpiceAudio() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_rfb_ffi_fn_method_remotesession_supports_spice_audio(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+open func trafficTotals() -> TrafficTotals  {
+    return try!  FfiConverterTypeTrafficTotals_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_remotesession_traffic_totals(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -3256,6 +3308,60 @@ public func FfiConverterTypeSpiceAudioPacket_lift(_ buf: RustBuffer) throws -> S
 #endif
 public func FfiConverterTypeSpiceAudioPacket_lower(_ value: SpiceAudioPacket) -> RustBuffer {
     return FfiConverterTypeSpiceAudioPacket.lower(value)
+}
+
+
+public struct TrafficTotals: Equatable, Hashable {
+    public var received: UInt64
+    public var sent: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(received: UInt64, sent: UInt64) {
+        self.received = received
+        self.sent = sent
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TrafficTotals: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTrafficTotals: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TrafficTotals {
+        return
+            try TrafficTotals(
+                received: FfiConverterUInt64.read(from: &buf),
+                sent: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TrafficTotals, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.received, into: &buf)
+        FfiConverterUInt64.write(value.sent, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTrafficTotals_lift(_ buf: RustBuffer) throws -> TrafficTotals {
+    return try FfiConverterTypeTrafficTotals.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTrafficTotals_lower(_ value: TrafficTotals) -> RustBuffer {
+    return FfiConverterTypeTrafficTotals.lower(value)
 }
 
 
@@ -4696,6 +4802,54 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeNetworkRoute: FfiConverterRustBuffer {
+    typealias SwiftType = NetworkRoute?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNetworkRoute.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNetworkRoute.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeRemoteSession: FfiConverterRustBuffer {
+    typealias SwiftType = RemoteSession?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeRemoteSession.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeRemoteSession.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeFrameDiagnostics: FfiConverterRustBuffer {
     typealias SwiftType = FrameDiagnostics?
 
@@ -5412,6 +5566,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_remotesession_supports_spice_audio() != 53978) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_traffic_totals() != 31572) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_remotesession_upload_complete() != 6976) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5446,6 +5603,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_hpsession_submit() != 29710) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_hpsession_take_services() != 26083) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_hpsession_traffic_totals() != 61673) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_proxmoxclient_machines() != 47810) {
@@ -5485,6 +5648,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_constructor_hpsession_open() != 44987) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_constructor_hpsession_open_via() != 6374) {
         return InitializationResult.apiChecksumMismatch
     }
 

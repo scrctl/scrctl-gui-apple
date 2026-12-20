@@ -82,6 +82,26 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
     private var synchronize: (@MainActor (Bool, Bool) -> Void)?
     private let output: AsyncStream<RemoteSessionEvent>.Continuation
     nonisolated let events: AsyncStream<RemoteSessionEvent>
+    private let transfers = UniFfiRemoteSession()
+    private var serviceTask: Task<Void, Never>?
+
+    func uploadFiles(_ urls: [URL]) async {
+        guard ready && !observing else { return }
+        await transfers.uploadFiles(urls)
+    }
+
+    func download(remotePath: String) async {
+        await transfers.download(remotePath: remotePath)
+    }
+
+    func beginDragOut() async -> [ScrctlGuiUI.RemoteFile] {
+        await transfers.beginDragOut()
+    }
+
+    func download(remotePath: String, toDirectory directory: URL) async throws -> URL {
+        try await transfers.download(remotePath: remotePath, toDirectory: directory)
+    }
+
     private var session: HpSession?
     private var consumer: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
@@ -163,7 +183,22 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
                     connected = true
                     input.width = CVPixelBufferGetWidth(pixel)
                     input.height = size == "1080p" ? 1080 : CVPixelBufferGetHeight(pixel)
-                    output.yield(.serverFeatures(appleRemote: true, fileUpload: false, fileDownload: false))
+                    if let native = active.takeServices() {
+                        await transfers.attachHPServices(native, observing: observing)
+                        guard self.session === active, !Task.isCancelled else { return }
+                        serviceTask = Task { [output, transfers] in
+                            for await event in transfers.events {
+                                if Task.isCancelled { return }
+                                switch event {
+                                case .transferProgress, .transferFinished, .downloadProgress, .downloadComplete, .failure, .clipboard:
+                                    output.yield(event)
+                                default: break
+                                }
+                            }
+                        }
+                        output.yield(.serverFeatures(appleRemote: true, fileUpload: native.supportsFileUpload(),
+                                                     fileDownload: native.supportsFileDownload()))
+                    }
                     output.yield(.framebufferSize(width: input.width, height: input.height))
                     output.yield(.state(.connected))
                 }
@@ -198,6 +233,9 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         consumer?.cancel()
         releaseInput()
         session?.disconnect()
+        serviceTask?.cancel()
+        serviceTask = nil
+        Task { [transfers] in await transfers.detachHPServices() }
         session = nil
         ready = false
         synchronize = nil
@@ -210,6 +248,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
     func setObserveMode(_ observing: Bool) async {
         if observing { releaseInput() }
         self.observing = observing || !ready
+        await transfers.observeHPServices(self.observing)
         synchronize?(self.observing, false)
     }
 
@@ -233,8 +272,14 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         for record in MobileHPInput.key(event) { write(record) }
     }
 
-    func sendClipboard(_ text: String, automatic: Bool) async throws { throw RemoteTransferError.unsupported }
+    func sendClipboard(_ text: String, automatic: Bool) async throws {
+        guard ready, !observing, !automatic else { throw RemoteTransferError.unsupported }
+        try await transfers.sendClipboard(text, automatic: false)
+    }
     func setClipboardSharing(_ enabled: Bool) async throws { if enabled { throw RemoteTransferError.unsupported } }
-    func requestClipboard() async throws -> Bool { false }
+    func requestClipboard() async throws -> Bool {
+        guard ready, !observing else { throw RemoteTransferError.unsupported }
+        return try await transfers.requestClipboard()
+    }
     func selectDisplay(_ id: Int?) async throws {}
 }

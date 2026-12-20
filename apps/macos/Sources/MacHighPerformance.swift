@@ -106,10 +106,35 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
         }
     }
     var interrupted = false
+    private let transfers = UniFfiRemoteSession()
+    private var serviceTask: Task<Void, Never>?
+
+    func uploadFiles(_ urls: [URL]) async {
+        guard foregroundControl else { return }
+        await transfers.uploadFiles(urls)
+    }
+
+    func download(remotePath: String) async {
+        await transfers.download(remotePath: remotePath)
+    }
+
+    func beginDragOut() async -> [ScrctlGuiUI.RemoteFile] {
+        await transfers.beginDragOut()
+    }
+
+    func download(remotePath: String, toDirectory directory: URL) async throws -> URL {
+        try await transfers.download(remotePath: remotePath, toDirectory: directory)
+    }
+
     private var session: HpSession?
     var canControl = false
     var controlling = false {
-        didSet { if visible { synchronize?(!controlling, sharing) } }
+        didSet {
+            if visible {
+                synchronize?(!controlling, sharing)
+                Task { [transfers, controlling] in await transfers.observeHPServices(!controlling) }
+            }
+        }
     }
     private(set) var controlSuspended = false
 
@@ -378,7 +403,22 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
                             guard target.checkedProfile(store) != nil else { stop(); failure = true; return }
                             visible = true
                             displayed = true
-                            output.yield(.serverFeatures(appleRemote: true, fileUpload: false, fileDownload: false))
+                            if let native = active.takeServices() {
+                                await transfers.attachHPServices(native, observing: !controlling)
+                                guard self.session === active, !Task.isCancelled else { return }
+                                serviceTask = Task { [output, transfers] in
+                                    for await event in transfers.events {
+                                        if Task.isCancelled { return }
+                                        switch event {
+                                        case .transferProgress, .transferFinished, .downloadProgress, .downloadComplete, .failure:
+                                            output.yield(event)
+                                        default: break
+                                        }
+                                    }
+                                }
+                                output.yield(.serverFeatures(appleRemote: true, fileUpload: native.supportsFileUpload(),
+                                                             fileDownload: native.supportsFileDownload()))
+                            }
                             output.yield(.framebufferSize(width: geometry.width, height: geometry.height))
                             output.yield(.state(.connected))
                         }
@@ -411,6 +451,9 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
         consumer?.cancel()
         timer?.cancel()
         session?.disconnect()
+        serviceTask?.cancel()
+        serviceTask = nil
+        Task { [transfers] in await transfers.detachHPServices() }
         session = nil
         canControl = false
         controlling = false

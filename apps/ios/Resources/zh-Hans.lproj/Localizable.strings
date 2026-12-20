@@ -715,3 +715,5 @@
 "Pointer speed" = "指针速度";
 "Pointer acceleration" = "指针加速";
 "Applies across sessions on this device. Pointer settings affect trackpad movement only." = "适用于本机所有支持的会话。指针设置仅影响触控板移动。";
+
+"The Mac did not accept the drop. Show the desktop and try again." = "Mac 未接受文件拖放，请显示桌面后重试。";
