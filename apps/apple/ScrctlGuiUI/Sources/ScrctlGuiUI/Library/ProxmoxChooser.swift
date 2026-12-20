@@ -113,7 +113,7 @@ struct ProxmoxCredentialFields: View {
 
     var body: some View {
         TextField("User Name", text: user, prompt: Text(verbatim: "root@pam"))
-        .usernameMenu(.proxmox, query: draft.username, saved: store.connections) { user.wrappedValue = $0 }
+        .usernameMenu(.proxmox, query: draft.username, saved: store.connections, host: draft.trimmedHost) { user.wrappedValue = $0 }
         .textContentType(.username)
         .autocorrectionDisabled()
         #if os(iOS)
@@ -125,15 +125,12 @@ struct ProxmoxCredentialFields: View {
                     .foregroundStyle(.secondary)
             }
         }
-        Toggle("Remember password for this connection", isOn: Binding(
-            get: { lookup.rememberPassword }, set: { lookup.setRememberPassword($0) }
-        ))
-        .disabled(lookup.loading)
-        SecureField(lookup.rememberPassword ? "Password" : "Password for this login only", text: Binding(
+        ConnectionPasswordField(password: Binding(
             get: { lookup.password }, set: { lookup.editPassword($0) }
-        ), prompt: Text("Connection password"))
-            .textContentType(.password)
-            .disabled(lookup.loading)
+        ), remember: Binding(
+            get: { lookup.rememberPassword }, set: { lookup.setRememberPassword($0) }
+        ), temporaryLogin: true)
+        .disabled(lookup.loading)
     }
 }
 

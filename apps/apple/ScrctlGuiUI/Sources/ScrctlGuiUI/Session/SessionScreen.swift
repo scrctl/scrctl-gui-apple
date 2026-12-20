@@ -243,7 +243,8 @@ public struct SessionScreen: View {
                     closeSession()
                 },
                 isHighPerformance: model.profile.usesMacHighPerformance,
-                hpCanRemember: model.nativeService?.canRemember == true
+                hpCanRemember: model.nativeService?.canRemember == true,
+                savedAccounts: store.connections
             )
             .interactiveDismissDisabled()
         }

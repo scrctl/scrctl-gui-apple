@@ -70,6 +70,35 @@ final class SpiceConnectionTests: XCTestCase {
     }
 
     @MainActor
+    func testGlobalUsernames() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["mac", "shared"], forKey: "recentUsers.macHighPerformance")
+        defaults.set(["shared"], forKey: "recentUsers.vnc")
+        XCTAssertEqual(RecentUsernames.names(.proxmox, defaults: defaults), ["shared", "mac"])
+        RecentUsernames.record("mac", for: .vnc, defaults: defaults)
+        XCTAssertEqual(RecentUsernames.names(.macHighPerformance, defaults: defaults), ["mac", "shared"])
+        RecentUsernames.record("mac", for: .proxmox, remove: true, defaults: defaults)
+        XCTAssertEqual(RecentUsernames.names(.vnc, defaults: defaults), ["shared"])
+    }
+
+    @MainActor
+    func testPasswordReuseRequiresSameMacAndAccount() {
+        let hp = ConnectionProfile(name: "mac", host: "10.0.0.1", protocolKind: .macHighPerformance, username: "user")
+        var vnc = ConnectionProfile(name: "mac", host: "10.0.0.1", username: "user")
+        XCTAssertTrue(ConnectionEditorView.sameMacAccount(hp, vnc))
+        vnc.username = "other"
+        XCTAssertFalse(ConnectionEditorView.sameMacAccount(hp, vnc))
+        vnc.username = "user"
+        vnc.port = 5901
+        XCTAssertFalse(ConnectionEditorView.sameMacAccount(hp, vnc))
+        vnc.port = 5900
+        vnc.host = "10.0.0.2"
+        XCTAssertFalse(ConnectionEditorView.sameMacAccount(hp, vnc))
+    }
+
+    @MainActor
     func testUsernameSelectionKeepsHostAndPort() {
         let address = RecentUsernames.address("vnc://old@[::1]:5901", with: "a@b")
         XCTAssertEqual(VNCLink.parse(userInput: address)?.username, "a@b")

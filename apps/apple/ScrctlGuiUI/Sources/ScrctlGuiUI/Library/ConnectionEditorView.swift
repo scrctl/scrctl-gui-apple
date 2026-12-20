@@ -23,6 +23,10 @@ public struct ConnectionEditorView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var draft: ConnectionProfile
+    @State private var protocolDrafts: [DesktopProtocol: ConnectionProfile] = [:]
+    @State private var declinedHP = false
+    @State private var declinedVNC = false
+    @State private var loadedSecrets = false
     @State private var password: String = ""
     @State private var removeVNC = false
     @State private var removeTicket = false
@@ -76,6 +80,8 @@ public struct ConnectionEditorView: View {
         }
         .onAppear {
             applySettingsDefaults()
+            guard !loadedSecrets else { return }
+            loadedSecrets = true
             if !isCreating && draft.usesProxmox {
                 proxmox.restore(draft)
             } else if draft.usesMacHighPerformance {
@@ -94,10 +100,18 @@ public struct ConnectionEditorView: View {
                 }
             }
         }
-        .onChange(of: store.hpAccount(draft)) { _, _ in
-            hpPassword = ""
-            hpRemember = false
-            hpPasswordChanged = false
+        .onChange(of: draft.trimmedHost) { _, _ in invalidateRoute() }
+        .onChange(of: routeChoice) { _, _ in invalidateRoute() }
+        .onChange(of: store.hpTunnelRevision(draft.tunnelID)) { _, _ in invalidateRoute() }
+        .onChange(of: draft.port) { _, _ in
+            password = ""
+            rememberVNC = false
+            removeVNC = true
+        }
+        .onChange(of: draft.spiceTLSPort) { _, _ in
+            spiceTicket = ""
+            rememberTicket = false
+            removeTicket = true
         }
         .sheet(item: $newTunnel) { tunnel in
             TunnelEditor(tunnel: tunnel, legacy: legacySource,
@@ -388,23 +402,17 @@ public struct ConnectionEditorView: View {
     private var securitySection: some View {
         if draft.usesMacHighPerformance {
             Section {
-                TextField("User Name", text: $draft.username).modifier(PlainInputStyle())
-                    .usernameMenu(.macHighPerformance, query: draft.username, saved: store.connections) {
-                        draft.username = $0
+                TextField("User Name", text: hpUsername).modifier(PlainInputStyle())
+                    .usernameMenu(.macHighPerformance, query: draft.username, saved: store.connections, host: draft.trimmedHost) {
+                        hpUsername.wrappedValue = $0
                     }
-                Toggle("Remember password for this connection", isOn: Binding(
+                ConnectionPasswordField(password: Binding(
+                    get: { hpPassword }, set: { hpPassword = $0; hpPasswordChanged = true }
+                ), remember: Binding(
                     get: { hpRemember },
-                    set: { value in
-                        hpRemember = value
-                        hpPasswordChanged = true
-                        if !value { hpPassword = "" }
-                    }
+                    set: { hpRemember = $0; declinedHP = !$0; hpPasswordChanged = true }
                 ))
                 if hpRemember {
-                    SecureField("Password", text: Binding(
-                        get: { hpPassword },
-                        set: { hpPassword = $0; hpPasswordChanged = true }
-                    )).textContentType(.password)
                     if !ConnectionProfile.validHPPassword(hpPassword) {
                         Text("Use up to 63 UTF-8 bytes without null characters.").foregroundStyle(.red)
                     }
@@ -447,12 +455,9 @@ public struct ConnectionEditorView: View {
             }
         } else if draft.usesSpice {
             Section {
-                Toggle("Remember ticket", isOn: $rememberTicket)
-                    .onChange(of: rememberTicket) { _, enabled in if !enabled { spiceTicket = ""; removeTicket = true } }
-                if rememberTicket {
-                    SecureField("SPICE Ticket", text: $spiceTicket, prompt: Text("Optional"))
-                        .modifier(PlainInputStyle())
-                }
+                ConnectionPasswordField(password: $spiceTicket, remember: Binding(
+                    get: { rememberTicket }, set: { rememberTicket = $0; removeTicket = !$0 }
+                ), ticket: true)
             } header: {
                 Text("Authentication")
             } footer: {
@@ -500,17 +505,14 @@ public struct ConnectionEditorView: View {
             if draft.authentication.requiresUsername {
                 TextField("User Name", text: $draft.username, prompt: Text("Remote account"))
                     .modifier(PlainInputStyle())
-                    .usernameMenu(.vnc, query: draft.username, saved: store.connections) { draft.username = $0 }
+                    .usernameMenu(.vnc, query: draft.username, saved: store.connections, host: draft.trimmedHost) { draft.username = $0 }
                     .onChange(of: draft.username) { _, _ in password = ""; removeVNC = true }
             }
 
             if draft.authentication != .none {
-                Toggle("Remember password for this connection", isOn: $rememberVNC)
-                    .onChange(of: rememberVNC) { _, enabled in if !enabled { password = ""; removeVNC = true } }
-            }
-            if draft.authentication != .none && rememberVNC {
-                SecureField("Password", text: $password, prompt: Text("Connection password"))
-                    .modifier(PlainInputStyle())
+                ConnectionPasswordField(password: $password, remember: Binding(
+                    get: { rememberVNC }, set: { rememberVNC = $0; declinedVNC = !$0; removeVNC = !$0 }
+                ))
                 if let passwordRequiredError {
                     Label(passwordRequiredError, systemImage: "exclamationmark.circle.fill")
                         .font(.footnote)
@@ -783,38 +785,91 @@ public struct ConnectionEditorView: View {
         draft.proxmoxFingerprint = nil
     }
 
+    private var hpUsername: Binding<String> {
+        Binding(get: { draft.username }, set: { value in
+            if value != draft.username {
+                hpPassword = ""
+                hpPasswordChanged = true
+                draft.username = value
+            }
+        })
+    }
+
+    private func invalidateRoute() {
+        password = ""
+        rememberVNC = false
+        removeVNC = true
+        hpPassword = ""
+        hpRemember = false
+        hpPasswordChanged = false
+        spiceTicket = ""
+        rememberTicket = false
+        removeTicket = true
+        protocolDrafts.removeValue(forKey: .proxmox)
+        proxmox.clear()
+    }
+
     private func selectProtocol(_ kind: DesktopProtocol) {
-        guard kind != (draft.protocolKind ?? .vnc) else { return }
-        if draft.usesProxmox || kind == .proxmox {
-            proxmox.clear()
+        let current = draft.protocolKind ?? .vnc
+        guard kind != current else { return }
+        if draft.usesProxmox { proxmox.clear(keepingPassword: true) }
+        let origin = draft
+        protocolDrafts[current] = origin
+        if let previous = protocolDrafts[kind] {
+            draft.username = previous.username
+            draft.authentication = previous.authentication
+            draft.platform = previous.platform
+            draft.disconnectAction = previous.disconnectAction
+            draft.proxmoxVMID = previous.proxmoxVMID
+            draft.proxmoxFingerprint = previous.proxmoxFingerprint
+            draft.proxmoxPort = previous.proxmoxPort
+            draft.spiceCAPEM = previous.spiceCAPEM
+        } else {
             draft.clearProxmoxTarget()
-            draft.username = ""
             draft.spiceCAPEM = nil
-            password = ""
-            spiceTicket = ""
             draft.authentication = .vncPassword
+            if current == .proxmox || kind == .proxmox || kind == .spice {
+                draft.username = ""
+            }
             if kind == .proxmox {
                 draft.platform = .generic
                 draft.disconnectAction = nil
             }
-        }
-        if kind == .macHighPerformance || draft.usesMacHighPerformance {
-            password = ""
-            spiceTicket = ""
-            draft.authentication = kind == .macHighPerformance ? .macOSAccount : .vncPassword
             if kind == .macHighPerformance {
+                draft.authentication = .macOSAccount
                 draft.platform = .macos
                 draft.disconnectAction = nil
                 #if os(macOS)
                 if draft.username.isEmpty { draft.username = NSUserName() }
                 #endif
+            } else if kind == .vnc && current == .macHighPerformance {
+                draft.authentication = .macOSAccount
             }
         }
-        rememberVNC = false
-        rememberTicket = false
-        password = ""
-        spiceTicket = ""
         draft.protocolKind = kind == .vnc ? nil : kind
+        guard (current == .vnc && kind == .macHighPerformance) ||
+              (current == .macHighPerformance && kind == .vnc) else { return }
+        if draft.username.isEmpty { draft.username = origin.username }
+        guard Self.sameMacAccount(origin, draft) else { return }
+        if kind == .macHighPerformance, origin.authentication.requiresUsername,
+           !declinedHP, hpPassword.isEmpty, rememberVNC, ConnectionProfile.validHPPassword(password) {
+            hpPassword = password
+            hpRemember = true
+            hpPasswordChanged = true
+        } else if kind == .vnc, !declinedVNC, password.isEmpty, hpRemember,
+                  ConnectionProfile.validHPPassword(hpPassword) {
+            draft.authentication = .macOSAccount
+            password = hpPassword
+            rememberVNC = true
+        }
+    }
+
+    static func sameMacAccount(_ from: ConnectionProfile, _ to: ConnectionProfile) -> Bool {
+        let user = from.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ConnectionProfile.validMacHost(from.trimmedHost) && from.trimmedHost == to.trimmedHost &&
+            from.connectionPort == 5900 && to.connectionPort == 5900 &&
+            !from.hasInlineTunnel && !to.hasInlineTunnel && from.tunnelID == to.tunnelID &&
+            !user.isEmpty && user == to.username.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func applySettingsDefaults() {
@@ -1095,21 +1150,34 @@ struct HPResolutionPicker: View {
 
 @MainActor
 enum RecentUsernames {
-    static func names(_ kind: DesktopProtocol, saved: [ConnectionProfile] = []) -> [String] {
-        let recent = UserDefaults.standard.stringArray(forKey: "recentUsers." + kind.rawValue) ?? []
-        let accounts = saved.filter { !$0.isDiscovered && ($0.protocolKind ?? .vnc) == kind }
-        var seen = Set<String>()
-        return (recent + accounts.map(\.username)).map {
+    private static let globalKey = "recentUsers.global"
+    private static let hiddenKey = "recentUsers.hidden"
+    private static let legacy = [DesktopProtocol.vnc, .macHighPerformance, .proxmox].map { "recentUsers." + $0.rawValue }
+
+    static func names(_ kind: DesktopProtocol, saved: [ConnectionProfile] = [], host: String = "",
+                      defaults: UserDefaults = .standard) -> [String] {
+        let recent = defaults.stringArray(forKey: globalKey) ?? legacy.flatMap { defaults.stringArray(forKey: $0) ?? [] }
+        let accounts = saved.filter { !$0.isDiscovered }
+        let local = Set(accounts.filter { !host.isEmpty && $0.trimmedHost.caseInsensitiveCompare(host) == .orderedSame }.map(\.username))
+        let sameKind = Set(accounts.filter { ($0.protocolKind ?? .vnc) == kind }.map(\.username))
+        var seen = Set(defaults.stringArray(forKey: hiddenKey) ?? [])
+        let names = (recent + accounts.map(\.username)).map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines)
         }.filter { !$0.isEmpty && seen.insert($0).inserted }
+        func rank(_ name: String) -> Int { local.contains(name) ? 0 : sameKind.contains(name) ? 1 : 2 }
+        return names.sorted { rank($0) < rank($1) }
     }
 
-    static func record(_ value: String, for kind: DesktopProtocol) {
+    static func record(_ value: String, for kind: DesktopProtocol, remove: Bool = false,
+                       defaults: UserDefaults = .standard) {
         let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard kind != .spice, !name.isEmpty, name.count <= 256,
               name.rangeOfCharacter(from: .controlCharacters) == nil else { return }
-        let recent = [name] + names(kind).filter { $0 != name }
-        UserDefaults.standard.set(Array(recent.prefix(10)), forKey: "recentUsers." + kind.rawValue)
+        let recent = names(kind, defaults: defaults).filter { $0 != name }
+        let hidden = (defaults.stringArray(forKey: hiddenKey) ?? []).filter { $0 != name }
+        defaults.set(Array(((remove ? [] : [name]) + recent).prefix(30)), forKey: globalKey)
+        defaults.set(remove ? hidden + [name] : hidden, forKey: hiddenKey)
+        legacy.forEach { defaults.removeObject(forKey: $0) }
     }
 
     static func address(_ raw: String, with name: String) -> String {
@@ -1126,21 +1194,72 @@ enum RecentUsernames {
 extension View {
     @MainActor
     func usernameMenu(_ kind: DesktopProtocol, query: String, saved: [ConnectionProfile] = [],
-                      select: @escaping (String) -> Void) -> some View {
-        let names = RecentUsernames.names(kind, saved: saved)
-        let matches = names.filter { $0.lowercased().hasPrefix(query.lowercased()) }
-        return HStack {
+                      host: String = "", select: @escaping (String) -> Void) -> some View {
+        HStack {
             self
-            if !names.isEmpty {
-                Menu {
-                    ForEach(matches + names.filter { !matches.contains($0) }, id: \.self) { name in
-                        Button { select(name) } label: { Text(verbatim: name) }
-                    }
-                } label: {
-                    Label("Recent usernames", systemImage: "chevron.down").labelStyle(.iconOnly)
-                }
-                .fixedSize()
-            }
+            UsernameMenu(kind: kind, query: query, saved: saved, host: host, select: select)
         }
+    }
+}
+
+private struct UsernameMenu: View {
+    let kind: DesktopProtocol
+    let query: String
+    let saved: [ConnectionProfile]
+    let host: String
+    let select: (String) -> Void
+    @State private var removed = Set<String>()
+
+    var body: some View {
+        let names = RecentUsernames.names(kind, saved: saved, host: host).filter { !removed.contains($0) }
+        let matches = names.filter { $0.lowercased().hasPrefix(query.lowercased()) }
+        if !names.isEmpty {
+            Menu {
+                ForEach(matches + names.filter { !matches.contains($0) }, id: \.self) { name in
+                    Button { select(name) } label: { Text(verbatim: name) }
+                }
+                Divider()
+                Menu("Remove from history") {
+                    ForEach(names, id: \.self) { name in
+                        Button(role: .destructive) {
+                            RecentUsernames.record(name, for: kind, remove: true)
+                            removed.insert(name)
+                        } label: { Text(verbatim: name) }
+                    }
+                }
+            } label: {
+                Label("Recent usernames", systemImage: "chevron.down").labelStyle(.iconOnly)
+            }
+            .fixedSize()
+        }
+    }
+}
+
+struct ConnectionPasswordField: View {
+    @Binding var password: String
+    var remember: Binding<Bool>?
+    var ticket = false
+    var temporaryLogin = false
+
+    var body: some View {
+        if let remember {
+            Toggle(ticket ? "Remember ticket" : "Remember password for this connection", isOn: Binding(
+                get: { remember.wrappedValue },
+                set: { enabled in
+                    remember.wrappedValue = enabled
+                    if !enabled { password = "" }
+                }
+            ))
+        }
+        if remember?.wrappedValue != false || temporaryLogin {
+            SecureField(label, text: $password)
+                .textContentType(.password)
+                .autocorrectionDisabled()
+        }
+    }
+
+    private var label: LocalizedStringKey {
+        if ticket { return "SPICE Ticket" }
+        return temporaryLogin && remember?.wrappedValue == false ? "Password for this login only" : "Password"
     }
 }

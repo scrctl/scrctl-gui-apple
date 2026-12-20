@@ -19,6 +19,7 @@ public struct CredentialPrompt: View {
     var isHighPerformance = false
 
     var hpCanRemember = false
+    var savedAccounts: [ConnectionProfile] = []
 
     private var showsProgress: Bool {
         isConnecting && (isProxmox || isHighPerformance)
@@ -104,7 +105,7 @@ public struct CredentialPrompt: View {
                         .focused($focused, equals: .username)
                         .submitLabel(.next)
                         .onSubmit { focused = .password }
-                        .usernameMenu(.vnc, query: username) { username = $0 }
+                        .usernameMenu(.vnc, query: username, saved: savedAccounts) { username = $0 }
                         .onChange(of: username) { _, _ in password = "" }
                 } else if !isSpice {
                     Button("Use a Mac account") {
@@ -183,7 +184,7 @@ public struct CredentialPrompt: View {
 
     @ViewBuilder
     private var passwordEntry: some View {
-        SecureField(LocalizedStringKey(isSpice && !isProxmox ? "SPICE Ticket" : "Password"), text: $password)
+        ConnectionPasswordField(password: $password, ticket: isSpice && !isProxmox)
             .textContentType(.password)
             .focused($focused, equals: .password)
             .submitLabel(.go)

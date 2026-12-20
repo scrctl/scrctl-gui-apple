@@ -65,7 +65,7 @@ public struct QuickConnectView: View {
                             .autocorrectionDisabled()
                         HPQuickTunnelPicker(id: $tunnelID)
                         TextField("Mac account", text: $account)
-                            .usernameMenu(.macHighPerformance, query: account, saved: store.connections) { account = $0 }
+                            .usernameMenu(.macHighPerformance, query: account, saved: store.connections, host: host) { account = $0 }
                             .textContentType(.username)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -136,11 +136,11 @@ public struct QuickConnectView: View {
                 }
                 HPQuickTunnelPicker(id: $tunnelID)
                 TextField("Mac account", text: $account)
-                    .usernameMenu(.macHighPerformance, query: account, saved: store.connections) { account = $0 }
+                    .usernameMenu(.macHighPerformance, query: account, saved: store.connections, host: host) { account = $0 }
                 if !user.isEmpty && !ConnectionProfile.validMacAccount(user) {
                     Text("Enter a Mac account of up to 63 UTF-8 bytes.").foregroundStyle(.red)
                 }
-                SecureField("Remote Mac password", text: $password).onSubmit(connect)
+                ConnectionPasswordField(password: $password).onSubmit(connect)
                 if !password.isEmpty && !ConnectionProfile.validHPPassword(password) {
                     Text("Use up to 63 UTF-8 bytes without null characters.").foregroundStyle(Theme.Colors.danger)
                 }
@@ -189,7 +189,7 @@ public struct QuickConnectView: View {
         TextField("vnc://user@host:5900", text: $address)
             .focused($addressFocused)
             .onSubmit(connect)
-            .usernameMenu(.vnc, query: link?.username ?? "", saved: store.connections) {
+            .usernameMenu(.vnc, query: link?.username ?? "", saved: store.connections, host: link?.host ?? "") {
                 address = RecentUsernames.address(address, with: $0)
             }
             #if os(iOS)
