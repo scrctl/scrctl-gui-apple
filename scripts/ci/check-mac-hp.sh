@@ -14,5 +14,8 @@ if otool -L "$exe" | grep -F '/AVConference.framework/'; then
   echo 'Production HP must use Core negotiation' >&2
   exit 1
 fi
-test -s "$app/Contents/Resources/zh-Hans.lproj/Localizable.strings"
-plutil -extract 'Mac High Performance (Experimental)' raw "$app/Contents/Resources/zh-Hans.lproj/Localizable.strings" >/dev/null
+for lang in zh-Hans zh-Hant; do
+  dir="$app/Contents/Resources/$lang.lproj"
+  plutil -extract 'Mac High Performance (Experimental)' raw "$dir/Localizable.strings" >/dev/null
+  plutil -extract NSLocalNetworkUsageDescription raw "$dir/InfoPlist.strings" >/dev/null
+done

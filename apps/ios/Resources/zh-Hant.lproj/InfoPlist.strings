@@ -1,0 +1,3 @@
+"NSPhotoLibraryAddUsageDescription" = "Scrctl 會把遠端工作階段的截圖儲存到你的相簿。";
+"NSFaceIDUsageDescription" = "使用 Face ID 解鎖 Scrctl。";
+"NSLocalNetworkUsageDescription" = "Scrctl 會在區域網路上尋找共享螢幕的電腦。";

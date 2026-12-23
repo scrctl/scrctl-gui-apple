@@ -12,6 +12,7 @@ options:
     - en
     - Base
     - zh-Hans
+    - zh-Hant
 
 settings:
   base:

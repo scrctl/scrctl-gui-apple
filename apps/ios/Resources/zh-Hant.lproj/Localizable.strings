@@ -1,0 +1,733 @@
+/*
+   Localizable.strings (zh-Hant)
+   Scrctl Apple apps — Traditional Chinese.
+
+   English is the development language: the keys are the English source
+   strings, so a missing entry simply falls back to English at runtime.
+   Protocol and product names (VNC, SSH, WireGuard, Scrctl)
+   are intentionally left untranslated.
+*/
+
+/* MARK: - Common actions */
+"Cancel" = "取消";
+"Save" = "儲存";
+"Done" = "完成";
+"OK" = "好";
+"Close" = "關閉";
+"Connect" = "連線";
+"Disconnect" = "中斷連線";
+"Reconnect" = "重新連線";
+"Delete" = "刪除";
+"Duplicate" = "複製連線";
+"Edit" = "編輯";
+"Import" = "匯入";
+"Download" = "下載";
+"Settings" = "設定";
+"Optional" = "選填";
+
+/* MARK: - Library sections and navigation */
+"Nearby" = "附近";
+"Custom" = "自訂";
+"All Connections" = "所有連線";
+"Library" = "連線庫";
+"Library tabs" = "連線庫分頁";
+"Services" = "服務";
+"Search" = "搜尋";
+"Search Connections" = "搜尋連線";
+"Search connections" = "搜尋連線";
+"Clear search" = "清除搜尋";
+"Choose a Library" = "選擇連線庫";
+"Select a section in the sidebar to see its connections." = "在邊欄中選擇一個分區以查看其中的連線。";
+"Find a saved computer by name, address, section or user name." = "按名稱、位址、分區或使用者名稱尋找已儲存的電腦。";
+
+/* MARK: - Library content */
+"New Connection" = "新增連線";
+"Delete Connection?" = "刪除連線？";
+"Delete “%@”?" = "刪除「%@」？";
+"Delete…" = "刪除…";
+"Edit…" = "編輯…";
+"This removes the connection from this device. You can add it again at any time." = "這會將連線從此裝置移除。你可以隨時重新新增。";
+"No Connections" = "暫無連線";
+"No Results" = "無結果";
+"No connections match “%@”." = "沒有與「%@」匹配的連線。";
+"No connections in %@ match “%@”." = "「%@」中沒有與「%@」匹配的連線。";
+"Computers discovered on this network appear here. You can also add one manually." = "在此網路中發現的計算機會顯示在這裡。你也可以手動新增。";
+"Add a computer to start a remote session." = "新增一臺電腦以開始遠端工作階段。";
+
+/* MARK: - Phone library subtitles */
+"1 computer discovered" = "發現 1 臺電腦";
+"%lld computers discovered" = "發現 %lld 臺電腦";
+"Connections shared with you" = "分享給你的連線";
+"1 saved computer" = "1 臺已儲存的電腦";
+"%lld saved computers" = "%lld 臺已儲存的電腦";
+"Across every section of your library" = "跨連線庫的所有分區";
+
+/* MARK: - Tiles */
+"Discovered nearby" = "附近發現";
+"%@ · Nearby" = "%@ · 附近";
+"Save to Library" = "儲存到連線庫";
+"Nearby discovery is unavailable. Allow local network access for Scrctl in Settings." = "附近發現不可用。請在設定中允許 Scrctl 存取本機網路。";
+"Tile colour" = "卡片顏色";
+"Tile Colour" = "卡片顏色";
+"Connects to this remote screen" = "連線到這臺遠端螢幕";
+"Ocean" = "海洋";
+"Plum" = "梅紫";
+"Forest" = "森林";
+"Ember" = "餘燼";
+"Midnight" = "午夜";
+"Orchid" = "蘭花";
+"Sand" = "沙丘";
+"Slate" = "石板";
+
+/* MARK: - Connection editor */
+"Edit Connection" = "編輯連線";
+"Configure a remote computer" = "設定遠端電腦";
+"Cancel editing" = "取消編輯";
+"Save connection" = "儲存連線";
+"Connection" = "連線";
+"Security" = "安全";
+"Controls" = "控制";
+"Advanced" = "高級";
+"Details" = "詳細資訊";
+"Address" = "位址";
+"Name" = "名稱";
+"Studio Mac" = "工作室 Mac";
+"System" = "系統";
+"Hostname" = "主機名";
+"hostname or IP address" = "主機名稱或 IP 位址";
+"Port" = "連接埠";
+"The server's hostname or IP address. VNC uses port 5900 by default." = "伺服器的主機名稱或 IP 位址。VNC 預設使用 5900 連接埠。";
+"Connects to %@." = "將連線到 %@。";
+"The colour appears only on this connection's library tile." = "該顏色僅用於此連線在連線庫中的卡片。";
+"Favorite" = "收藏";
+"Other" = "其他";
+"VNC Password" = "VNC 密碼";
+"macOS Account" = "macOS 帳號";
+"None" = "無";
+"Authentication" = "身分驗證";
+"User Name" = "使用者名稱";
+"Remote account" = "遠端帳號";
+"Password" = "密碼";
+"Connection password" = "連線密碼";
+"Passwords are stored in the system Keychain for this connection." = "密碼會儲存在此連線的系統鑰匙圈中。";
+"Enter a name and a hostname to continue." = "請輸入名稱和主機名以繼續。";
+"Enter a name to continue." = "請輸入名稱以繼續。";
+"Enter a hostname to continue." = "請輸入主機名以繼續。";
+
+/* MARK: - SSH tunnel */
+"Tunnel through SSH" = "透過 SSH 建立通道";
+"SSH host" = "SSH 主機";
+"Same as hostname" = "與主機名相同";
+"SSH port" = "SSH 連接埠";
+"SSH user name" = "SSH 使用者名稱";
+"SSH authentication" = "SSH 身分驗證";
+"Private Key" = "私密金鑰";
+"Private key" = "私密金鑰";
+"SSH password" = "SSH 密碼";
+"Choose a key…" = "選擇金鑰…";
+"Keys from ~/.ssh" = "來自 ~/.ssh 的金鑰";
+"Browse…" = "瀏覽…";
+"No imported keys yet" = "尚未匯入金鑰";
+"Keys are stored in the Keychain" = "金鑰儲存在鑰匙圈中";
+"Import Key…" = "匯入金鑰…";
+"Key passphrase" = "金鑰口令";
+"Host key SHA-256 (optional)" = "主機金鑰 SHA-256（選填）";
+"SSH Tunnel" = "SSH 通道";
+"The VNC address is resolved from the SSH host. SSH secrets are stored in the Keychain." = "VNC 位址將透過 SSH 主機解析。SSH 金鑰資訊儲存在鑰匙圈中。";
+"SSH user name is required." = "請填寫 SSH 使用者名稱。";
+"SSH port must be between 1 and 65535." = "SSH 連接埠必須在 1 到 65535 之間。";
+"Choose a private key from ~/.ssh." = "請從 ~/.ssh 中選擇一個私密金鑰。";
+"Import a private key to continue." = "請匯入一個私密金鑰以繼續。";
+"Choose an SSH private key for this connection." = "請為此連線選擇一個 SSH 私密金鑰。";
+"Import Failed" = "匯入失敗";
+"The selected file is not an SSH private key in PEM format." = "所選檔案不是 PEM 格式的 SSH 私密金鑰。";
+"Imported key" = "匯入的金鑰";
+"No SSH Keys" = "暫無 SSH 金鑰";
+"Import a private key to use key authentication over SSH." = "匯入私密金鑰以使用 SSH 金鑰認證。";
+"SSH Keys" = "SSH 金鑰";
+"Private keys imported for SSH tunnels are kept in the Keychain." = "為 SSH 通道匯入的私密金鑰儲存在鑰匙圈中。";
+
+/* MARK: - WireGuard */
+"WireGuard configuration" = "WireGuard 設定";
+"Import WireGuard Configuration…" = "匯入 WireGuard 設定…";
+"Remove Configuration" = "移除設定";
+"SSH, WireGuard and OpenVPN are mutually exclusive. Turn one off to save." = "SSH、WireGuard 與 OpenVPN 互斥。請關閉其中一個後再儲存。";
+"SSH, WireGuard and OpenVPN are mutually exclusive. Choose one." = "SSH、WireGuard 與 OpenVPN 互斥。請選擇其中一個。";
+"Import a wg-quick .conf file (64 KiB maximum). The configuration is stored with this connection and used instead of SSH or OpenVPN." = "匯入 wg-quick .conf 檔案（最大 64 KiB）。該設定會隨此連線儲存，並替代 SSH 或 OpenVPN 使用。";
+"Choose a WireGuard .conf file." = "請選擇 WireGuard 的 .conf 檔案。";
+"WireGuard configurations must be 64 KiB or smaller." = "WireGuard 設定不得大於 64 KiB。";
+"The WireGuard configuration is not UTF-8 text." = "此 WireGuard 設定不是 UTF-8 文字。";
+"The WireGuard configuration is empty." = "此 WireGuard 設定為空。";
+
+/* MARK: - OpenVPN */
+"OpenVPN profile" = "OpenVPN 設定";
+"Import OpenVPN Profile…" = "匯入 OpenVPN 設定…";
+"Import an .ovpn profile with embedded certificates (256 KiB maximum). The profile is stored with this connection and used instead of SSH or WireGuard." = "匯入內嵌憑證的 .ovpn 設定（最大 256 KiB）。該設定會隨此連線儲存，並替代 SSH 或 WireGuard 使用。";
+"Choose an OpenVPN .ovpn profile." = "請選擇 OpenVPN 的 .ovpn 設定。";
+"OpenVPN profiles must be 256 KiB or smaller." = "OpenVPN 設定不得大於 256 KiB。";
+"The OpenVPN profile is not UTF-8 text." = "此 OpenVPN 設定不是 UTF-8 文字。";
+"The OpenVPN profile is empty." = "此 OpenVPN 設定為空。";
+
+/* MARK: - Cursor and session defaults */
+"Cursor Mode" = "指標模式";
+"Cursor mode" = "指標模式";
+"Pointer" = "指標";
+"Touch" = "觸控";
+"Trackpad" = "觸控板";
+"Hybrid Mode" = "混合模式";
+"Taps jump the pointer to the touched spot. Drag to move the pointer." = "輕點會將指標移到觸控位置，拖移可移動指標。";
+"The screen behaves like a trackpad; the pointer moves relative to your fingers." = "螢幕如同觸控板，指標會相對手指移動。";
+"Tap where you touch. Drag to move the cursor and follow it with the desktop." = "輕點手指所在的位置。拖曳游標時，畫面跟隨游標。";
+"Connect in Observe Mode" = "以觀察模式連線";
+"Start in Observe Mode" = "以查看模式啟動";
+"Use Shared Clipboard" = "使用共享剪貼簿";
+"Session" = "工作階段";
+"Observe mode disables remote input. Shared Clipboard automatically exchanges text. You can also send or get text manually." = "查看模式會關閉遠端輸入。共享剪貼簿可自動同步文字，你也可以手動傳送或取得文字。";
+"Display Scaling" = "顯示縮放";
+"JPEG Quality" = "JPEG 畫質";
+"Low" = "低";
+"Balanced" = "均衡";
+"High" = "高";
+"Remember Selected Display" = "記住所選顯示器";
+"Invalid display ID." = "顯示器 ID 無效。";
+"Scale to Fit" = "適應大小";
+"Scale to Fill" = "填滿";
+"Stretch" = "拉伸";
+"Reconnect Automatically" = "自動重新連線";
+"Keep Screen Awake" = "保持螢幕常亮";
+"Display" = "顯示器";
+"Allow Pinching to Zoom" = "允許雙指縮放";
+"Scaling controls how the framebuffer fits the session window. Pinching zooms the remote desktop; turn it off to reserve two-finger gestures for scrolling. Automatic reconnect retries up to three times after an unexpected close." = "縮放決定畫面如何配合工作階段視窗。雙指可放大遠端桌面；關閉後將雙指手勢保留給捲動。意外中斷後，自動重新連線最多重試三次。";
+
+/* MARK: - Session toolbar and menus */
+"Show Toolbar" = "顯示工具欄";
+"Hide Toolbar" = "隱藏工具欄";
+"Show Keyboard" = "顯示鍵盤";
+"Hide Keyboard" = "隱藏鍵盤";
+"Download Remote File" = "下載遠端檔案";
+"Observe Mode On" = "查看模式已開啟";
+"Observe Mode Off" = "查看模式已關閉";
+"Observe" = "查看中";
+"Observe mode is on" = "查看模式已開啟";
+"Toggle Observe Mode" = "切換查看模式";
+"Close session" = "關閉工作階段";
+"Remote screen for %@" = "%@ 的遠端螢幕";
+"Tap to click, drag to move the pointer" = "輕點以按一下，拖移以移動指標";
+"Drop files to send" = "拖放檔案以傳送";
+"Select display" = "選擇顯示器";
+"All Displays" = "所有顯示器";
+"Display options" = "顯示選項";
+"Scaling" = "縮放";
+"Clipboard" = "剪貼簿";
+"Send Local Clipboard" = "傳送本機剪貼簿";
+"Copy Remote Clipboard" = "拷貝遠端剪貼簿";
+"Send, type or fetch clipboard text" = "傳送、模擬鍵盤輸入或取得剪貼簿文字";
+"Simulate Keyboard Input" = "模擬鍵盤輸入";
+"Review the text before typing it into the focused remote field. Results depend on the remote keyboard layout and Unicode support." = "請核對文字，點選「輸入」後將逐鍵輸入到遠端目前焦點處。輸入結果取決於遠端鍵盤設定和 Unicode 支援。";
+"Text to type" = "待輸入文字";
+"Enter text to type." = "請輸入文字。";
+"Limit the text to 4096 Unicode scalars." = "文字不能超過 4096 個 Unicode 標量。";
+"Remove control characters other than line breaks and tabs." = "請移除換行符、製表符以外的控制字元。";
+"Line breaks press Return and may run commands." = "換行會按下Return鍵，可能執行命令。";
+"Tabs may move focus to another field." = "製表符可能將焦點切換到其他輸入框。";
+"Typing…" = "正在輸入…";
+"Stop" = "停止";
+"Type" = "輸入";
+"Keyboard input stopped." = "鍵盤輸入已停止。";
+"Shared clipboard is turned off for this connection" = "此連線已關閉共享剪貼簿";
+
+/* MARK: - Keyboard accessory */
+"Escape" = "結束鍵";
+"Tab" = "製表鍵";
+"Control" = "控制鍵";
+"Option" = "選項鍵";
+"Command" = "命令鍵";
+"Left Arrow" = "左方向鍵";
+"Up Arrow" = "上方向鍵";
+"Down Arrow" = "下方向鍵";
+"Right Arrow" = "右方向鍵";
+"Return" = "Return鍵";
+"Backspace" = "退格鍵";
+
+/* MARK: - Session state and overlays */
+"Idle" = "空閒";
+"Connecting…" = "正在連線…";
+"Connected" = "已連線";
+"Reconnecting… (%lld)" = "正在重新連線…（%lld）";
+"Disconnected" = "已中斷連線";
+"Connecting to %@" = "正在連線到 %@";
+"Connection Closed" = "連線已關閉";
+"Connection closed" = "連線已關閉";
+"The remote computer ended the session." = "遠端電腦結束了此工作階段。";
+
+/* MARK: - Connection failures */
+"The server requires Apple authentication, but no username is configured." = "伺服器要求 Apple 帳號認證，但尚未設定使用者名稱。";
+"The server requires authentication, but no password is configured." = "伺服器要求身分驗證，但尚未設定密碼。";
+"Authentication failed. Check the username and password." = "身分驗證失敗，請檢查使用者名稱和密碼。";
+"The server refused the connection." = "伺服器拒絕了連線。";
+"A network error interrupted the connection." = "網路錯誤，連線已中斷。";
+"The server's RFB version is not supported." = "不支援伺服器的 RFB 版本。";
+"The server requires an authentication method this app does not support." = "伺服器要求的認證方式不受支援。";
+"The server sent data this app could not understand." = "伺服器返回了無法識別的資料。";
+"The remote screen data could not be decoded." = "無法解碼遠端畫面。";
+"The tunnel connection failed." = "通道連線失敗。";
+"The SSH tunnel failed." = "SSH 通道連線失敗。";
+"The connection was closed." = "連線已關閉。";
+"The connection settings are invalid." = "連線設定無效。";
+"Enter a password to continue." = "請輸入密碼後再繼續。";
+"The password could not be saved to the Keychain." = "密碼無法儲存到系統鑰匙圈。";
+"Cannot Save Connection" = "無法儲存連線";
+"Disconnect from “%@”?" = "中斷與「%@」的連線？";
+"The remote session ends. You can reconnect from the library at any time." = "遠端工作階段將結束。你可以隨時從連線庫重新連線。";
+"%@, %@ cursor mode" = "%@，%@ 指標模式";
+
+/* MARK: - File transfer */
+"File Actions" = "檔案操作";
+"No items were saved." = "沒有儲存任何項目。";
+"File Transfers" = "檔案傳輸";
+"Sent Files" = "已傳送的檔案";
+"Received Files" = "已接收的檔案";
+"No File Transfers" = "暫無檔案傳輸";
+"Sent to %@" = "已傳送至 %@";
+"Saved in %@" = "已儲存於 %@";
+"On My iPhone or iPad / Scrctl / Downloads / %@" = "在我的 iPhone 或 iPad 上 / Scrctl / Downloads / %@";
+"Show in Finder" = "在訪達中顯示";
+"Open" = "打開";
+"Share" = "分享";
+"Send Files…" = "傳送檔案…";
+"File Transfer in Progress" = "檔案傳輸中";
+"Disconnecting will cancel the current file transfers." = "中斷連線將取消目前的檔案傳輸。";
+"Download complete. Open File Transfers to view saved items." = "下載完成。請打開「檔案傳輸」查看已儲存的項目。";
+"Enter the POSIX path of a file on the remote computer. You can find its save location in File Transfers." = "請輸入遠端電腦上檔案的 POSIX 路徑。儲存位置可在「檔案傳輸」中查看。";
+"Download Complete" = "下載完成";
+"Saved to %@" = "已儲存到 %@";
+"/path/on/remote/computer" = "/遠端/電腦/上的/路徑";
+"Enter the POSIX path of a file on the remote computer. It is saved to your Downloads folder." = "請輸入遠端電腦上檔案的 POSIX 路徑，檔案將儲存到你的「下載」資料夾。";
+"Sending %@… %lld%%" = "正在傳送 %@… %lld%%";
+"Sending %@…" = "正在傳送 %@…";
+"Downloading %@… %lld%%" = "正在下載 %@… %lld%%";
+"Downloading %@…" = "正在下載 %@…";
+"%lld files" = "%lld 個檔案";
+"file" = "檔案";
+"Remote clipboard copied." = "已拷貝遠端剪貼簿。";
+"The local clipboard has no readable text, or clipboard access is unavailable." = "本機剪貼簿沒有可讀文字，或應用未獲讀取權限。";
+"Sent local clipboard." = "已傳送本機剪貼簿。";
+"Could not update clipboard sharing." = "無法更新剪貼簿分享設定。";
+"Check the text size and encoding. Classic VNC clipboards only support Latin-1." = "請檢查文字大小和編碼。傳統 VNC 剪貼簿只支援 Latin-1 字元。";
+"Could not send clipboard text." = "無法傳送剪貼簿文字。";
+"Requesting remote clipboard…" = "正在請求遠端剪貼簿…";
+"No clipboard text received." = "未收到剪貼簿文字。";
+"Copied the last text received from this server." = "已拷貝本次連線最近收到的文字。";
+"Copy text on the remote computer first." = "請先在遠端電腦上覆制文字。";
+"Could not request remote clipboard." = "無法請求遠端剪貼簿。";
+"Only regular files can be sent to the remote computer." = "只能向遠端電腦傳送普通檔案。";
+"The dropped items could not be read." = "無法讀取拖入的項目。";
+"Could not send files: %@" = "無法傳送檔案：%@";
+"File transfer failed: %@" = "檔案傳輸失敗：%@";
+"Enter a remote path to download." = "請輸入要下載的遠端路徑。";
+"The session is not connected." = "工作階段未連線。";
+"No local folder is available for downloads." = "沒有可用的本機下載資料夾。";
+"Could not download “%@”: %@" = "無法下載「%@」：%@";
+"Download failed: %@" = "下載失敗：%@";
+"Could not switch display: %@" = "無法切換顯示器：%@";
+"Display %lld" = "顯示器 %lld";
+
+/* MARK: - Settings */
+"Appearance" = "外觀";
+"Theme" = "主題";
+"Light" = "淺色";
+"Dark" = "深色";
+"Show Last Session Preview" = "顯示上次工作階段預覽";
+"Library Tile Size" = "連線庫卡片大小";
+"Compact" = "緊湊";
+"Comfortable" = "舒適";
+"Spacious" = "寬鬆";
+"Session Defaults" = "工作階段預設設定";
+"Confirm Before Disconnecting" = "中斷前確認";
+"Defaults apply to new connections. Existing connections keep their own settings." = "預設設定會應用於新連線。現有連線保留各自的設定。";
+"Restore Sample Connections" = "恢復示例連線";
+"Discover Nearby Computers" = "自動發現附近電腦";
+"Scrctl uses Bonjour to find computers sharing their screen on your local network. Local network access may be requested the first time." = "Scrctl 使用 Bonjour 發現本機網路中共享螢幕的電腦。首次使用時系統可能會請求本機網路權限。";
+"Restore sample connections?" = "恢復示例連線？";
+"Restore Samples" = "恢復示例";
+"The demo hosts are added to your library again. Existing connections are kept." = "演示主機會重新加入連線庫，現有連線會保留。";
+"Version" = "版本";
+"Protocol" = "協議";
+"Transport" = "傳輸方式";
+"Direct connection" = "直接連線";
+"Scrctl is open source software, licensed under AGPL-3.0." = "Scrctl 是開源軟體，採用 AGPL-3.0 許可。";
+"About" = "關於";
+
+/* MARK: - Updates (macOS) */
+"Update channel" = "更新通道";
+"Release" = "正式版";
+"Pre-release" = "預發佈版";
+"Snapshot" = "快照版";
+"Updates" = "更新";
+"Check for Updates" = "檢查更新";
+"Checking…" = "正在檢查…";
+"Downloading…" = "正在下載…";
+"Check GitHub Releases for a newer build." = "在 GitHub Releases 中檢查是否有更新版本。";
+"You're on the latest version for this channel." = "你已是最新版本（目前通道）。";
+"No releases published for this channel yet." = "此通道尚未發佈任何版本。";
+"A new build is available." = "有新版本可用。";
+"Couldn't check for updates: %@" = "無法檢查更新：%@";
+"Version %@ is available" = "版本 %@ 已可用";
+"Release Notes" = "發佈說明";
+"Download & Open Installer" = "下載並打開安裝程式";
+"No macOS asset in this release" = "此版本中沒有 macOS 安裝包";
+"Release receives stable builds, pre-release includes betas, and snapshot follows development builds. Installers are downloaded from GitHub Releases." = "正式版接收穩定構建，預發佈版包含測試版，快照版跟隨開發構建。安裝程式從 GitHub Releases 下載。";
+
+/* MARK: - macOS windows */
+"No Session" = "無工作階段";
+"Open a connection from the library." = "從連線庫中打開一個連線。";
+"Opening Session…" = "正在打開工作階段…";
+"Connection Not Found" = "找不到該連線";
+"This connection was removed from the library." = "此連線已從連線庫中移除。";
+
+/* MARK: - Session toolbar */
+"Toolbar" = "工具欄";
+"Show Toolbar on Launch" = "啟動時顯示工具欄";
+"Choose the buttons shown in the session toolbar." = "選擇工作階段工具欄中顯示的按鈕。";
+"Keyboard" = "鍵盤";
+"Select Display" = "選擇顯示器";
+"Observe Mode" = "查看模式";
+"Screenshot" = "螢幕截圖";
+"No remote frame to capture." = "暫無可截取的遠端畫面。";
+"Screenshot saved to Photos." = "螢幕截圖已儲存到相簿。";
+"Screenshot copied to clipboard." = "螢幕截圖已拷貝到剪貼簿。";
+
+/* MARK: - Library groups and sorting */
+"Group" = "群組";
+"New Group" = "新增群組";
+"Untitled Group" = "未命名群組";
+"Rename Group" = "重新命名群組";
+"Rename…" = "重新命名…";
+"Group Name" = "群組名稱";
+"Delete Group?" = "刪除群組？";
+"Connections in this group stay in the library." = "群組內的連線會保留在連線庫中。";
+"Add a computer to this group." = "向此群組新增一臺電腦。";
+"All" = "全部";
+"Move Up" = "上移";
+"Move Down" = "下移";
+"Sort Connections" = "排序方式";
+"Last Connected" = "上次連線";
+"Connection Count" = "連線計數";
+"Custom Order" = "自訂順序";
+"Grid" = "網格";
+"List" = "清單";
+"View Options" = "視圖選項";
+"More" = "更多";
+"Long-press a connection and choose Move Up or Move Down to arrange it." = "長按連線並選擇「上移」或「下移」來調整順序。";
+"Open in New Window" = "在新視窗打開";
+"Session" = "工作階段";
+
+/* MARK: - Shortcuts */
+"Connect to VNC Server" = "連線到 VNC 伺服器";
+"Open a remote screen in Scrctl." = "在 Scrctl 中打開遠端螢幕。";
+"Enter a hostname or IP address." = "請輸入主機名稱或 IP 位址。";
+"The port must be between 1 and 65535." = "連接埠必須在 1 到 65535 之間。";
+
+/* MARK: - Hot corners */
+"Hot Corners" = "觸發角";
+"Top Left" = "左上角";
+"Top Right" = "右上角";
+"Bottom Left" = "左下角";
+"Bottom Right" = "右下角";
+"Show Dock" = "顯示 Dock";
+
+/* MARK: - Quick connect */
+"Quick Connect" = "快速連線";
+"Open a session by entering its vnc:// address." = "輸入 vnc:// 位址以打開工作階段。";
+"Enter a valid vnc:// address." = "請輸入有效的 vnc:// 位址。";
+"Port defaults to 5900." = "連接埠預設為 5900。";
+
+/* MARK: - App lock */
+"Scrctl is Locked" = "Scrctl 已鎖定";
+"Unlock to access your saved connections." = "解鎖後可存取已儲存的連線。";
+"Unlock with Face ID" = "使用 Face ID 解鎖";
+"Unlock with Touch ID" = "使用 Touch ID 解鎖";
+"Unlock" = "解鎖";
+"Biometrics" = "生物識別";
+"Require Face ID" = "需要 Face ID";
+"Require Touch ID" = "需要 Touch ID";
+"Require Biometrics" = "需要生物識別";
+"Authentication is unavailable." = "目前無法使用身分驗證。";
+"Authentication failed. Try again." = "驗證失敗，請重試。";
+"Scrctl locks when you leave the app. Unlock with %@. Imported SSH keys are kept in the Keychain." = "離開 Scrctl 後會自動鎖定，使用 %@ 解鎖。匯入的 SSH 金鑰儲存在鑰匙圈中。";
+"Remote Commands" = "遠端命令";
+"Mission Control" = "調度中心";
+"Application Windows" = "App 視窗";
+"Move Left a Space" = "移至左側空間";
+"Move Right a Space" = "移至右側空間";
+"Show Desktop" = "顯示桌面";
+"Switch Applications" = "切換 App";
+"Spotlight" = "聚焦搜尋";
+"Force Quit…" = "強制結束…";
+"Lock Screen" = "鎖定螢幕";
+"Ctrl-Alt-Delete" = "Ctrl-Alt-Delete";
+"Task Manager" = "任務管理器";
+"Insert" = "插入鍵";
+
+"Curtain Mode" = "幕簾模式";
+"Enable Curtain Mode" = "開啟幕簾模式";
+"Disable Curtain Mode" = "關閉幕簾模式";
+
+"Authentication Required" = "需要身分驗證";
+
+"Remember Credentials" = "記住憑據";
+
+"Use a Mac account" = "使用 Mac 帳號";
+
+"The credentials could not be saved." = "無法儲存憑據。";
+"Mac Account — Request Shared Session" = "Mac 帳號 — 請求分享現有工作階段";
+"Choose a Mac Session" = "選擇 Mac 工作階段";
+"Another user is signed in on this Mac. Open a personal session with your Mac account, or ask to share the active session." = "此 Mac 上已有其他使用者登入。可使用你的 Mac 帳號打開個人工作階段，或請求分享目前工作階段。";
+"Open My Desktop" = "打開自己的桌面";
+"Join the Current Desktop" = "加入目前桌面";
+"Before Disconnecting" = "中斷連線前";
+"Log Out Remote User" = "註銷遠端使用者";
+"Remote action before disconnecting: %@" = "中斷連線前將在遠端執行：%@";
+"Hot Corner — %@" = "觸發角 — %@";
+
+"Mirror to External Display" = "投放到外接顯示器";
+"Picture Quality" = "畫質";
+"Could not change picture quality." = "無法切換畫質。";
+"Remote System Scale" = "遠端系統縮放";
+"Actual Size (1:1)" = "實際大小（1:1）";
+
+"Customize Session Toolbar" = "自訂工作階段工具欄";
+"Session Toolbar" = "工作階段工具欄";
+"Preview" = "預覽";
+"Reset" = "重置";
+"On Toolbar" = "工具欄上";
+"In More" = "更多選單中";
+"Move to More" = "移到更多選單";
+"Add to Toolbar" = "新增到工具欄";
+"The order applies to all connections. Each session only shows supported actions." = "此順序適用於所有連線。工作階段只顯示支援的操作。";
+"Waiting for the remote screen" = "正在等待遠端畫面";
+"The connection timed out." = "連線逾時。";
+"The remote computer did not send a picture." = "遠端電腦未傳送畫面。";
+
+"Or" = "或";
+"Requesting Permission…" = "正在請求許可…";
+"Approve the screen sharing request on the Mac." = "請在 Mac 上批准螢幕共享請求。";
+"Ask for Permission" = "請求許可";
+"Choose how to connect to this Mac." = "選擇連線這臺 Mac 的方式。";
+"The Mac did not grant screen sharing permission." = "Mac 未允許螢幕共享請求。";
+"Ask to Share as Guest" = "以訪客身分請求分享";
+
+"Frame Update Mode" = "畫面更新方式";
+"Live Streaming" = "即時推流";
+"On-Demand Frames" = "按需取影格";
+" (currently on demand)" = "（目前按需）";
+" (currently live)" = "（目前即時）";
+"Could not change frame update mode." = "無法切換畫面更新方式。";
+"Display Settings" = "畫面設定";
+"Automatic" = "自動";
+
+"Enter Full Screen" = "進入全螢幕";
+"Exit Full Screen" = "結束全螢幕";
+"Live Streaming (Unavailable)" = "即時推流（不可用）";
+
+"Debug information" = "偵錯資訊";
+"Panel position" = "面板位置";
+"Debug panel detail" = "偵錯面板顯示內容";
+"Summary" = "精簡";
+"Detailed" = "詳細";
+"Received RFB updates/s" = "收到的 RFB 更新/秒";
+"Core updates published/s" = "Core 發佈更新/秒";
+"Screen changes/s (not source FPS)" = "畫面變化/秒（非源影片影格率）";
+"Frame gaps (100, 500] ms" = "呈現間隔 (100, 500] 毫秒（次）";
+"Max frame gap (≤500 ms)" = "最大呈現間隔（≤500 毫秒）";
+"Receive speed" = "接收速度";
+"Core updates coalesced/s" = "Core 合併更新（次/秒）";
+"Push pauses this connection" = "推流暫停（本次連線累計）";
+"Push paused · draining backlog" = "推流已暫停，正在排空積壓";
+"Receive queue (TCP)" = "接收佇列（TCP）";
+"Estimated TCP drain (ms)" = "預計讀完 TCP 佇列（毫秒）";
+"Updates replaced before presentation/s" = "呈現前被替換的更新（次/秒）";
+"Pixel encodings (last 1 s)" = "畫面編碼（近 1 秒）";
+"No pixel updates" = "無像素更新";
+"Unknown" = "未知";
+
+/* Video decoding settings */
+"Performance" = "效能";
+"Video Decoding" = "畫面解碼";
+"Software" = "軟體";
+"Hardware (Metal)" = "硬體（Metal）";
+"Applies on the next connection. Metal accelerates eligible Adaptive DCT updates. Other encodings use software decoding." = "下次連線時生效。Metal 加速符合條件的 Adaptive DCT 更新，其他編碼使用軟體解碼。";
+"Hardware decoding is unavailable on this device." = "此裝置無法使用硬體解碼。";
+
+"Remote Resolution" = "遠端解析度";
+"Not connected" = "尚未連線";
+"View-only mode" = "僅觀看模式";
+"Requires SPICE guest agent resize support" = "需要 SPICE 客戶機代理支援調整解析度";
+"Shared Clipboard automatically exchanges text with the SPICE guest agent while you have control." = "共享剪貼簿會在你擁有控制權時與 SPICE 客戶機代理自動交換文字。";
+"The SPICE guest agent rejected the text. Check its size and encoding." = "SPICE 客戶機代理未接受文字。請檢查文字大小和編碼。";
+"Send or fetch clipboard text" = "傳送或取得剪貼簿文字";
+"Unavailable with Mac Screen Sharing" = "Mac 螢幕共享暫不支援";
+"Requires a single display" = "僅支援單屏桌面";
+"Requires SPICE display 0 as the only active display" = "僅在單獨啟用 SPICE 顯示器 0 時可用";
+"Server support unconfirmed" = "尚未確認伺服器支援";
+"Resizing…" = "正在調整…";
+"Keep Current Resolution" = "保持目前解析度";
+"Fit Remote Desktop to Window" = "自動適應視窗";
+"Custom Resolution…" = "自訂解析度…";
+"Width (px)" = "寬度（像素）";
+"Height (px)" = "高度（像素）";
+"Apply Resolution" = "應用解析度";
+"Width 320–8192, height 200–8192. Up to 16,777,216 pixels." = "寬度 320～8192，高度 200～8192，總像素不超過 16,777,216。";
+"The server did not confirm the requested resolution." = "伺服器未確認新解析度，請核對遠端畫面。";
+
+/* SPICE TLS */
+"Play Guest Audio" = "播放來賓音訊";
+"SPICE audio playback stopped." = "SPICE 音訊播放已停止。";
+"Could not change SPICE audio playback." = "無法切換 SPICE 音訊播放。";
+"Send File to Guest…" = "傳送檔案到來賓…";
+"Cancel Upload" = "取消上傳";
+"Upload canceled." = "已取消上傳。";
+"SPICE guest" = "SPICE 來賓";
+"Waiting for guest confirmation…" = "正在等待來賓確認…";
+"File sent to the SPICE guest." = "檔案已傳送到 SPICE 來賓。";
+"The SPICE upload failed. Choose a regular file and check the guest agent." = "SPICE 上傳失敗。請選擇普通檔案並檢查來賓代理。";
+"Saving a different protocol removes the previous protocol’s saved password or ticket." = "切換協議並儲存後，將移除原協議已儲存的密碼或票據。";
+"VNC" = "VNC";
+"SPICE TLS (Experimental)" = "SPICE TLS（實驗性）";
+"TLS Port" = "TLS 連接埠";
+"SPICE Ticket" = "SPICE 票據";
+"Choose a shared tunnel for SPICE in the connection editor." = "請在編輯連線時為 SPICE 選擇分享通道。";
+"The ticket is stored separately from your VNC password in Keychain." = "票據和 VNC 密碼分開儲存在系統鑰匙圈中。";
+"CA Certificate (PEM)" = "CA 憑證（PEM）";
+"Paste only PEM certificates, up to 256 KiB. Do not include private keys." = "請只貼上 PEM 憑證，大小不超過 256 KiB。請勿包含私密金鑰。";
+"Leave empty for public CAs. For a private or self-signed CA, paste its certificate here." = "使用公共 CA 時請留空。使用私有或自簽名 CA 時，請在此貼上其憑證。";
+"A SPICE session started in observe mode stays read-only until you reconnect with control enabled." = "以查看模式啟動的 SPICE 工作階段將保持只讀。如需控制，請關閉查看模式後重新連線。";
+"The SPICE ticket could not be saved to Keychain." = "無法將 SPICE 票據儲存到鑰匙圈。";
+"Use the server’s TLS port. Experimental support covers basic uncompressed drawing on one display channel." = "請填寫伺服器的 TLS 連接埠。實驗性支援限於單一顯示通道的基本未壓縮繪製。";
+"TLS port must be between 1 and 65535." = "TLS 連接埠必須介於 1 到 65535 之間。";
+"Check the CA certificate in Security." = "請檢查「安全」中的 CA 憑證。";
+"Check the SPICE hostname and TLS port." = "請檢查 SPICE 主機名和 TLS 連接埠。";
+"Open SPICE File…" = "打開 SPICE 檔案…";
+"Open SPICE connection?" = "打開 SPICE 連線？";
+"This connection is not saved. To reconnect, open a fresh .vv file." = "本次連線不會儲存。如需重新連線，請打開新的 .vv 檔案。";
+"Only open trusted files. This connection will not be saved." = "請確認檔案來源可信。本次連線不會儲存到連線庫。";
+"Cannot open SPICE file" = "無法開啟 SPICE 檔案";
+"Choose a valid TLS SPICE .vv file up to 256 KB." = "請選擇不超過 256 KB 且支援 TLS 的 SPICE .vv 檔案。";
+"To reconnect, open a fresh .vv file." = "如需重新連線，請打開新的 .vv 檔案。";
+"The SPICE ticket may have expired. Download a fresh .vv file and open it again." = "SPICE 票據可能已過期。請重新下載 .vv 檔案並打開。";
+"The SPICE ticket was rejected or may have expired. Enter a new ticket." = "SPICE 票據被拒絕或可能已過期。請輸入新票據。";
+"SPICE cannot type this text. Use Send Local Clipboard instead." = "SPICE 無法透過鍵盤輸入這段文字。請使用「傳送本機剪貼簿」。";
+"SPICE cannot type this text. Clipboard transfer requires a SPICE guest agent." = "SPICE 無法透過鍵盤輸入這段文字。使用剪貼簿傳輸需要 SPICE 客戶機代理。";
+
+/* Proxmox VE */
+"Proxmox VE" = "Proxmox VE";
+"HTTPS Port" = "HTTPS 連接埠";
+"Check the Proxmox VE address, user name and virtual machine." = "請檢查 Proxmox VE 位址、使用者名稱和虛擬機。";
+"Could not check the Proxmox VE certificate. Check the host and HTTPS port." = "無法檢查 Proxmox VE 憑證。請檢查主機和 HTTPS 連接埠。";
+"The Proxmox VE certificate has changed. Edit the connection and verify the fingerprint." = "Proxmox VE 憑證已更改。請編輯連線並重新核對指紋。";
+"Proxmox VE rejected the login or the session expired. Sign in again." = "Proxmox VE 登入失敗或工作階段已過期，請重新登入。";
+"Could not load virtual machines. Check your Proxmox VE permissions." = "無法取得虛擬機清單。請檢查 Proxmox VE 帳號權限。";
+"Could not open the console. Check that the VM is running, SPICE is enabled and you have console access." = "無法開啟控制檯。請確認虛擬機正在執行、已啟用 SPICE，且帳號有權使用控制檯。";
+"Could not reach Proxmox VE. Check the address and network connection." = "無法連線 Proxmox VE。請檢查位址和網路連線。";
+"Verify Server Certificate" = "核對伺服器憑證";
+"Server Certificate Changed" = "伺服器憑證已更改";
+"Compare this SHA-256 fingerprint with the server certificate before signing in." = "登入前，請將此 SHA-256 指紋與伺服器憑證的指紋進行核對。";
+"Trust and Sign In" = "信任並登入";
+"Loading virtual machines…" = "正在取得虛擬機清單…";
+"Refresh Virtual Machines" = "重新整理虛擬機清單";
+"Sign In and Choose a VM" = "登入並選擇虛擬機";
+"Linux PAM is the default. For other realms, enter the full account, such as user@pve." = "預設使用 Linux PAM。其他認證域請填寫完整帳號，例如 user@pve。";
+"Login Account" = "登入帳號";
+"No QEMU virtual machines are visible to this account." = "目前帳號下沒有可見的 QEMU 虛擬機。";
+"Virtual Machine" = "虛擬機";
+"Choose a VM" = "選擇虛擬機";
+"Running" = "執行中";
+"Stopped" = "已停止";
+"Trusted SHA-256 Fingerprint" = "已信任的 SHA-256 指紋";
+"Forget Certificate" = "忘記憑證";
+"Sign Out of Proxmox VE" = "結束 Proxmox VE 登入";
+"Could not remove the saved password." = "無法刪除已儲存的密碼。";
+"Enter the Proxmox VE server address. Scrctl requests a new SPICE console on each connection." = "請輸入 Proxmox VE 伺服器位址。每次連線時，Scrctl 都會重新申請 SPICE 控制檯。";
+"The SPICE console ticket was rejected. Reconnect to request a new ticket." = "SPICE 控制檯票據被拒絕，請重新連線以申請新票據。";
+"Two-factor authentication is not supported yet." = "暫不支援雙重認證。";
+
+/* MARK: - Shared tunnels */
+"Tunnels" = "通道";
+"Tunnel" = "通道";
+"Delete Tunnel" = "刪除通道";
+"New Tunnel…" = "新增通道…";
+"This connection only" = "僅此連線";
+"Save as Shared Tunnel…" = "另存為分享通道…";
+"Unavailable Tunnel" = "通道不可用";
+"This protocol currently supports direct connections only." = "目前協議暫時僅支援直連。";
+"Saved Keys" = "已儲存的金鑰";
+"Unavailable Key" = "金鑰不可用";
+"Could not save the SSH key to Keychain." = "無法將 SSH 金鑰儲存到鑰匙圈。";
+"The destination is resolved by the SSH host." = "目標位址由 SSH 主機解析。";
+"Enter the SSH host for this tunnel." = "請填寫此通道的 SSH 主機。";
+"Changes apply to all listed connections the next time they connect." = "以下連線將在下次連線時使用新設定。";
+"Import a wg-quick .conf file (64 KiB maximum)." = "匯入 wg-quick .conf 檔案（最大 64 KiB）。";
+"Import an .ovpn profile with embedded certificates (256 KiB maximum)." = "匯入內嵌憑證的 .ovpn 設定（最大 256 KiB）。";
+"Tunnel unavailable. Check its settings before connecting." = "通道不可用。請檢查通道設定後再連線。";
+"Could not save tunnel settings." = "無法儲存通道設定。";
+"Change the connections using this tunnel before deleting it." = "請先將使用此通道的連線切換到其他通道或直連。";
+"Choose a different tunnel name." = "請換一個通道名稱。";
+"This protocol does not support the selected tunnel." = "此協議不支援所選通道。";
+
+"Keep Mac Awake" = "保持 Mac 喚醒";
+"Prevent idle sleep during a session. The display can still sleep." = "工作階段期間阻止系統閒置睡眠，顯示器仍可休眠。";
+"Live streaming requires server support. Other servers use on-demand updates." = "即時推流需要伺服器支援。其他伺服器使用按需取影格。";
+"Mac LAN IPv4 address" = "Mac 的區域網路 IPv4 位址";
+"Remote resolution" = "遠端解析度";
+"Remote Mac password" = "遠端 Mac 的帳號密碼";
+"Video did not recover. Reconnect to continue." = "畫面未恢復，請重新連線。";
+"Mac account" = "Mac 帳號";
+"The remote display may go dark during the session." = "連線期間遠端顯示器可能變黑。";
+"Enter a private IPv4 address." = "請輸入區域網路內的 IPv4 位址。";
+"Use up to 63 UTF-8 bytes without null characters." = "密碼最多 63 個 UTF-8 位元組，且不能包含空字元。";
+"Mac High Performance (Experimental)" = "Mac 高效能（實驗性）";
+"Enter a Mac account of up to 63 UTF-8 bytes." = "請輸入 Mac 帳號名，最多 63 個 UTF-8 位元組。";
+"Check the Mac account, private IPv4 address and selected tunnel." = "請檢查 Mac 帳號、內網 IPv4 位址和所選通道。";
+"Scrctl cannot verify this Mac’s identity. Only connect on a trusted network." = "Scrctl 無法驗證遠端 Mac 的身分。請僅在可信網路中連線。";
+"Use a trusted network. Choose a tunnel that carries TCP and UDP, or connect directly. Manage the password in Security." = "請使用可信網路。可直連或選擇支援 TCP 和 UDP 的通道，密碼可在「安全」中管理。";
+"Enable control on connection" = "連線後啟用控制";
+"Share new text only while controlling the active window. Switching windows turns sharing off." = "僅在控制目前視窗時同步新拷貝的文字。切換視窗後會關閉分享。";
+"Save connection and remember password" = "儲存連線並記住密碼";
+"Mac screen sharing ended before the video stream could continue." = "Mac 螢幕共享已結束，影片傳輸中斷。";
+"Connected to the Mac, but no complete HEVC frame was displayed." = "已連線到 Mac，但未能顯示完整的 HEVC 畫面。";
+"Could not start Mac screen sharing. Check the address, account and Screen Sharing settings." = "未能建立 Mac 螢幕共享工作階段，請檢查位址、帳號和螢幕共享設定。";
+"Local Input Method" = "本機輸入法";
+"Switch Remote Input Source" = "切換遠端輸入法";
+"Committed text replaces the remote clipboard and is pasted automatically." = "提交的文字會覆蓋遠端剪貼簿並自動貼上。";
+"Enable Local Input Method to send composed text." = "請開啟「本機輸入法」傳送中文。";
+"Could not send text. Release modifiers or try a shorter message." = "文字未傳送。請鬆開組合鍵或縮短文字後重試。";
+"This connection has changed. Open it again." = "此連線已更改，請重新開啟。";
+
+"Connection info" = "連線資訊";
+"XDB local service" = "XDB 本機服務";
+"Slow" = "慢速";
+"Standard" = "標準";
+"Fast" = "快速";
+"Two-finger scrolling" = "雙指捲動";
+"Accelerate fast swipes" = "快滑加速";
+"Refresh picture" = "重新整理畫面";
+"Could not request a fresh picture. Try again." = "無法請求重新整理畫面，請重試。";
+"Pointer speed" = "指標速度";
+"Pointer acceleration" = "指標加速";
+"Applies across sessions on this device. Pointer settings affect trackpad movement only." = "適用於本機所有支援的工作階段。指標設定僅影響觸控板移動。";
+
+"The Mac did not accept the drop. Show the desktop and try again." = "Mac 未接受檔案拖放，請顯示桌面後重試。";
+
+"Connection Type" = "連線類型";
+"Enter a name in Library to continue." = "請在「連線庫」中填寫名稱。";
+
+"Recent usernames" = "歷史使用者名稱";
+"Remember ticket" = "為此連線記住票據";
+"Remember password for this connection" = "為此連線記住密碼";
+"Password for this login only" = "密碼（僅本次登入）";
+"Remove from history" = "從歷史記錄移除";
+
+"Show Password" = "顯示密碼";
+"Hide Password" = "隱藏密碼";
+"The password will be saved for the selected protocol." = "密碼將儲存在目前所選協議下。";
+"Locked" = "已鎖定";
