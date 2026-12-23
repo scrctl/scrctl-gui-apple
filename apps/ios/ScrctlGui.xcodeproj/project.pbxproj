@@ -175,10 +175,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				5A314F065D1C54C78AFD8D09 /* Assets.xcassets in Resources */,
-				41E924A96CD37640A746095C /* InfoPlist.strings in Resources */,
 				B69AF7F5D7FBCCCEA599ECFB /* InfoPlist.strings in Resources */,
-				86B0C1C6A07572C1EE07DA4E /* Localizable.strings in Resources */,
+				41E924A96CD37640A746095C /* InfoPlist.strings in Resources */,
 				58B33D2BBE4D5B4840A88DDF /* Localizable.strings in Resources */,
+				86B0C1C6A07572C1EE07DA4E /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
