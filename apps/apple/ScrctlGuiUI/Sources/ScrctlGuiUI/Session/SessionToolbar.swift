@@ -7,6 +7,7 @@ struct SessionToolbar: View {
 
     #if os(iOS)
     @State private var showingDisplaySettings = false
+    @State private var displayContentHeight: CGFloat = 320
     #endif
 
     let model: SessionViewModel
@@ -221,9 +222,19 @@ struct SessionToolbar: View {
                 }
             }
             .padding(14)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                if height > 0 { displayContentHeight = ceil(height) }
+            }
         }
+        .scrollBounceBehavior(.basedOnSize)
         .modifier(DesktopResolutionPrompt(model: model))
-        .frame(width: 246, height: model.profile.usesSpice ? 225 : (model.frameUpdateMode == nil ? 398 : 550))
+        .frame(width: 246)
+        .frame(idealHeight: displayMenuHeight, maxHeight: displayMenuHeight)
+    }
+
+    private var displayMenuHeight: CGFloat {
+        let limit: CGFloat = orientation == .vertical ? max(120, availableLength - 48) : 550
+        return min(displayContentHeight, limit)
     }
 
     private func displayHeading(_ title: LocalizedStringKey) -> some View {
