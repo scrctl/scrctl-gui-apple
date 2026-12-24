@@ -31,7 +31,9 @@ struct MacSessionWindow: View {
                 SessionScreen(model: model) {
                     dismissWindow()
                 }
-                .background(SessionWindowCloseGuard(model: model))
+                .background(SessionWindowCloseGuard(
+                    model: model, profileID: store.connection(id: model.profile.id)?.id
+                ))
                 .navigationTitle(model.mouseReleaseHint.map { "\(model.profile.name) — \($0)" } ?? model.profile.name)
                 .navigationSubtitle(model.profile.endpoint)
                 .focusedSceneValue(\.sessionCommands, commands(for: model))
