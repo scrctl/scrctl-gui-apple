@@ -1336,6 +1336,11 @@ public final class SessionViewModel {
 
     public func tap(at point: CGPoint, in size: CGSize) {
         guard state.isConnected, !isObserving, size.width > 0, size.height > 0 else { return }
+        // Trackpad clicks target the pointer anywhere on the touch surface.
+        // Direct taps outside the image must not clamp to a desktop edge.
+        if !isCenteredTrackpad {
+            guard let image = displayedImageRect(in: size), image.contains(point) else { return }
+        }
         if isCenteredTrackpad { recenterTrackpad(in: size) } else { stopRecentering() }
         let normalized = normalized(point, in: size)
         let button: PointerButton = PlatformInput.currentModifiers.contains(.control) ? .right : .left

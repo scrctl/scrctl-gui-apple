@@ -202,6 +202,32 @@ final class SessionDisplayTests: XCTestCase {
         }
     }
 
+    func testLetterboxTapsOnlyClickInTrackpadMode() async throws {
+        let transport = DisplayTestTransport()
+        let model = SessionViewModel(profile: ConnectionProfile(name: "Tap", host: "localhost"),
+                                     service: DisplayTestService(transport: transport))
+        model.start()
+        defer { model.stop() }
+        transport.emit(.framebufferSize(width: 1200, height: 800))
+        await waitUntil { model.state.isConnected && model.serverSize != nil }
+        let canvas = CGSize(width: 400, height: 800)
+        model.scheduleViewportUpdate(in: canvas, screenPixelWidth: 400)
+        let point = CGPoint(x: 50, y: 20)
+        for mode in [CursorMode.touch, .trackpadAndMouse] {
+            model.setCursorMode(mode)
+            let cursor = model.remoteCursor
+            model.tap(at: point, in: canvas)
+            XCTAssertEqual(model.remoteCursor, cursor)
+        }
+        model.setCursorMode(.trackpad)
+        let cursor = model.remoteCursor
+        model.tap(at: point, in: canvas)
+        await waitUntil { await transport.lastPointer?.action == .up }
+        let last = await transport.lastPointer
+        XCTAssertEqual(last?.x, cursor.x)
+        XCTAssertEqual(last?.y, cursor.y)
+    }
+
     func testTrackpadSendsThePositionShownByTheLocalCursor() async throws {
         let transport = DisplayTestTransport()
         let profile = ConnectionProfile(name: "Pointer fixture", host: "localhost")
