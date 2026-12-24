@@ -296,7 +296,6 @@ public struct SessionScreen: View {
 
             #if os(iOS)
             remoteCanvas
-                .ignoresSafeArea(.container, edges: matchPhoneScreen ? .all : [])
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             #endif
@@ -324,7 +323,6 @@ public struct SessionScreen: View {
             #if os(iOS)
             .clipped()
             .padding(toolbarInsets)
-            .ignoresSafeArea(.container, edges: matchPhoneScreen ? .all : [])
             #endif
             #if os(macOS)
             if model.state.isConnected && model.supportsFileDownload {
@@ -640,12 +638,7 @@ public struct SessionScreen: View {
     }
 
     #if os(iOS)
-    private var matchPhoneScreen: Bool {
-        model.profile.usesMacHighPerformance && model.profile.macDisplaySize?.fits == true
-    }
-
     private var toolbarInsets: EdgeInsets {
-        if matchPhoneScreen { return EdgeInsets() }
         #if os(iOS)
         guard !softwareKeyboardVisible else { return EdgeInsets() }
         #endif

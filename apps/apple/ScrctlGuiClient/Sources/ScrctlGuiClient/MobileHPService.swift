@@ -106,12 +106,14 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
     }
 
     private var orientationTask: Task<Void, Never>?
-    private var pendingPortrait: Bool?
+    private var pendingMode: MacDisplaySize?
     private static var displayPixels: CGSize {
         #if os(iOS)
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState == .foregroundActive }) {
-            let size = scene.coordinateSpace.bounds.size
+            // UIKit window insets exclude our toolbar and the software keyboard.
+            let size = scene.keyWindow.map { $0.bounds.inset(by: $0.safeAreaInsets).size }
+                ?? scene.coordinateSpace.bounds.size
             let factor = scene.screen.scale
             return CGSize(width: size.width * factor, height: size.height * factor)
         }
@@ -158,7 +160,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
                 for await _ in NotificationCenter.default.notifications(named: UIDevice.orientationDidChangeNotification).map({ _ in true }) {
                     do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
                     guard let self, let active, self.session === active else { return }
-                    self.updateOrientation()
+                    self.updateOrientation(choice)
                 }
             }
         }
@@ -189,6 +191,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         }
         consumer = Task { [weak self] in
             var last: UInt64 = 0
+            var displayedMode = mode
             var connected = false
             for await picture in pictures {
                 guard let self, !Task.isCancelled, self.session === active else { return }
@@ -204,13 +207,15 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
                 }
                 guard let pixel = picture.pixel else { continue }
                 let cw = CVPixelBufferGetWidth(pixel), ch = CVPixelBufferGetHeight(pixel)
-                guard let (w,h) = mode.visibleSize(codedWidth: cw, codedHeight: ch, dynamic: choice.fits) else {
+                let expected = pendingMode ?? displayedMode
+                guard let (w,h) = expected.visibleSize(codedWidth: cw, codedHeight: ch, dynamic: false) else {
+                    if pendingMode != nil, displayedMode.visibleSize(codedWidth: cw, codedHeight: ch, dynamic: false) != nil { continue }
                     finish(MacDisplaySize.mismatch(cw, ch))
                     return
                 }
                 let resized = !ready || w != input.width || h != input.height
-                if let pendingPortrait, (w < h) != pendingPortrait { continue }
-                pendingPortrait = nil
+                displayedMode = expected
+                pendingMode = nil
                 guard renderer?.updateFullFrame(pixelBuffer: pixel, visibleWidth: w, visibleHeight: h) == true else {
                     finish(String(localized: "Connected to the Mac, but no complete HEVC frame was displayed."))
                     return
@@ -244,7 +249,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
                     input.height = h
                     output.yield(.framebufferSize(width: w, height: h))
                 }
-                if choice.fits && resized { updateOrientation() }
+                if choice.fits && resized { updateOrientation(choice) }
             }
             guard let self, !Task.isCancelled, self.session === active else { return }
             finish(connected ? String(localized: "Mac screen sharing ended before the video stream could continue.") : firstFrameFailure)
@@ -266,14 +271,17 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         }
     }
 
-    private func updateOrientation() {
-        guard ready, pendingPortrait == nil, let session else { return }
+    private func updateOrientation(_ choice: MacDisplaySize) {
+        guard ready, pendingMode == nil, let session else { return }
         let pixels = Self.displayPixels
-        let portrait = pixels.width < pixels.height
-        guard portrait != (input.width < input.height), input.width != input.height else { return }
+        guard choice.fits else { return }
+        let next = choice.resolved(pixels: pixels)
+        let (w,h) = next.pixels
+        guard w != input.width || h != input.height else { return }
         releaseInput()
-        if session.submit(record: Data([8, portrait ? 1 : 0, 0, 0, 0, 0, 0, 0])) {
-            pendingPortrait = portrait
+        if session.submit(record: Data([9, 0, UInt8(w >> 8), UInt8(truncatingIfNeeded: w),
+                                       UInt8(h >> 8), UInt8(truncatingIfNeeded: h), 0, 0])) {
+            pendingMode = next
             ready = false
             waitForFrame(seconds: 15)
         }
@@ -287,6 +295,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
     private func finish(_ reason: String? = nil) {
         deadline?.cancel()
         orientationTask?.cancel()
+        pendingMode = nil
         consumer?.cancel()
         releaseInput()
         session?.disconnect()
