@@ -279,7 +279,6 @@ public struct QuickConnectView: View {
             profile.hpFitWindow = fitWindow
             profile = profile.normalized()
             if let onMobileMac {
-                profile.controls.hpControlOnConnect = true
                 onMobileMac(profile)
                 dismiss()
                 return

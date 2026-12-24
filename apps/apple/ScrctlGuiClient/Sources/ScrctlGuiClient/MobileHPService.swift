@@ -200,8 +200,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
                     if connected {
                         releaseInput()
                         ready = false
-                        observing = true
-                        synchronize?(true, false)
+                        // ready gates input until a complete frame returns. Keep the user’s mode.
                         waitForFrame(seconds: 5)
                     }
                 }
@@ -313,7 +312,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
 
     func setObserveMode(_ observing: Bool) async {
         if observing { releaseInput() }
-        self.observing = observing || !ready
+        self.observing = observing
         await transfers.observeHPServices(self.observing)
         synchronize?(self.observing, false)
     }

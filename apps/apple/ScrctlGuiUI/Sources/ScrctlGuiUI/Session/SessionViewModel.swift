@@ -2372,6 +2372,7 @@ public final class SessionViewModel {
             clearStickyModifiers()
         }
         isObserving.toggle()
+        store?.rememberObserveMode(isObserving, for: profile.id)
         if profile.usesSpice {
             resetClipboard()
             invalidateSpiceUpload()

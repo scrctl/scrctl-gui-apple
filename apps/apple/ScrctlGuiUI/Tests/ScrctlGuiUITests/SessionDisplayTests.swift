@@ -346,6 +346,20 @@ final class SessionDisplayTests: XCTestCase {
         XCTAssertEqual(model.pan.height, -80, accuracy: 0.001)
     }
 
+    func testOnlyManualObserveChoicePersistsForSavedConnection() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("connections.json")
+        let store = ConnectionStore(fileURL: file, seedDemoData: false)
+        let saved = ConnectionProfile(name: "Saved", host: "saved.local")
+        store.add(saved)
+        let model = SessionViewModel(profile: saved, connectionStore: store)
+        model.toggleObserveMode()
+        XCTAssertEqual(ConnectionStore(fileURL: file, seedDemoData: false).connection(id: saved.id)?.controls.startInObserveMode, true)
+        model.toggleObserveMode()
+        XCTAssertEqual(ConnectionStore(fileURL: file, seedDemoData: false).connection(id: saved.id)?.controls.startInObserveMode, false)
+    }
+
     func testLastCursorModePersistsForSavedAndNearbyDevices() {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -33,7 +33,14 @@ public final class ConnectionStore {
         self.decoder = Self.makeDecoder()
 
         if let stored = Self.load(from: self.fileURL, decoder: decoder) {
-            self.connections = stored.connections.filter { !$0.isDiscovered }
+            self.connections = stored.connections.filter { !$0.isDiscovered }.map { saved in
+                var profile = saved
+                if profile.usesMacHighPerformance, profile.controls.hpControlOnConnect == false {
+                    profile.controls.startInObserveMode = true
+                }
+                profile.controls.hpControlOnConnect = nil
+                return profile
+            }
             self.tunnels = stored.tunnels ?? []
             self.groups = stored.groups ?? []
             self.nearbyCursorModes = stored.nearbyCursorModes ?? [:]
@@ -352,6 +359,13 @@ public final class ConnectionStore {
             guard nearbyCursorModes[key] != mode else { return }
             nearbyCursorModes[key] = mode
         }
+        persist()
+    }
+
+    func rememberObserveMode(_ observing: Bool, for id: UUID) {
+        guard let index = connections.firstIndex(where: { $0.id == id && !$0.isDiscovered }),
+              connections[index].controls.startInObserveMode != observing else { return }
+        connections[index].controls.startInObserveMode = observing
         persist()
     }
 

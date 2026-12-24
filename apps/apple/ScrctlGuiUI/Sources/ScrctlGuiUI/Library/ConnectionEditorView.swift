@@ -596,10 +596,7 @@ public struct ConnectionEditorView: View {
         if draft.usesMacHighPerformance {
             Section {
                 awakeToggle
-                Toggle("Enable control on connection", isOn: Binding(
-                    get: { draft.controls.hpControlOnConnect == true },
-                    set: { draft.controls.hpControlOnConnect = $0 }
-                ))
+                Toggle("Start in Observe Mode", isOn: $draft.controls.startInObserveMode)
                 #if os(macOS)
                 Toggle("Use Shared Clipboard", isOn: Binding(
                     get: { draft.controls.hpSharedClipboard == true },

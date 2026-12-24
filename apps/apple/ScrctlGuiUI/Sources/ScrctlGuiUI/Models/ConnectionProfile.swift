@@ -579,7 +579,7 @@ public struct ControlPreferences: Codable, Hashable, Sendable {
     public var sharedClipboard: Bool
     /// Legacy SPICE connections inherited a hidden VNC default. Require separate opt-in.
     public var spiceSharedClipboard: Bool?
-    // HP starts view-only, with sharing off, including pre-existing profiles.
+    // Legacy HP preference, migrated on library load.
     public var hpControlOnConnect: Bool?
     public var hpSharedClipboard: Bool?
     public var cursorMode: CursorMode

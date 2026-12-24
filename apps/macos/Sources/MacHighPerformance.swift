@@ -13,7 +13,7 @@ extension HighPerformanceTarget {
         guard profile.tunnelID == nil || revision != nil else { return nil }
         self.init(user: profile.username, host: profile.host, size: (profile.macDisplaySize ?? .fit).rawValue,
                   id: profile.id, profileID: saved ? profile.id : nil, tunnelID: profile.tunnelID,
-                  tunnelRevision: revision, controlOnConnect: !observeOnly && profile.controls.hpControlOnConnect == true,
+                  tunnelRevision: revision, controlOnConnect: !observeOnly && !profile.controls.startInObserveMode,
                   shareClipboard: profile.controls.hpSharedClipboard == true,
                   keepAwake: profile.controls.keepScreenAwake, fitWindow: profile.followsHPWindow)
     }

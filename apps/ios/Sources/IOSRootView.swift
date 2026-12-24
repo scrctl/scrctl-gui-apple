@@ -51,8 +51,7 @@ private func sessionModel(
     asGuest: Bool = false, viewer: SpiceFileRequest? = nil
 ) -> SessionViewModel {
     if profile.usesMacHighPerformance {
-        var target = profile
-        target.controls.startInObserveMode = profile.controls.startInObserveMode || profile.controls.hpControlOnConnect != true
+        let target = profile
         return SessionViewModel(
             profile: target, service: MobileHPService(profile: target, store: store),
             connectionStore: store, initialHPPassword: store.hpPassword(for: target)
