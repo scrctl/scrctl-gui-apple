@@ -91,6 +91,7 @@ public struct SessionScreen: View {
     @FocusState private var keyboardFocused: Bool
     #elseif os(iOS)
     @State private var softwareKeyboardVisible = false
+    @State private var unobscuredSize = CGSize.zero
     @State private var fitInsets = EdgeInsets()
     @State private var orientationRevision = 0
     #endif
@@ -120,7 +121,6 @@ public struct SessionScreen: View {
                 }
                 .padding(toolbarInsets)
                 .animation(.easeInOut(duration: 0.2), value: atFit)
-                .ignoresSafeArea(.keyboard, edges: atFit ? .bottom : [])
                 .allowsHitTesting(false)
                 #else
                 infoPanels(session)
@@ -311,9 +311,14 @@ public struct SessionScreen: View {
                 .ignoresSafeArea()
 
             #if os(iOS)
+            // Measure the same container without the IME, including after rotation.
+            Color.clear
+                .onGeometryChange(for: CGSize.self, of: { $0.size }) { unobscuredSize = $0 }
+                .ignoresSafeArea(.keyboard)
+                .allowsHitTesting(false)
             CanvasTransition(clearance: atFit ? 0 : 1) { fraction in
                 let inset = chromeInsets
-                let fit = fitInsets
+                let fit = visibleFitInsets
                 return remoteCanvas(insets: EdgeInsets(
                     top: 0, leading: fit.leading + (inset.leading - fit.leading) * fraction,
                     bottom: fit.bottom + (inset.bottom - fit.bottom) * fraction,
@@ -321,7 +326,6 @@ public struct SessionScreen: View {
                 ))
             }
                 .animation(.easeInOut(duration: 0.2), value: atFit)
-                .ignoresSafeArea(.keyboard, edges: atFit ? .bottom : [])
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             #endif
@@ -350,7 +354,6 @@ public struct SessionScreen: View {
             .clipped()
             .padding(toolbarInsets)
             .animation(.easeInOut(duration: 0.2), value: atFit)
-            .ignoresSafeArea(.keyboard, edges: atFit ? .bottom : [])
             #endif
             #if os(macOS)
             if model.state.isConnected && model.supportsFileDownload {
@@ -408,11 +411,12 @@ public struct SessionScreen: View {
                     containerSize: render.size
                 )
                 .frame(width: render.size.width, height: render.size.height)
-                .onChange(of: [bounds, CGRect(origin: .zero, size: controlSize)], initial: true) {
+                .onChange(of: [bounds, CGRect(origin: .zero, size: controlSize),
+                               CGRect(origin: .zero, size: keyboardReference ?? .zero)], initial: true) {
                     model.scheduleViewportUpdate(
                         in: controlSize,
                         screenPixelWidth: render.size.width * displayScale,
-                        renderBounds: bounds
+                        renderBounds: bounds, keyboardReference: keyboardReference
                     )
                 }
             }
@@ -671,11 +675,27 @@ public struct SessionScreen: View {
     }
 
     private var toolbarInsets: EdgeInsets {
-        atFit ? fitInsets : chromeInsets
+        atFit ? visibleFitInsets : chromeInsets
+    }
+
+    private var visibleFitInsets: EdgeInsets {
+        var result = fitInsets
+        if softwareKeyboardVisible { result.bottom = 0 }
+        return result
+    }
+
+    private var keyboardReference: CGSize? {
+        guard softwareKeyboardVisible, unobscuredSize.width > 0, unobscuredSize.height > 0 else { return nil }
+        let inset = atFit ? fitInsets : toolbarClearance
+        return CGSize(width: max(1, unobscuredSize.width - inset.leading - inset.trailing),
+                      height: max(1, unobscuredSize.height - inset.top - inset.bottom))
     }
 
     private var chromeInsets: EdgeInsets {
-        guard !softwareKeyboardVisible else { return EdgeInsets() }
+        softwareKeyboardVisible ? EdgeInsets() : toolbarClearance
+    }
+
+    private var toolbarClearance: EdgeInsets {
         guard model.state.isConnected, model.showsChrome, toolbarSize != .zero else { return EdgeInsets() }
         let dock = isToolbarDockable ? settings.settings.toolbarDock : (usesVerticalToolbar ? .right : .bottom)
         switch dock {

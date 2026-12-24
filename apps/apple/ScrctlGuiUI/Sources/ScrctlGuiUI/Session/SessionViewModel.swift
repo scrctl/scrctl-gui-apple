@@ -301,6 +301,7 @@ public final class SessionViewModel {
     @ObservationIgnored private var viewportDirty = false
     @ObservationIgnored private var viewportTask: Task<Void, Never>?
     @ObservationIgnored private var canvasSize: CGSize = .zero
+    private var keyboardReference: CGSize?
     @ObservationIgnored private var renderBounds: CGRect = .zero
     @ObservationIgnored private var canvasPixelWidth = 0
     #if os(macOS)
@@ -1342,6 +1343,7 @@ public final class SessionViewModel {
         switch cursorMode {
         case .touch, .trackpadAndMouse:
             remoteCursor = normalized
+            if keyboardReference != nil && cursorMode == .trackpadAndMouse { startRecentering(in: size) }
             queuePointer([
                 PointerEvent(action: .move, x: normalized.x, y: normalized.y),
                 PointerEvent(action: .down, button: button, x: normalized.x, y: normalized.y),
@@ -1575,7 +1577,7 @@ public final class SessionViewModel {
         stopRecentering()
         if newZoom <= bounds.minimum * 1.001 {
             zoom = bounds.minimum
-            pan = .zero
+            pan = keyboardReference == nil ? .zero : trackpadPan(in: size)
             return
         }
         let center = CGPoint(x: base.midX, y: base.midY)
@@ -1597,12 +1599,13 @@ public final class SessionViewModel {
         guard let base = remoteImageRect(in: size), let framebuffer = serverSize ?? framebufferSize else {
             return (1, 1, Self.maxLogicalZoom)
         }
-        let minimum = min(size.width / base.width, size.height / base.height)
+        let reference = keyboardReference ?? size
+        let minimum = min(reference.width / base.width, reference.height / base.height)
         // UIKit already measures the local canvas in logical points.
         let remoteScale = CGFloat(max(1, profile.controls.remoteScalePercent ?? 100)) / 100
         let actual = framebuffer.width / remoteScale / base.width
         #if os(iOS)
-        let fill = max(size.width / base.width, size.height / base.height)
+        let fill = max(reference.width / base.width, reference.height / base.height)
         return (minimum, actual, max(fill, actual * Self.maxLogicalZoom))
         #else
         return (min(minimum, desktopSubfitZoom ?? minimum), actual, max(minimum, actual * Self.maxLogicalZoom))
@@ -1680,20 +1683,30 @@ public final class SessionViewModel {
     private func constrainViewZoom(in size: CGSize) {
         let bounds = zoomBounds(in: size)
         zoom = min(max(zoom, bounds.minimum), bounds.maximum)
-        if !isCenteredTrackpad && !canPanZoom(in: size) { pan = .zero }
+        if keyboardReference == nil && !isCenteredTrackpad && !canPanZoom(in: size) { pan = .zero }
     }
 
     /// Debounces a viewport subscription for the visible part of the image, so
     /// a pinch or pan settles before the server is re-asked.
     public func scheduleViewportUpdate(
-        in size: CGSize, screenPixelWidth: CGFloat, renderBounds: CGRect? = nil
+        in size: CGSize, screenPixelWidth: CGFloat, renderBounds: CGRect? = nil,
+        keyboardReference: CGSize? = nil
     ) {
-        if canvasSize != size {
+        let changed = canvasSize != size || self.keyboardReference != keyboardReference
+        let wasTyping = self.keyboardReference != nil
+        if self.keyboardReference != keyboardReference { self.keyboardReference = keyboardReference }
+        if changed {
             stopRecentering()
             if followsWindowSize { scheduleDesktopResize(size) }
         }
         constrainViewZoom(in: size)
-        recenterTrackpad(in: size)
+        if changed && keyboardReference != nil && !isObserving {
+            pan = trackpadPan(in: size)
+        } else if changed && wasTyping && keyboardReference == nil {
+            pan = isCenteredTrackpad ? trackpadPan(in: size) : clampedPan(pan, in: size)
+        } else {
+            recenterTrackpad(in: size)
+        }
         canvasSize = size
         self.renderBounds = renderBounds ?? CGRect(origin: .zero, size: size)
         canvasPixelWidth = Int(max(1, screenPixelWidth.rounded()))
@@ -1809,19 +1822,20 @@ public final class SessionViewModel {
         else { return nil }
 
         let imageAspect = framebufferSize.width / framebufferSize.height
-        let viewAspect = size.width / size.height
+        let reference = keyboardReference ?? size
+        let viewAspect = reference.width / reference.height
         let imageSize: CGSize
         switch scaling {
         case .stretch:
-            imageSize = size
+            imageSize = reference
         case .fit:
             imageSize = viewAspect > imageAspect
-                ? CGSize(width: size.height * imageAspect, height: size.height)
-                : CGSize(width: size.width, height: size.width / imageAspect)
+                ? CGSize(width: reference.height * imageAspect, height: reference.height)
+                : CGSize(width: reference.width, height: reference.width / imageAspect)
         case .fill:
             imageSize = viewAspect > imageAspect
-                ? CGSize(width: size.width, height: size.width / imageAspect)
-                : CGSize(width: size.height * imageAspect, height: size.height)
+                ? CGSize(width: reference.width, height: reference.width / imageAspect)
+                : CGSize(width: reference.height * imageAspect, height: reference.height)
         }
         return CGRect(
             x: (size.width - imageSize.width) / 2,

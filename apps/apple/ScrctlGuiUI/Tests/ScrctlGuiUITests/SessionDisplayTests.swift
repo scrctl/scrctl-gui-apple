@@ -173,6 +173,35 @@ final class SessionDisplayTests: XCTestCase {
         }
     }
 
+    func testKeyboardKeepsScaleAndCentersPointerWithoutMovingTouchTargets() async throws {
+        let transport = DisplayTestTransport()
+        let model = SessionViewModel(profile: ConnectionProfile(name: "Keyboard", host: "localhost"),
+                                     service: DisplayTestService(transport: transport))
+        model.start()
+        defer { model.stop() }
+        transport.emit(.framebufferSize(width: 800, height: 1600))
+        await waitUntil { model.state.isConnected && model.serverSize != nil }
+        let full = CGSize(width: 400, height: 800)
+        let visible = CGSize(width: 400, height: 320)
+        for mode in [CursorMode.trackpad, .trackpadAndMouse, .touch] {
+            model.setCursorMode(mode)
+            for scale: CGFloat in [1, 2] {
+                model.scheduleViewportUpdate(in: full, screenPixelWidth: 800)
+                model.applyPinch(scale: scale, startZoom: 1, startPan: .zero, startFocal: .zero, currentFocal: .zero, in: full)
+                model.jumpPointer(to: CGPoint(x: 0.5, y: 0.75))
+                model.scheduleViewportUpdate(in: visible, screenPixelWidth: 800, keyboardReference: full)
+                let rect = try XCTUnwrap(model.displayedImageRect(in: visible))
+                XCTAssertEqual(rect.width, 400 * scale, accuracy: 0.01)
+                XCTAssertEqual(rect.minY + 0.75 * rect.height, 160, accuracy: 0.01)
+                if mode == .touch {
+                    model.tap(at: CGPoint(x: 180, y: 30), in: visible)
+                    model.scheduleViewportUpdate(in: visible, screenPixelWidth: 800, keyboardReference: full)
+                    XCTAssertEqual(model.displayedImageRect(in: visible), rect)
+                }
+            }
+        }
+    }
+
     func testTrackpadSendsThePositionShownByTheLocalCursor() async throws {
         let transport = DisplayTestTransport()
         let profile = ConnectionProfile(name: "Pointer fixture", host: "localhost")
