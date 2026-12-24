@@ -117,6 +117,7 @@ public struct SessionScreen: View {
                     }
                 }
                 .padding(toolbarInsets)
+                .animation(.easeInOut(duration: 0.2), value: atFit)
                 .ignoresSafeArea(.keyboard, edges: atFit ? .bottom : [])
                 .allowsHitTesting(false)
                 #else
@@ -296,7 +297,16 @@ public struct SessionScreen: View {
                 .ignoresSafeArea()
 
             #if os(iOS)
-            remoteCanvas
+            CanvasTransition(clearance: atFit ? 0 : 1) { fraction in
+                let inset = chromeInsets
+                let fit = EdgeInsets()
+                return remoteCanvas(insets: EdgeInsets(
+                    top: 0, leading: fit.leading + (inset.leading - fit.leading) * fraction,
+                    bottom: fit.bottom + (inset.bottom - fit.bottom) * fraction,
+                    trailing: fit.trailing + (inset.trailing - fit.trailing) * fraction
+                ))
+            }
+                .animation(.easeInOut(duration: 0.2), value: atFit)
                 .ignoresSafeArea(.keyboard, edges: atFit ? .bottom : [])
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -304,7 +314,7 @@ public struct SessionScreen: View {
 
             ZStack {
                 #if os(macOS)
-                remoteCanvas.accessibilityHidden(true)
+                remoteCanvas().accessibilityHidden(true)
                 #endif
                 cursorOverlay
                 sessionInput
@@ -325,6 +335,7 @@ public struct SessionScreen: View {
             #if os(iOS)
             .clipped()
             .padding(toolbarInsets)
+            .animation(.easeInOut(duration: 0.2), value: atFit)
             .ignoresSafeArea(.keyboard, edges: atFit ? .bottom : [])
             #endif
             #if os(macOS)
@@ -361,12 +372,11 @@ public struct SessionScreen: View {
     }
 
     @ViewBuilder
-    private var remoteCanvas: some View {
+    private func remoteCanvas(insets: EdgeInsets = EdgeInsets()) -> some View {
         #if os(iOS)
         GeometryReader { safe in
             GeometryReader { render in
                 let safeFrame = safe.frame(in: .global)
-                let insets = toolbarInsets
                 let left = layoutDirection == .leftToRight ? insets.leading : insets.trailing
                 let controlSize = CGSize(
                     width: max(0, safe.size.width - insets.leading - insets.trailing),
@@ -1162,3 +1172,18 @@ private struct PressIndicator {
     var color: Color
     var point: CGPoint
 }
+
+#if os(iOS)
+// The Metal view needs interpolated image coordinates on each animation frame.
+private struct CanvasTransition<Content: View>: View, @MainActor Animatable {
+    var clearance: CGFloat
+    let content: (CGFloat) -> Content
+
+    var animatableData: CGFloat {
+        get { clearance }
+        set { clearance = newValue }
+    }
+
+    var body: some View { content(clearance) }
+}
+#endif
