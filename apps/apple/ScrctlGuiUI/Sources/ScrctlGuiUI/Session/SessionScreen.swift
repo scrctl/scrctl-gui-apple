@@ -83,7 +83,9 @@ public struct SessionScreen: View {
     @AppStorage("session.restore.x") private var restoreX = 1.0
     @AppStorage("session.restore.y") private var restoreY = 1.0
     @GestureState private var restoreDrag: CGSize = .zero
-    @State private var toolbarDrag: CGSize = .zero
+    @State private var toolbarDrag: CGPoint?
+    @State private var previewDock: ToolbarDock?
+    @GestureState private var draggingToolbar = false
     @State private var toolbarSize: CGSize = .zero
     @State private var showsDiagnostics = false
     @State private var detailedDiagnostics = false
@@ -639,8 +641,10 @@ public struct SessionScreen: View {
                         .onEnded { event in
                             let end = CGPoint(x: x + event.translation.width, y: y + event.translation.height)
                             let anchor = ToolbarDock.restoreAnchor(end, in: travel)
-                            restoreX = anchor.x
-                            restoreY = anchor.y
+                            withAnimation(.snappy(duration: 0.22)) {
+                                restoreX = anchor.x
+                                restoreY = anchor.y
+                            }
                         })
                     .position(x: 24 + min(travel.width, max(0, x + restoreDrag.width)),
                               y: 24 + min(travel.height, max(0, y + restoreDrag.height)))
@@ -700,13 +704,13 @@ public struct SessionScreen: View {
         let dock = settings.settings.toolbarDock
         switch dock {
         case .top:
-            return EdgeInsets(top: toolbarSize.height + 10, leading: 0, bottom: 0, trailing: 0)
+            return EdgeInsets(top: min(toolbarSize.width, toolbarSize.height) + 10, leading: 0, bottom: 0, trailing: 0)
         case .bottom:
-            return EdgeInsets(top: 0, leading: 0, bottom: toolbarSize.height + toolbarBottomSpacing, trailing: 0)
+            return EdgeInsets(top: 0, leading: 0, bottom: min(toolbarSize.width, toolbarSize.height) + toolbarBottomSpacing, trailing: 0)
         case .left:
-            return EdgeInsets(top: 0, leading: toolbarSize.width + 16, bottom: 0, trailing: 0)
+            return EdgeInsets(top: 0, leading: min(toolbarSize.width, toolbarSize.height) + 16, bottom: 0, trailing: 0)
         case .right:
-            return EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: toolbarSize.width + 16)
+            return EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: min(toolbarSize.width, toolbarSize.height) + 16)
         }
     }
     #endif
@@ -714,71 +718,58 @@ public struct SessionScreen: View {
     @ViewBuilder
     private var toolbarChrome: some View {
         GeometryReader { proxy in
-            let dock = settings.settings.toolbarDock
+            let dock = previewDock ?? settings.settings.toolbarDock
             let available = dock.orientation == .horizontal ? proxy.size.width : proxy.size.height
             sessionToolbar(orientation: dock.orientation, availableLength: available)
                 .contentShape(Capsule(style: .continuous))
+                .animation(.snappy(duration: 0.18), value: dock.orientation)
                 .highPriorityGesture(toolbarDragGesture(in: proxy.size))
-                .offset(toolbarDrag)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment(for: dock))
-                .padding(dockPadding(for: dock))
+                .position(toolbarCenter(dock, in: proxy.size))
+                .onChange(of: draggingToolbar) { _, active in
+                    if !active { finishToolbarDrag() }
+                }
+        }
+        .coordinateSpace(name: "session.toolbar")
+    }
+
+    private func toolbarCenter(_ dock: ToolbarDock, in size: CGSize) -> CGPoint {
+        let half = min(toolbarSize.width, toolbarSize.height) / 2
+        if let point = toolbarDrag {
+            let length = max(toolbarSize.width, toolbarSize.height) / 2
+            let x = dock.orientation == .horizontal ? min(size.width / 2, length) : half
+            let y = dock.orientation == .vertical ? min(size.height / 2, length) : half
+            return CGPoint(x: max(x, min(size.width - x, point.x)), y: max(y, min(size.height - y, point.y)))
+        }
+        switch dock {
+        case .top: return CGPoint(x: size.width / 2, y: half)
+        case .bottom: return CGPoint(x: size.width / 2, y: size.height - half)
+        case .left: return CGPoint(x: 4 + half, y: size.height / 2)
+        case .right: return CGPoint(x: size.width - 4 - half, y: size.height / 2)
         }
     }
 
-    private func alignment(for dock: ToolbarDock) -> Alignment {
-        switch dock {
-        case .top: .top
-        case .bottom: .bottom
-        case .left: .leading
-        case .right: .trailing
-        }
-    }
-
-    private func dockPadding(for dock: ToolbarDock) -> EdgeInsets {
-        switch dock {
-        case .bottom, .top: EdgeInsets()
-        case .left: EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0)
-        case .right: EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 4)
+    private func finishToolbarDrag(_ dock: ToolbarDock? = nil) {
+        withAnimation(.snappy(duration: 0.23)) {
+            toolbarDrag = nil
+            previewDock = nil
+            if let dock { settings.settings.toolbarDock = dock }
         }
     }
 
     private func toolbarDragGesture(in size: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 8, coordinateSpace: .global)
+        DragGesture(minimumDistance: 8, coordinateSpace: .named("session.toolbar"))
+            .updating($draggingToolbar) { _, active, _ in active = true }
             .onChanged { value in
-                toolbarDrag = value.translation
+                toolbarDrag = value.location
+                let current = previewDock ?? settings.settings.toolbarDock
+                previewDock = current.preview(at: value.location, in: size)
             }
             .onEnded { value in
-                let dock = snappedDock(for: value.translation, in: size)
-                withAnimation(.snappy(duration: 0.22)) {
-                    toolbarDrag = .zero
-                    if let dock, dock != settings.settings.toolbarDock {
-                        settings.settings.toolbarDock = dock
-                    }
-                }
+                let current = previewDock ?? settings.settings.toolbarDock
+                let p = value.location
+                let nearEdge = min(p.x, p.y, size.width - p.x, size.height - p.y) <= 88
+                finishToolbarDrag(nearEdge ? current.preview(at: p, in: size) : ToolbarDock.nearest(p, in: size))
             }
-    }
-
-    private func snappedDock(for translation: CGSize, in size: CGSize) -> ToolbarDock? {
-        guard toolbarSize.width > 0, toolbarSize.height > 0 else { return nil }
-        let origin = dockCenter(for: settings.settings.toolbarDock, in: size)
-        let center = CGPoint(
-            x: origin.x + translation.width,
-            y: origin.y + translation.height
-        )
-        return ToolbarDock.nearest(center, in: size)
-    }
-
-    private func dockCenter(for dock: ToolbarDock, in size: CGSize) -> CGPoint {
-        switch dock {
-        case .top:
-            CGPoint(x: size.width / 2, y: toolbarSize.height / 2)
-        case .bottom:
-            CGPoint(x: size.width / 2, y: size.height - toolbarSize.height / 2)
-        case .left:
-            CGPoint(x: 4 + toolbarSize.width / 2, y: size.height / 2)
-        case .right:
-            CGPoint(x: size.width - 4 - toolbarSize.width / 2, y: size.height / 2)
-        }
     }
 
     private func sessionToolbar(orientation: FloatingBarOrientation, availableLength: CGFloat) -> some View {

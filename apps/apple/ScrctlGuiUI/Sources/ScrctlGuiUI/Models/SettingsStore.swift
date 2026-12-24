@@ -143,6 +143,15 @@ public enum ToolbarDock: String, Codable, CaseIterable, Identifiable, Sendable {
         return distances.min { $0.1 < $1.1 }?.0 ?? .bottom
     }
 
+    func preview(at point: CGPoint, in size: CGSize) -> Self {
+        let horizontal = min(point.y, size.height - point.y)
+        let vertical = min(point.x, size.width - point.x)
+        let candidate = Self.nearest(point, in: size)
+        guard min(horizontal, vertical) <= 88 else { return self }
+        if orientation != candidate.orientation && abs(horizontal - vertical) < 16 { return self }
+        return candidate
+    }
+
     static func restoreAnchor(_ point: CGPoint, in size: CGSize) -> CGPoint {
         guard size.width > 0, size.height > 0 else { return CGPoint(x: 1, y: 1) }
         let edge = nearest(point, in: size)

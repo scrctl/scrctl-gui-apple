@@ -180,6 +180,9 @@ final class AppSettingsTests: XCTestCase {
         let size = CGSize(width: 300, height: 600)
         XCTAssertEqual(ToolbarDock.nearest(CGPoint(x: 140, y: 8), in: size), .top)
         XCTAssertEqual(ToolbarDock.top.orientation, .horizontal)
+        XCTAssertEqual(ToolbarDock.bottom.preview(at: CGPoint(x: 20, y: 200), in: size), .left)
+        XCTAssertEqual(ToolbarDock.left.preview(at: CGPoint(x: 15, y: 12), in: size), .left)
+        XCTAssertEqual(ToolbarDock.left.preview(at: CGPoint(x: 120, y: 12), in: size), .top)
         XCTAssertEqual(ToolbarDock.restoreAnchor(CGPoint(x: 12, y: 150), in: size), CGPoint(x: 0, y: 0.25))
         XCTAssertEqual(ToolbarDock.restoreAnchor(CGPoint(x: 280, y: 599), in: size), CGPoint(x: 1, y: 1))
     }
