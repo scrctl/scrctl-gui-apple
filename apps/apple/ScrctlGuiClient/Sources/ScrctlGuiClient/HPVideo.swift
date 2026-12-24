@@ -6,7 +6,7 @@ import ScrctlGuiCore
 
 /// Runs on the caller's serial decode queue. A nil picture invalidates input
 /// until a complete desktop returns. Return false to stop consuming packets.
-public func consumeHPVideo(_ session: HpSession, size mode: MacDisplaySize, dynamic: Bool = false, feedback: @escaping @Sendable (Data) -> Void,
+public func consumeHPVideo(_ session: HpSession, size mode: MacDisplaySize, feedback: @escaping @Sendable (Data) -> Void,
                           onReady: @escaping @Sendable () -> Void,
                           clipboard: @escaping @Sendable (UInt32, String?) -> Void,
                           deliver: (CVPixelBuffer?) -> Bool) {
@@ -29,8 +29,9 @@ public func consumeHPVideo(_ session: HpSession, size mode: MacDisplaySize, dyna
         let bytes: Data
         switch event {
         case let .ready(nextSSRC, nextPayload, nextTiled):
-            guard dynamic, !nextTiled, !tiled else { return }
-            decoder = HEVCRTPDecoder(payloadType: nextPayload, ssrc: nextSSRC, packetization: .rfc7798)
+            guard nextTiled == tiled else { return }
+            decoder = HEVCRTPDecoder(payloadType: nextPayload, ssrc: nextSSRC,
+                                     packetization: tiled ? .fourStrips4K : .rfc7798)
             incomplete = 0
             continue
         case .idle:

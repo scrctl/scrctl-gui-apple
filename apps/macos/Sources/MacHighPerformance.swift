@@ -53,7 +53,7 @@ private typealias VideoSequence = HPVideoSequence<DecodedPicture>
 @Observable
 private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTarget, HPPictureTarget {
     func refreshPicture() -> Bool {
-        session?.submit(record: Data([4, 0, 0, 0, 0, 0, 0, 0])) == true
+        session?.submit(record: Data([10, 0, 0, 0, 0, 0, 0, 0])) == true
     }
 
     var localIME = false {
@@ -416,7 +416,7 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
         DispatchQueue(label: "org.scrctl.hp.decode", qos: .userInitiated).async {
             defer { continuation.finish() }
             var sequence = VideoSequence()
-            consumeHPVideo(active, size: mode, dynamic: dynamic, feedback: feedback, onReady: onReady, clipboard: receive) { pixel in
+            consumeHPVideo(active, size: mode, feedback: feedback, onReady: onReady, clipboard: receive) { pixel in
                 guard let update = pixel.map({ sequence.publish(DecodedPicture(pixel: $0)) }) ?? sequence.interrupt()
                 else { return true }
                 if case .terminated = continuation.yield(update) { return false }
