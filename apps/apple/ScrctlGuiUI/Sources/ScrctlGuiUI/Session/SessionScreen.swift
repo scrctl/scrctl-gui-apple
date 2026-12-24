@@ -638,15 +638,17 @@ public struct SessionScreen: View {
     }
 
     #if os(iOS)
+    // Freeze the layout during a pinch, then ease into the new gesture bounds.
+    private var atFit: Bool {
+        model.isFitted(zoom: pinchStart?.zoom ?? model.zoom)
+    }
+
     private var toolbarInsets: EdgeInsets {
-        #if os(iOS)
+        atFit ? EdgeInsets() : chromeInsets
+    }
+
+    private var chromeInsets: EdgeInsets {
         guard !softwareKeyboardVisible else { return EdgeInsets() }
-        // Keep one coordinate space for the duration of a pinch.
-        if model.profile.usesMacHighPerformance, model.profile.macDisplaySize?.fits == true,
-           (pinchStart?.zoom ?? model.zoom) <= 1.001 {
-            return EdgeInsets()
-        }
-        #endif
         guard model.state.isConnected, model.showsChrome, toolbarSize != .zero else { return EdgeInsets() }
         let dock = isToolbarDockable ? settings.settings.toolbarDock : (usesVerticalToolbar ? .right : .bottom)
         switch dock {

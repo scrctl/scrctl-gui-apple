@@ -1609,6 +1609,10 @@ public final class SessionViewModel {
         #endif
     }
 
+    func isFitted(zoom value: CGFloat) -> Bool {
+        value <= zoomBounds(in: canvasSize).minimum * 1.001
+    }
+
     func canPanZoom(in size: CGSize) -> Bool {
         zoom > zoomBounds(in: size).minimum * 1.001
     }
