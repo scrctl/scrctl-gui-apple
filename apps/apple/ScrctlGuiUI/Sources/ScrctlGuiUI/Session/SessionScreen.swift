@@ -117,6 +117,7 @@ public struct SessionScreen: View {
                     }
                 }
                 .padding(toolbarInsets)
+                .ignoresSafeArea(.keyboard, edges: atFit ? .bottom : [])
                 .allowsHitTesting(false)
                 #else
                 infoPanels(session)
@@ -296,6 +297,7 @@ public struct SessionScreen: View {
 
             #if os(iOS)
             remoteCanvas
+                .ignoresSafeArea(.keyboard, edges: atFit ? .bottom : [])
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             #endif
@@ -323,6 +325,7 @@ public struct SessionScreen: View {
             #if os(iOS)
             .clipped()
             .padding(toolbarInsets)
+            .ignoresSafeArea(.keyboard, edges: atFit ? .bottom : [])
             #endif
             #if os(macOS)
             if model.state.isConnected && model.supportsFileDownload {
