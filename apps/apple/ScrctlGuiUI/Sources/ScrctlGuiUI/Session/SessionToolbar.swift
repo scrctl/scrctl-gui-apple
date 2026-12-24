@@ -46,6 +46,12 @@ struct SessionToolbar: View {
                 model.supportsFileTransfer
             case .commands:
                 !model.isObserving
+            case .hide:
+                #if os(iOS)
+                false
+                #else
+                true
+                #endif
             case .pointer, .keyboard:
                 #if os(macOS)
                 false
@@ -58,10 +64,18 @@ struct SessionToolbar: View {
         }
     }
 
+    private var fixedLength: CGFloat {
+        #if os(iOS)
+        2 * (buttonSize + 2)
+        #else
+        0
+        #endif
+    }
+
     var body: some View {
         let layout = SessionToolbarLayout(pinned: items, available: availableItems)
         let inlineCount = layout.inlineCount(
-            availableLength: availableLength,
+            availableLength: availableLength - fixedLength,
             buttonSize: buttonSize,
             leadingLength: showsDragHandle ? 12 : 0,
             requiresMore: externalDisplayMirroring != nil
@@ -82,6 +96,11 @@ struct SessionToolbar: View {
                 ToolbarDragHandle(orientation: orientation)
             }
 
+            #if os(iOS)
+            FloatingIconButton(systemImage: isFullscreen ? "plus.magnifyingglass" : "arrow.down.right.and.arrow.up.left",
+                               title: isFullscreen ? "Zoom Mode (2×)" : "Full Screen Mode",
+                               size: buttonSize, action: onToggleFullscreen)
+            #endif
             ForEach(layout.pinned.prefix(inlineCount)) { item in
                 control(item, inMenu: false)
             }
@@ -105,6 +124,12 @@ struct SessionToolbar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("More")
             }
+            #if os(iOS)
+            Button { model.toggleChrome() } label: {
+                Image(systemName: "chevron.down").font(.system(size: 13, weight: .medium))
+                    .frame(width: buttonSize, height: buttonSize).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Hide Toolbar")
+            #endif
         }
         .fixedSize()
     }
@@ -133,13 +158,6 @@ struct SessionToolbar: View {
                     displayRow("Enable Curtain Mode") { model.requestCurtainMode(true) }
                     displayRow("Disable Curtain Mode") { model.requestCurtainMode(false) }
                     Divider().padding(.vertical, 6)
-                }
-                displayRow(
-                    isFullscreen ? "Exit Full Screen" : "Enter Full Screen",
-                    icon: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
-                ) {
-                    showingDisplaySettings = false
-                    onToggleFullscreen()
                 }
                 if model.state.isConnected {
                     if model.profile.usesMacHighPerformance {

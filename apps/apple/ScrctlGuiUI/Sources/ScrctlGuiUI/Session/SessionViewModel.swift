@@ -1606,7 +1606,7 @@ public final class SessionViewModel {
         let actual = framebuffer.width / remoteScale / base.width
         #if os(iOS)
         let fill = max(reference.width / base.width, reference.height / base.height)
-        return (minimum, actual, max(fill, actual * Self.maxLogicalZoom))
+        return (minimum, actual, max(2 * minimum, fill, actual * Self.maxLogicalZoom))
         #else
         return (min(minimum, desktopSubfitZoom ?? minimum), actual, max(minimum, actual * Self.maxLogicalZoom))
         #endif
@@ -1629,6 +1629,17 @@ public final class SessionViewModel {
 
     func showActualSize() {
         setViewZoom(zoomBounds(in: canvasSize).actual)
+    }
+
+    func toggleMobileZoom() {
+        let fitted = isFitted(zoom: zoom)
+        scaling = .fit
+        setViewZoom(zoomBounds(in: canvasSize).minimum * (fitted ? 2 : 1))
+        if fitted && !isObserving {
+            stopRecentering()
+            pan = trackpadPan(in: canvasSize)
+            scheduleCurrentViewport()
+        }
     }
 
     #if os(iOS)

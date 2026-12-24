@@ -82,7 +82,6 @@ public struct SessionScreen: View {
     @State private var pressIndicator: PressIndicator?
     @State private var toolbarDrag: CGSize = .zero
     @State private var toolbarSize: CGSize = .zero
-    @State private var isFullscreen = false
     @State private var showsDiagnostics = false
     @State private var detailedDiagnostics = false
     @State private var diagnosticsPosition: DiagnosticsPanelLayout.Position = .automatic
@@ -130,8 +129,8 @@ public struct SessionScreen: View {
             }
         }
         #if os(iOS)
-        .statusBarHidden(isFullscreen && model.state.isConnected)
-        .persistentSystemOverlays(model.state.isConnected ? .hidden : .automatic)
+        .statusBarHidden(!atFit && model.state.isConnected)
+        .persistentSystemOverlays(!atFit && model.state.isConnected ? .hidden : .automatic)
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { _ in
             fitInsets = PhoneCanvasArea.fittedInsets(direction: layoutDirection)
         }
@@ -809,8 +808,8 @@ public struct SessionScreen: View {
             },
             onDisconnect: requestClose,
             showsDragHandle: isToolbarDockable,
-            isFullscreen: isFullscreen,
-            onToggleFullscreen: { isFullscreen.toggle() },
+            isFullscreen: model.isFitted(zoom: model.zoom),
+            onToggleFullscreen: { model.toggleMobileZoom() },
             showsDiagnostics: showsDiagnostics,
             onToggleDiagnostics: { showsDiagnostics.toggle() },
             detailedDiagnostics: $detailedDiagnostics,

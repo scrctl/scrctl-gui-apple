@@ -8,7 +8,7 @@ struct SessionToolbarSettings: View {
         #if os(macOS)
         SessionToolbarItem.allCases.filter { $0 != .keyboard && $0 != .pointer }
         #else
-        SessionToolbarItem.allCases
+        SessionToolbarItem.allCases.filter { $0 != .hide }
         #endif
     }
 

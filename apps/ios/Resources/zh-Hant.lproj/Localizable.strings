@@ -740,3 +740,6 @@
 "Apply" = "套用";
 "Enter at least 320 points per side. The maximum is 3840 × 2160 pixels in either orientation. Pixel dimensions must be even." = "每邊至少 320 點，最大 3840 × 2160 像素，支援直向。像素數須為偶數。";
 "The Mac returned %d × %d pixels. Choose another resolution." = "Mac 傳回了 %d × %d 像素的畫面。請選擇其他解析度。";
+
+"Zoom Mode (2×)" = "縮放模式（2×）";
+"Full Screen Mode" = "全螢幕模式";
