@@ -12,6 +12,7 @@ struct HighPerformanceTarget: Codable, Hashable, Identifiable {
     var controlOnConnect = false
     var shareClipboard = false
     var keepAwake = true
+    var fitWindow: Bool?
 
     // WindowGroup uses the whole value to find an existing scene. Repeated
     // activation of one saved tile must bring its window forward. Quick

@@ -50,6 +50,11 @@ struct HPInputGeometry {
     let width: Int
     let height: Int
 
+    init(width: Int, height: Int) {
+        self.width = width
+        self.height = height
+    }
+
     init(_ preset: String) {
         (width, height) = switch preset {
         case "4k": (3840, 2160)

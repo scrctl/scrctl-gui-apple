@@ -1,3 +1,6 @@
+#if os(iOS)
+import UIKit
+#endif
 import CoreVideo
 import Foundation
 import ScrctlGuiCanvas
@@ -102,6 +105,20 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         try await transfers.download(remotePath: remotePath, toDirectory: directory)
     }
 
+    private var orientationTask: Task<Void, Never>?
+    private var pendingPortrait: Bool?
+    private static var displayPixels: CGSize {
+        #if os(iOS)
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }) {
+            let size = scene.coordinateSpace.bounds.size
+            let factor = scene.screen.scale
+            return CGSize(width: size.width * factor, height: size.height * factor)
+        }
+        #endif
+        return CGSize(width: 1920, height: 1080)
+    }
+
     private var session: HpSession?
     private var consumer: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
@@ -129,10 +146,23 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         }
         let route = try await service.route(profile)
         try Task.checkCancellation()
-        let size = (profile.macDisplaySize ?? .hd).rawValue
+        let choice = profile.macDisplaySize ?? .hd
+        let mode = choice.resolved(pixels: Self.displayPixels)
+        let size = mode.request(dynamic: choice.fits)
         let active = try HpSession.openVia(host: profile.host, size: size, username: profile.username,
                                            password: password, route: route)
         session = active
+        #if os(iOS)
+        if choice.fits {
+            orientationTask = Task { [weak self, weak active] in
+                for await _ in NotificationCenter.default.notifications(named: UIDevice.orientationDidChangeNotification).map({ _ in true }) {
+                    do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                    guard let self, let active, self.session === active else { return }
+                    self.updateOrientation()
+                }
+            }
+        }
+        #endif
         observing = profile.controls.startInObserveMode
         let (pictures, sink) = AsyncStream.makeStream(of: MobilePicture.self, bufferingPolicy: .bufferingNewest(1))
         let onReady: @Sendable () -> Void = { [weak self, weak active] in
@@ -145,7 +175,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
             defer { sink.finish() }
             var generation: UInt64 = 0
             var live = false
-            consumeHPVideo(active, size: size, feedback: { request in
+            consumeHPVideo(active, size: mode, dynamic: choice.fits, feedback: { request in
                 if !active.submit(record: request) { active.disconnect() }
             }, onReady: onReady, clipboard: { _, _ in }) { pixel in
                 if pixel == nil {
@@ -173,7 +203,15 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
                     }
                 }
                 guard let pixel = picture.pixel else { continue }
-                guard renderer?.updateFullFrame(pixelBuffer: pixel, visibleHeight: size == "1080p" ? 1080 : nil) == true else {
+                let cw = CVPixelBufferGetWidth(pixel), ch = CVPixelBufferGetHeight(pixel)
+                guard let (w,h) = mode.visibleSize(codedWidth: cw, codedHeight: ch, dynamic: choice.fits) else {
+                    finish(MacDisplaySize.mismatch(cw, ch))
+                    return
+                }
+                let resized = !ready || w != input.width || h != input.height
+                if let pendingPortrait, (w < h) != pendingPortrait { continue }
+                pendingPortrait = nil
+                guard renderer?.updateFullFrame(pixelBuffer: pixel, visibleWidth: w, visibleHeight: h) == true else {
                     finish(String(localized: "Connected to the Mac, but no complete HEVC frame was displayed."))
                     return
                 }
@@ -181,8 +219,8 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
                 ready = true
                 if !connected {
                     connected = true
-                    input.width = CVPixelBufferGetWidth(pixel)
-                    input.height = size == "1080p" ? 1080 : CVPixelBufferGetHeight(pixel)
+                    input.width = w
+                    input.height = h
                     if let native = active.takeServices() {
                         await transfers.attachHPServices(native, observing: observing)
                         guard self.session === active, !Task.isCancelled else { return }
@@ -201,7 +239,12 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
                     }
                     output.yield(.framebufferSize(width: input.width, height: input.height))
                     output.yield(.state(.connected))
+                } else if input.width != w || input.height != h {
+                    input.width = w
+                    input.height = h
+                    output.yield(.framebufferSize(width: w, height: h))
                 }
+                if choice.fits && resized { updateOrientation() }
             }
             guard let self, !Task.isCancelled, self.session === active else { return }
             finish(connected ? String(localized: "Mac screen sharing ended before the video stream could continue.") : firstFrameFailure)
@@ -223,6 +266,19 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         }
     }
 
+    private func updateOrientation() {
+        guard ready, pendingPortrait == nil, let session else { return }
+        let pixels = Self.displayPixels
+        let portrait = pixels.width < pixels.height
+        guard portrait != (input.width < input.height), input.width != input.height else { return }
+        releaseInput()
+        if session.submit(record: Data([8, portrait ? 1 : 0, 0, 0, 0, 0, 0, 0])) {
+            pendingPortrait = portrait
+            ready = false
+            waitForFrame(seconds: 15)
+        }
+    }
+
     private func releaseInput() {
         input.buttons = 0
         _ = session?.submit(record: Data([3,0,0,0,0,0,0,0]))
@@ -230,6 +286,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
 
     private func finish(_ reason: String? = nil) {
         deadline?.cancel()
+        orientationTask?.cancel()
         consumer?.cancel()
         releaseInput()
         session?.disconnect()

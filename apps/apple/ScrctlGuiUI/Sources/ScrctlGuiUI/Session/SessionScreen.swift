@@ -44,6 +44,7 @@ public protocol NativeCanvasSession: AnyObject, RemoteSessionProtocol {
 @MainActor
 public protocol DesktopNativeCanvasSession: NativeCanvasSession {
     func inputOverlay(imageRect: CGRect) -> AnyView
+    func canvasResized(_ size: CGSize)
 }
 #endif
 
@@ -272,6 +273,7 @@ public struct SessionScreen: View {
             GeometryReader { proxy in
                 if model.state.isConnected, let rect = model.displayedImageRect(in: proxy.size) {
                     native.inputOverlay(imageRect: rect)
+                        .onChange(of: proxy.size, initial: true) { _, size in native.canvasResized(size) }
                 }
             }
             .clipped()
@@ -294,6 +296,7 @@ public struct SessionScreen: View {
 
             #if os(iOS)
             remoteCanvas
+                .ignoresSafeArea(.container, edges: matchPhoneScreen ? .all : [])
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             #endif
@@ -321,6 +324,7 @@ public struct SessionScreen: View {
             #if os(iOS)
             .clipped()
             .padding(toolbarInsets)
+            .ignoresSafeArea(.container, edges: matchPhoneScreen ? .all : [])
             #endif
             #if os(macOS)
             if model.state.isConnected && model.supportsFileDownload {
@@ -636,7 +640,12 @@ public struct SessionScreen: View {
     }
 
     #if os(iOS)
+    private var matchPhoneScreen: Bool {
+        model.profile.usesMacHighPerformance && model.profile.macDisplaySize?.fits == true
+    }
+
     private var toolbarInsets: EdgeInsets {
+        if matchPhoneScreen { return EdgeInsets() }
         #if os(iOS)
         guard !softwareKeyboardVisible else { return EdgeInsets() }
         #endif

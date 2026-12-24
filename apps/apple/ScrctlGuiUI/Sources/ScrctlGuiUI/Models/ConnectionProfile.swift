@@ -195,17 +195,78 @@ public enum DesktopProtocol: String, Codable, Sendable {
     }
 }
 
-public enum MacDisplaySize: String, Codable, Sendable, CaseIterable {
-    case hd = "720p"
-    case fullHD = "1080p"
-    case ultraHD = "4k"
+public struct MacDisplaySize: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    public let rawValue: String
+    public let width: Int
+    public let height: Int
+    public let scale: Int
+    public var fits: Bool { width == 0 }
+    public var mode: String { String(rawValue.prefix { $0 != "@" }) }
+    public static let hd = Self(rawValue: "720p")!
+    public static let fullHD = Self(rawValue: "1080p")!
+    public static let ultraHD = Self(rawValue: "4k")!
+    public static let fit = Self(rawValue: "fit")!
+    public static let allCases = [fit, hd, fullHD, ultraHD]
+
+    public init?(rawValue: String) {
+        let two = rawValue.hasSuffix("@2")
+        let key = two ? String(rawValue.dropLast(2)) : rawValue
+        let factor = two ? 2 : 1
+        let w, h: Int
+        switch key {
+        case "fit": (w, h) = (0, 0)
+        case "720p": (w, h) = (1280, 720)
+        case "1080p": (w, h) = (1920, 1080)
+        case "4k": (w, h) = (3840, 2160)
+        default:
+            let parts = key.split(separator: "x", omittingEmptySubsequences: false)
+            guard parts.count == 2, let x = Int(parts[0]), let y = Int(parts[1]),
+                  x >= 320, y >= 320, key == "\(x)x\(y)" else { return nil }
+            (w, h) = (x, y)
+        }
+        guard max(w, h) <= 3840 / factor, min(w, h) <= 2160 / factor,
+              w * factor % 2 == 0, h * factor % 2 == 0 else { return nil }
+        self.rawValue = rawValue
+        (width, height, scale) = (w, h, factor)
+    }
 
     public var title: String {
-        switch self {
-        case .hd: "1280 × 720"
-        case .fullHD: "1920 × 1080"
-        case .ultraHD: "3840 × 2160"
+        fits ? String(localized: "Fit this screen") : "\(width) × \(height)"
+    }
+
+    public func withScale(_ value: Int) -> Self? {
+        Self(rawValue: mode + (value == 2 ? "@2" : ""))
+    }
+
+    public func resolved(pixels: CGSize) -> Self {
+        guard fits else { return self }
+        let w = pixels.width, h = pixels.height
+        guard w > 0, h > 0, w.isFinite, h.isFinite else { return .fullHD }
+        let short = min(w, h)
+        let ratio = min(max(1, 720 * CGFloat(scale) / short),
+                        (scale == 2 ? 2560 : 2160) / max(w, h), sqrt(3_145_728 / w / h))
+        func points(_ axis: CGFloat) -> Int { max(600, Int(axis * ratio / 16) * 16 / scale) }
+        return Self(rawValue: "\(points(w))x\(points(h))" + (scale == 2 ? "@2" : "")) ?? .fullHD
+    }
+
+    public var pixels: (width: Int, height: Int) { (width * scale, height * scale) }
+    // HEVC may centre the visible desktop inside a block-aligned buffer.
+    public func visibleSize(codedWidth: Int, codedHeight: Int, dynamic: Bool) -> (Int, Int)? {
+        let (w, h) = pixels
+        func matches(_ coded: Int, _ visible: Int) -> Bool {
+            visible > 0 && (coded == visible || [16, 32, 64].contains { (visible + $0 - 1) / $0 * $0 == coded })
         }
+        if matches(codedWidth, w), matches(codedHeight, h) { return (w, h) }
+        if dynamic, matches(codedWidth, h), matches(codedHeight, w) { return (h, w) }
+        return nil
+    }
+
+    public static func mismatch(_ w: Int, _ h: Int) -> String {
+        String(format: String(localized: "The Mac returned %d × %d pixels. Choose another resolution."), w, h)
+    }
+
+    public func request(dynamic: Bool) -> String {
+        "\(width)x\(height)@\(scale)" + (dynamic ? "d" : "")
     }
 }
 
@@ -218,6 +279,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     /// Missing in pre-SPICE libraries. The VNC and TLS ports are independent.
     public var protocolKind: DesktopProtocol?
     public var macDisplaySize: MacDisplaySize?
+    public var hpFitWindow: Bool?
     public var spiceTLSPort: Int?
     public var spiceCAPEM: String?
     /// Only persistent PVE metadata. The API login and console ticket never enter the library.

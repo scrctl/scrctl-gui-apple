@@ -685,7 +685,7 @@ public struct ConnectionEditorView: View {
             Section {
                 HPResolutionPicker(selection: Binding(
                     get: { draft.macDisplaySize ?? .hd }, set: { draft.macDisplaySize = $0 }
-                ))
+                ), fitWindow: Binding(get: { draft.hpFitWindow == true }, set: { draft.hpFitWindow = $0 }))
             } header: { Text("Display") } footer: {
                 Text("The remote display may go dark during the session.")
             }
@@ -1133,14 +1133,50 @@ struct ConnectionProtocolPicker: View {
 
 struct HPResolutionPicker: View {
     @Binding var selection: MacDisplaySize
+    @Binding var fitWindow: Bool
+    @State private var editing = false
+    @State private var width = ""
+    @State private var height = ""
+
+    private var custom: MacDisplaySize? {
+        MacDisplaySize(rawValue: "\(width)x\(height)" + (selection.scale == 2 ? "@2" : ""))
+    }
 
     var body: some View {
-        Picker("Remote resolution", selection: $selection) {
-            ForEach(MacDisplaySize.allCases, id: \.self) { size in
-                Text(verbatim: size.title).tag(size)
-            }
+        LabeledContent("Remote resolution") {
+            Menu {
+                ForEach(MacDisplaySize.allCases, id: \.self) { size in
+                    Button { selection = size.withScale(selection.scale) ?? size } label: {
+                        if size.mode == selection.mode { Label(size.title, systemImage: "checkmark") }
+                        else { Text(verbatim: size.title) }
+                    }
+                }
+                Button("Custom resolution…") {
+                    width = selection.fits ? "" : String(selection.width)
+                    height = selection.fits ? "" : String(selection.height)
+                    editing = true
+                }
+            } label: { Text(verbatim: selection.title) }
+        }
+        .disabled(fitWindow)
+        #if os(macOS)
+        Toggle("Resize remote desktop to fit window", isOn: $fitWindow)
+        #endif
+        Picker("Display scale", selection: Binding(get: { selection.scale }, set: {
+            if let updated = selection.withScale($0) { selection = updated }
+        })) {
+            Text(verbatim: "1×").tag(1)
+            Text(verbatim: "2× HiDPI").tag(2).disabled(selection.withScale(2) == nil)
         }
         .pickerStyle(.menu)
+        .alert("Custom resolution", isPresented: $editing) {
+            TextField("Width (pt)", text: $width)
+            TextField("Height (pt)", text: $height)
+            Button("Cancel", role: .cancel) {}
+            Button("Apply") { if let custom { selection = custom } }.disabled(custom == nil)
+        } message: {
+            Text("Enter at least 320 points per side. The maximum is 3840 × 2160 pixels in either orientation. Pixel dimensions must be even.")
+        }
     }
 }
 

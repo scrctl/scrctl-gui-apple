@@ -25,6 +25,7 @@ public struct QuickConnectView: View {
     @State private var account = ""
     #endif
     @State private var size = MacDisplaySize.hd
+    @State private var fitWindow = false
     @State private var password = ""
     private var host: String { macLink?.host ?? macAddress.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var user: String { macLink?.username ?? account.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -241,7 +242,7 @@ public struct QuickConnectView: View {
     }
 
     private var resolutionPicker: some View {
-        HPResolutionPicker(selection: $size)
+        HPResolutionPicker(selection: $size, fitWindow: $fitWindow)
     }
 
     private var addressField: some View {
@@ -271,6 +272,7 @@ public struct QuickConnectView: View {
             var profile = ConnectionProfile(name: host, host: host, protocolKind: .macHighPerformance, username: user)
             profile.tunnelID = tunnelID
             profile.macDisplaySize = size
+            profile.hpFitWindow = fitWindow
             profile = profile.normalized()
             if let onMobileMac {
                 profile.controls.hpControlOnConnect = true

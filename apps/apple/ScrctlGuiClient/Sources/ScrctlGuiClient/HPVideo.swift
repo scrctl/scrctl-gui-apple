@@ -1,20 +1,20 @@
 import CoreVideo
 import Foundation
+import ScrctlGuiUI
 import ScrctlGuiCanvas
 import ScrctlGuiCore
 
 /// Runs on the caller's serial decode queue. A nil picture invalidates input
 /// until a complete desktop returns. Return false to stop consuming packets.
-public func consumeHPVideo(_ session: HpSession, size mode: String, feedback: @escaping @Sendable (Data) -> Void,
+public func consumeHPVideo(_ session: HpSession, size mode: MacDisplaySize, dynamic: Bool = false, feedback: @escaping @Sendable (Data) -> Void,
                           onReady: @escaping @Sendable () -> Void,
                           clipboard: @escaping @Sendable (UInt32, String?) -> Void,
                           deliver: (CVPixelBuffer?) -> Bool) {
     guard case let .ready(ssrc, payload, tiled)? = session.nextEvent(waitMs: 0) else { return }
     onReady()
-    guard tiled == (mode == "4k") else { return }
-    let decoder = HEVCRTPDecoder(payloadType: payload, ssrc: ssrc,
+    guard tiled == (mode.pixels == (3840, 2160)) else { return }
+    var decoder = HEVCRTPDecoder(payloadType: payload, ssrc: ssrc,
                                  packetization: tiled ? .fourStrips4K : .rfc7798)
-    let (width, height) = mode == "4k" ? (3840, 2160) : mode == "1080p" ? (1920, 1080) : (1280, 720)
     var incomplete = 0
     func publish(_ pixel: CVPixelBuffer) -> Bool {
         incomplete = 0
@@ -28,8 +28,11 @@ public func consumeHPVideo(_ session: HpSession, size mode: String, feedback: @e
         guard let event = session.nextEvent(waitMs: wait) else { return }
         let bytes: Data
         switch event {
-        case .ready:
-            return
+        case let .ready(nextSSRC, nextPayload, nextTiled):
+            guard dynamic, !nextTiled, !tiled else { return }
+            decoder = HEVCRTPDecoder(payloadType: nextPayload, ssrc: nextSSRC, packetization: .rfc7798)
+            incomplete = 0
+            continue
         case .idle:
             if decoder.waitingForMarker {
                 decoder.expireIncompletePicture()
@@ -65,9 +68,6 @@ public func consumeHPVideo(_ session: HpSession, size mode: String, feedback: @e
             }
             continue
         }
-        let coded = CVPixelBufferGetHeight(pixel)
-        guard CVPixelBufferGetWidth(pixel) == width,
-              coded == height || (height == 1080 && coded == 1088) else { return }
         guard publish(pixel) else { return }
     }
 }

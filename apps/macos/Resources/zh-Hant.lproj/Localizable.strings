@@ -790,3 +790,13 @@
 "Hide Password" = "隱藏密碼";
 "The password will be saved for the selected protocol." = "密碼將儲存在目前所選協議下。";
 "Locked" = "已鎖定";
+"Fit this screen" = "符合本機螢幕";
+"Display scale" = "顯示縮放";
+"Custom resolution…" = "自訂解析度…";
+"Custom resolution" = "自訂解析度";
+"Width (pt)" = "寬度（點）";
+"Height (pt)" = "高度（點）";
+"Apply" = "套用";
+"Enter at least 320 points per side. The maximum is 3840 × 2160 pixels in either orientation. Pixel dimensions must be even." = "每邊至少 320 點，最大 3840 × 2160 像素，支援直向。像素數須為偶數。";
+"The Mac returned %d × %d pixels. Choose another resolution." = "Mac 傳回了 %d × %d 像素的畫面。請選擇其他解析度。";
+"Resize remote desktop to fit window" = "使工作階段符合視窗大小";

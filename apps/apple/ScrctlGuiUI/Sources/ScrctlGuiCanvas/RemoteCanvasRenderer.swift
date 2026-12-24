@@ -269,16 +269,18 @@ public final class RemoteCanvasRenderer {
     /// Fall back to a stride-aware upload for padded or CPU-only buffers.
     /// The single-strip 1080p encoder centres 1080 rows within 1088.
     @discardableResult
-    public func updateFullFrame(pixelBuffer: CVPixelBuffer, visibleHeight: Int? = nil) -> Bool {
+    public func updateFullFrame(pixelBuffer: CVPixelBuffer, visibleWidth: Int? = nil, visibleHeight: Int? = nil) -> Bool {
         let codedHeight = CVPixelBufferGetHeight(pixelBuffer)
-        if (visibleHeight ?? codedHeight) == codedHeight,
+        let codedWidth = CVPixelBufferGetWidth(pixelBuffer)
+        if (visibleWidth ?? codedWidth) == codedWidth, (visibleHeight ?? codedHeight) == codedHeight,
            let frame = videoTexture(pixelBuffer), updateFullFrame(texture: frame) { return true }
         guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA,
               CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly) == kCVReturnSuccess
         else { return false }
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
 
-        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let width = visibleWidth ?? codedWidth
+        guard width > 0, width <= codedWidth else { return false }
         let height = visibleHeight ?? CVPixelBufferGetHeight(pixelBuffer)
         guard height > 0, height <= CVPixelBufferGetHeight(pixelBuffer) else { return false }
         let top = (CVPixelBufferGetHeight(pixelBuffer) - height) / 2
@@ -290,7 +292,7 @@ public final class RemoteCanvasRenderer {
         texture.replace(
             region: MTLRegionMake2D(0, 0, width, height),
             mipmapLevel: 0,
-            withBytes: base.advanced(by: top * bytesPerRow),
+            withBytes: base.advanced(by: top * bytesPerRow + (codedWidth - width) / 2 * 4),
             bytesPerRow: bytesPerRow
         )
         didUpload()

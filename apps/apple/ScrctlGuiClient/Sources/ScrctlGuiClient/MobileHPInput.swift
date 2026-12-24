@@ -8,7 +8,7 @@ public struct MobileHPInput {
 
     mutating func pointer(_ event: PointerEvent, dx: Int32 = 0, dy: Int32 = 0) -> Data? {
         guard !event.isRelative, event.x.isFinite, event.y.isFinite,
-              (1...3840).contains(width), (1...2160).contains(height) else { return nil }
+              (1...3840).contains(width), (1...3840).contains(height), min(width, height) <= 2160 else { return nil }
         let mask = UInt8(1 << (event.button.rawValue - 1))
         switch event.action {
         case .down: buttons |= mask

@@ -891,3 +891,41 @@ private actor ProxmoxFixture: ProxmoxClientProtocol {
         return SpiceViewerFile(noHandle: .init())
     }
 }
+
+final class MacDisplaySizeTests: XCTestCase {
+    func testLegacyAndCustomSizes() throws {
+        let decoder = JSONDecoder()
+        XCTAssertEqual(try decoder.decode(MacDisplaySize.self, from: Data(#""1080p""#.utf8)), .fullHD)
+        let custom = try XCTUnwrap(MacDisplaySize(rawValue: "960x640@2"))
+        XCTAssertEqual(try decoder.decode(MacDisplaySize.self, from: JSONEncoder().encode(custom)), custom)
+        XCTAssertEqual(custom.pixels.width, 1920)
+        XCTAssertEqual(custom.pixels.height, 1280)
+        XCTAssertNil(MacDisplaySize.ultraHD.withScale(2))
+        for value in ["321x640", "319x640@2", "3842x2160", "fit@3", "1920x1081@2"] {
+            XCTAssertNil(MacDisplaySize(rawValue: value))
+        }
+    }
+
+    func testPaddedPortrait() throws {
+        let size = try XCTUnwrap(MacDisplaySize(rawValue: "720x1560@2"))
+        XCTAssertEqual(size.visibleSize(codedWidth: 1440, codedHeight: 3136, dynamic: true)?.1, 3120)
+        XCTAssertEqual(size.visibleSize(codedWidth: 3136, codedHeight: 1440, dynamic: true)?.0, 3120)
+        XCTAssertNil(size.visibleSize(codedWidth: 3136, codedHeight: 1440, dynamic: false))
+        XCTAssertNil(size.visibleSize(codedWidth: 1440, codedHeight: 3119, dynamic: true))
+    }
+
+    func testRotation() throws {
+        let fit = try XCTUnwrap(MacDisplaySize.fit.withScale(2))
+        for screen in [CGSize(width: 1320, height: 2868), CGSize(width: 1008, height: 2160)] {
+            let portrait = fit.resolved(pixels: screen)
+            let landscape = fit.resolved(pixels: CGSize(width: screen.height, height: screen.width))
+            XCTAssertEqual(portrait.width, landscape.height)
+            XCTAssertEqual(portrait.height, landscape.width)
+            XCTAssertEqual(portrait.scale, 2)
+            XCTAssertGreaterThanOrEqual(portrait.width, 600)
+            XCTAssertLessThanOrEqual(portrait.pixels.height, 2560)
+            XCTAssertLessThanOrEqual(portrait.pixels.width * portrait.pixels.height, 3_145_728)
+            XCTAssertTrue(portrait.request(dynamic: true).hasSuffix("@2d"))
+        }
+    }
+}

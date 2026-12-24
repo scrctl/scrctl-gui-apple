@@ -15,7 +15,7 @@ extension HighPerformanceTarget {
                   id: profile.id, profileID: saved ? profile.id : nil, tunnelID: profile.tunnelID,
                   tunnelRevision: revision, controlOnConnect: !observeOnly && profile.controls.hpControlOnConnect == true,
                   shareClipboard: profile.controls.hpSharedClipboard == true,
-                  keepAwake: profile.controls.keepScreenAwake)
+                  keepAwake: profile.controls.keepScreenAwake, fitWindow: profile.hpFitWindow)
     }
 
     @MainActor
@@ -29,6 +29,7 @@ extension HighPerformanceTarget {
         var temporary = ConnectionProfile(id: id, name: host, host: host, protocolKind: .macHighPerformance,
                                           username: user)
         temporary.tunnelID = tunnelID
+        temporary.hpFitWindow = fitWindow
         temporary.macDisplaySize = MacDisplaySize(rawValue: size)
         return temporary.normalized()
     }
@@ -209,7 +210,7 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
         surface = view
         view.acceptsEvent = { [weak self] event in
             guard let self else { return false }
-            return self.controlling && !self.interrupted && event.timestamp >= self.recoveredAfter
+            return self.requestedMode == nil && self.controlling && !self.interrupted && event.timestamp >= self.recoveredAfter
         }
     }
 
@@ -333,11 +334,58 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
     private var consumer: Task<Void, Never>?
     private var timer: Task<Void, Never>?
 
+    private var windowFit: MacDisplaySize?
+    private var requestedMode: MacDisplaySize?
+    private var queuedMode: MacDisplaySize?
+    private var resizeTask: Task<Void, Never>?
+    private var resizeTimeout: Task<Void, Never>?
+
+    func canvasResized(_ size: CGSize) {
+        guard let windowFit, size.width > 0, size.height > 0 else { return }
+        let factor = CGFloat(windowFit.scale)
+        queuedMode = windowFit.resolved(pixels: CGSize(width: size.width * factor, height: size.height * factor))
+        scheduleResize()
+    }
+
+    private func scheduleResize() {
+        resizeTask?.cancel()
+        resizeTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            guard let self, visible, requestedMode == nil, let next = queuedMode else { return }
+            if interrupted || !inputIdle || surface?.idle == false {
+                scheduleResize()
+                return
+            }
+            queuedMode = nil
+            let (w,h) = next.pixels
+            guard w != geometry.width || h != geometry.height else { return }
+            requestedMode = next
+            write(HPInputRecord.release)
+            write(Data([9,0,UInt8(w >> 8),UInt8(truncatingIfNeeded: w),
+                        UInt8(h >> 8),UInt8(truncatingIfNeeded: h),0,0]))
+            resizeTimeout = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(18)) } catch { return }
+                guard let self, requestedMode != nil else { return }
+                stop()
+                failure = true
+            }
+        }
+    }
+
+    private var geometry = HPInputGeometry("720p")
+
     func start(_ target: HighPerformanceTarget, password: String, route: NetworkRoute?) {
+        guard let choice = MacDisplaySize(rawValue: target.size) else { failure = true; return }
+        let screen = NSApp.keyWindow?.screen ?? NSScreen.main
+        let pixels = screen.map { $0.convertRectToBacking($0.visibleFrame).size } ?? CGSize(width: 1920, height: 1080)
+        let dynamic = target.fitWindow == true
+        windowFit = dynamic ? MacDisplaySize.fit.withScale(choice.scale) : nil
+        let mode = (windowFit ?? choice).resolved(pixels: pixels)
+        geometry = HPInputGeometry(width: mode.pixels.width, height: mode.pixels.height)
         guard !running, HighPerformanceTarget.supported, ConnectionProfile.validMacHost(target.host),
               ConnectionProfile.validMacAccount(target.user), HPLaunchRequests.validPassword(password),
               (target.tunnelID == nil) == (route == nil),
-              let active = try? HpSession.openVia(host: target.host, size: target.size,
+              let active = try? HpSession.openVia(host: target.host, size: mode.request(dynamic: dynamic),
                                                username: target.user, password: password, route: route)
         else { failure = true; return }
         session = active
@@ -368,7 +416,7 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
         DispatchQueue(label: "org.scrctl.hp.decode", qos: .userInitiated).async {
             defer { continuation.finish() }
             var sequence = VideoSequence()
-            consumeHPVideo(active, size: target.size, feedback: feedback, onReady: onReady, clipboard: receive) { pixel in
+            consumeHPVideo(active, size: mode, dynamic: dynamic, feedback: feedback, onReady: onReady, clipboard: receive) { pixel in
                 guard let update = pixel.map({ sequence.publish(DecodedPicture(pixel: $0)) }) ?? sequence.interrupt()
                 else { return true }
                 if case .terminated = continuation.yield(update) { return false }
@@ -376,6 +424,7 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
             }
         }
         consumer = Task { [weak self] in
+            var current = mode
             var lastEpoch: UInt64 = 0
             for await picture in frames {
                 guard !Task.isCancelled, let self else { return }
@@ -395,11 +444,28 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
                     }
                 }
                 guard let frame = picture.frame else { continue }
-                if renderer.updateFullFrame(pixelBuffer: frame.pixel, visibleHeight: target.size == "1080p" ? 1080 : nil) {
+                let cw = CVPixelBufferGetWidth(frame.pixel), ch = CVPixelBufferGetHeight(frame.pixel)
+                let expected = requestedMode ?? current
+                guard expected.visibleSize(codedWidth: cw, codedHeight: ch, dynamic: false) != nil else {
+                    if requestedMode != nil, current.visibleSize(codedWidth: cw, codedHeight: ch, dynamic: false) != nil { continue }
+                    stop()
+                    output.yield(.state(.disconnected(reason: MacDisplaySize.mismatch(cw, ch))))
+                    output.finish()
+                    return
+                }
+                if renderer.updateFullFrame(pixelBuffer: frame.pixel, visibleWidth: expected.pixels.width, visibleHeight: expected.pixels.height) {
+                    if requestedMode != nil {
+                        resizeTimeout?.cancel()
+                        requestedMode = nil
+                        current = expected
+                        geometry = HPInputGeometry(width: expected.pixels.width, height: expected.pixels.height)
+                        surface?.geometry = geometry
+                        output.yield(.framebufferSize(width: geometry.width, height: geometry.height))
+                        if queuedMode != nil { scheduleResize() }
+                    }
                     if !visible || interrupted {
                         timer?.cancel()
                         if !visible {
-                            let geometry = HPInputGeometry(target.size)
                             guard target.checkedProfile(store) != nil else { stop(); failure = true; return }
                             visible = true
                             displayed = true
@@ -442,6 +508,11 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
     }
 
     func stop() {
+        resizeTask?.cancel()
+        resizeTimeout?.cancel()
+        requestedMode = nil
+        queuedMode = nil
+        windowFit = nil
         clipboardTask?.cancel()
         clipboardTask = nil
         _ = clipboard.disable()
@@ -517,7 +588,7 @@ extension HighPerformancePlayer {
                 Text("Waiting for a complete picture. Control is off.")
                     .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             } else if visible && controlling {
-                HPInputSurface(geometry: HPInputGeometry(target.size), send: send, onCreate: { [weak self] view in
+                HPInputSurface(geometry: geometry, send: send, onCreate: { [weak self] view in
                     self?.attach(view)
                     view.localIME = self?.localIME == true
                     var scroll = GestureMotion()
@@ -556,7 +627,6 @@ extension HighPerformancePlayer {
 
     func sendPointer(_ event: PointerEvent) async {
         guard foregroundControl, !event.isRelative, event.x.isFinite, event.y.isFinite else { return }
-        let geometry = HPInputGeometry(target.size)
         let x = UInt16(min(max(0, event.x), 1) * Double(geometry.width - 1))
         let y = UInt16(min(max(0, event.y), 1) * Double(geometry.height - 1))
         let mask: UInt8 = switch event.action {
