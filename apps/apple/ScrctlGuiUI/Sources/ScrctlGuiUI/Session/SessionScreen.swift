@@ -641,6 +641,11 @@ public struct SessionScreen: View {
     private var toolbarInsets: EdgeInsets {
         #if os(iOS)
         guard !softwareKeyboardVisible else { return EdgeInsets() }
+        // Keep one coordinate space for the duration of a pinch.
+        if model.profile.usesMacHighPerformance, model.profile.macDisplaySize?.fits == true,
+           (pinchStart?.zoom ?? model.zoom) <= 1.001 {
+            return EdgeInsets()
+        }
         #endif
         guard model.state.isConnected, model.showsChrome, toolbarSize != .zero else { return EdgeInsets() }
         let dock = isToolbarDockable ? settings.settings.toolbarDock : (usesVerticalToolbar ? .right : .bottom)
