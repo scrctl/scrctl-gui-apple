@@ -15,7 +15,7 @@ extension HighPerformanceTarget {
                   id: profile.id, profileID: saved ? profile.id : nil, tunnelID: profile.tunnelID,
                   tunnelRevision: revision, controlOnConnect: !observeOnly && !profile.controls.startInObserveMode,
                   shareClipboard: profile.controls.hpSharedClipboard == true,
-                  keepAwake: profile.controls.keepScreenAwake, fitWindow: profile.followsHPWindow)
+                  keepAwake: profile.controls.keepScreenAwake, fitWindow: profile.followsHPWindow, bandwidth: profile.hpBandwidth)
     }
 
     @MainActor
@@ -60,6 +60,8 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
     var localIME = false {
         didSet { surface?.localIME = localIME }
     }
+
+    func hpReportedKbps() async -> UInt16? { session?.reportedKbps() }
 
     func trafficBytes() async -> (UInt64, UInt64)? {
         guard let totals = session?.trafficTotals() else { return nil }
@@ -393,6 +395,7 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
               let active = try? HpSession.openVia(host: target.host, size: mode.request(dynamic: dynamic),
                                                username: target.user, password: password, route: route)
         else { failure = true; return }
+        active.setBandwidthPreference(value: target.bandwidth ?? 0)
         session = active
         canControl = true
         failure = false

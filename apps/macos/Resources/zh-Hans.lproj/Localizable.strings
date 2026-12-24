@@ -800,3 +800,10 @@
 "Enter at least 320 points per side. The maximum is 3840 × 2160 pixels in either orientation. Pixel dimensions must be even." = "每边至少 320 点，最大 3840 × 2160 像素，支持竖屏。像素数须为偶数。";
 "The Mac returned %d × %d pixels. Choose another resolution." = "Mac 返回了 %d × %d 像素的画面。请选择其他分辨率。";
 "Resize remote desktop to fit window" = "使会话适应窗口大小";
+
+"Bandwidth preference" = "带宽偏好";
+"Save data" = "节省流量";
+"Prefer quality" = "优先画质";
+"Suggested bandwidth for the Mac. Packet loss can lower this value. Actual traffic varies." = "向 Mac 建议的带宽上限，丢包时自动降低。实际流量随画面变化。";
+"Reported" = "回报";
+"Receive rate" = "接收速率";

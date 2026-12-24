@@ -274,7 +274,7 @@ public struct SessionScreen: View {
     private func infoPanels(_ session: any RemoteSessionProtocol) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if model.showsTraffic {
-                TrafficPanel { await session.trafficBytes() }
+                TrafficPanel(reported: { await session.hpReportedKbps() }) { await session.trafficBytes() }
             }
             if showsDiagnostics, model.diagnosticsSession != nil {
                 #if os(iOS)

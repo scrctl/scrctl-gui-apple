@@ -688,6 +688,7 @@ public struct ConnectionEditorView: View {
                         draft.macDisplaySize = $0
                     }
                 ), fitWindow: Binding(get: { draft.followsHPWindow }, set: { draft.hpFitWindow = $0 }))
+                HPBandwidthPicker(value: $draft.hpBandwidth)
             } header: { Text("Display") } footer: {
                 Text("The remote display may go dark during the session.")
             }
@@ -1321,5 +1322,35 @@ struct ConnectionPasswordField: View {
         if let customLabel { return customLabel }
         if ticket { return "SPICE Ticket" }
         return temporaryLogin && remember?.wrappedValue == false ? "Password for this login only" : "Password"
+    }
+}
+
+struct HPBandwidthPicker: View {
+    @Binding var value: UInt16?
+    @State private var custom: UInt16 = 15
+
+    var body: some View {
+        DisclosureGroup("Advanced") {
+            Picker("Bandwidth preference", selection: Binding<Int>(
+                get: { min(3, Int(value ?? 0)) },
+                set: { choice in
+                    if let value, value >= 1000 { custom = value / 1000 }
+                    value = choice == 3 ? custom * 1000 : (choice == 0 ? nil : UInt16(choice))
+                }
+            )) {
+                Text("Automatic").tag(0)
+                Text("Save data").tag(1)
+                Text("Prefer quality").tag(2)
+                Text("Custom").tag(3)
+            }
+            if let rate = value, rate >= 1000 {
+                Stepper(value: Binding<Int>(get: { Int(rate / 1000) },
+                    set: { value = UInt16($0 * 1000) }), in: 1...60) {
+                    Text(verbatim: "\(rate / 1000) Mb/s")
+                }
+            }
+            Text("Suggested bandwidth for the Mac. Packet loss can lower this value. Actual traffic varies.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 }

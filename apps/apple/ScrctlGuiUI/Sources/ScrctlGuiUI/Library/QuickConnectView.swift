@@ -24,6 +24,7 @@ public struct QuickConnectView: View {
     #else
     @State private var account = ""
     #endif
+    @State private var bandwidth: UInt16?
     @State private var size = MacDisplaySize.fit
     #if os(macOS)
     @State private var fitWindow = true
@@ -245,8 +246,9 @@ public struct QuickConnectView: View {
             .onSubmit(connect)
     }
 
-    private var resolutionPicker: some View {
+    @ViewBuilder private var resolutionPicker: some View {
         HPResolutionPicker(selection: $size, fitWindow: $fitWindow)
+        HPBandwidthPicker(value: $bandwidth)
     }
 
     private var addressField: some View {
@@ -275,6 +277,7 @@ public struct QuickConnectView: View {
             RecentUsernames.record(user, for: .macHighPerformance)
             var profile = ConnectionProfile(name: host, host: host, protocolKind: .macHighPerformance, username: user)
             profile.tunnelID = tunnelID
+            profile.hpBandwidth = bandwidth
             profile.macDisplaySize = size
             profile.hpFitWindow = fitWindow
             profile = profile.normalized()
@@ -286,7 +289,7 @@ public struct QuickConnectView: View {
             guard let onPerformance else { return }
             if remember, let existing = store.connections.first(where: {
                 $0.usesMacHighPerformance && $0.host == host && $0.username == user &&
-                    $0.tunnelID == tunnelID && ($0.macDisplaySize ?? .fit) == size && $0.followsHPWindow == fitWindow
+                    $0.tunnelID == tunnelID && ($0.macDisplaySize ?? .fit) == size && $0.followsHPWindow == fitWindow && $0.hpBandwidth == bandwidth
             }) {
                 profile = existing
             }

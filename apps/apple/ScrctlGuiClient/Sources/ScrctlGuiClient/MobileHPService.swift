@@ -71,6 +71,8 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
     }
 
     var localIME = false
+    func hpReportedKbps() async -> UInt16? { session?.reportedKbps() }
+
     func trafficBytes() async -> (UInt64, UInt64)? {
         guard let totals = session?.trafficTotals() else { return nil }
         return (totals.received, totals.sent)
@@ -159,6 +161,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         }
         let active = try HpSession.openVia(host: profile.host, size: size, username: profile.username,
                                            password: password, route: route)
+        active.setBandwidthPreference(value: profile.hpBandwidth ?? 0)
         session = active
         #if os(iOS)
         if choice.fits {

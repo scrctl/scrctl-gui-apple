@@ -897,6 +897,16 @@ public protocol HpSessionProtocol: AnyObject, Sendable {
      */
     func nextEvent(waitMs: UInt32)  -> HpEvent?
 
+    /**
+     * Last RCTL estimate sent, zero until the first report.
+     */
+    func reportedKbps()  -> UInt16
+
+    /**
+     * 0 automatic, 1 economy, 2 quality, or 1000..60000 kb/s.
+     */
+    func setBandwidthPreference(value: UInt16)
+
     func submit(record: Data)  -> Bool
 
     /**
@@ -1005,6 +1015,30 @@ open func nextEvent(waitMs: UInt32) -> HpEvent?  {
         FfiConverterUInt32.lower(waitMs),uniffiCallStatus
     )
 })
+}
+
+    /**
+     * Last RCTL estimate sent, zero until the first report.
+     */
+open func reportedKbps() -> UInt16  {
+    return try!  FfiConverterUInt16.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_hpsession_reported_kbps(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * 0 automatic, 1 economy, 2 quality, or 1000..60000 kb/s.
+     */
+open func setBandwidthPreference(value: UInt16)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_hpsession_set_bandwidth_preference(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt16.lower(value),uniffiCallStatus
+    )
+}
 }
 
 open func submit(record: Data) -> Bool  {
@@ -5600,6 +5634,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_hpsession_next_event() != 15731) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_hpsession_reported_kbps() != 24998) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_hpsession_set_bandwidth_preference() != 52691) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_hpsession_submit() != 29710) {

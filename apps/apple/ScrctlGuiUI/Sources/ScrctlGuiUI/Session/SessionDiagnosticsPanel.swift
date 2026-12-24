@@ -210,12 +210,14 @@ struct SessionDiagnosticsPanel: View {
 
 
 public struct TrafficPanel: View {
+    private let reported: @MainActor () async -> UInt16?
     private let local: Bool
     private let read: @MainActor () async -> (UInt64, UInt64)?
     @State private var rows = ""
     @Environment(\.scenePhase) private var phase
 
-    public init(local: Bool = false, read: @escaping @MainActor () async -> (UInt64, UInt64)?) {
+    public init(local: Bool = false, reported: @escaping @MainActor () async -> UInt16? = { nil }, read: @escaping @MainActor () async -> (UInt64, UInt64)?) {
+        self.reported = reported
         self.local = local
         self.read = read
     }
@@ -257,6 +259,12 @@ public struct TrafficPanel: View {
                     let tx = Self.rate(totals.1, previous?.1, now - then)
                     rows = "↓ " + size(rx) + "/s   Σ " + size(Double(totals.0)) +
                         "\n↑ " + size(tx) + "/s   Σ " + size(Double(totals.1))
+                    if let kbps = await reported() {
+                        let rate = kbps == 0 ? "—" : (Double(kbps) / 1000).formatted(.number.precision(.fractionLength(0...2)))
+                        let incoming = rx.map { ($0 / 125000).formatted(.number.precision(.fractionLength(0...2))) } ?? "—"
+                        rows += "\n" + String(localized: "Reported") + " " + rate + " Mb/s  " +
+                            String(localized: "Receive rate") + " " + incoming + " Mb/s"
+                    }
                 } else { rows = "" }
                 previous = totals
                 then = now

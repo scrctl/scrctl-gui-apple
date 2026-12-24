@@ -286,6 +286,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     /// Missing in pre-SPICE libraries. The VNC and TLS ports are independent.
     public var protocolKind: DesktopProtocol?
     public var macDisplaySize: MacDisplaySize?
+    public var hpBandwidth: UInt16?
     public var hpFitWindow: Bool?
 
     public var followsHPWindow: Bool {

@@ -748,3 +748,10 @@
 "Dock Bottom" = "下";
 "Dock Left" = "左";
 "Dock Right" = "右";
+
+"Bandwidth preference" = "頻寬偏好";
+"Save data" = "節省流量";
+"Prefer quality" = "優先畫質";
+"Suggested bandwidth for the Mac. Packet loss can lower this value. Actual traffic varies." = "向 Mac 建議的頻寬上限，遺失封包時自動降低。實際流量隨畫面變化。";
+"Reported" = "回報";
+"Receive rate" = "接收速率";
