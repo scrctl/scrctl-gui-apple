@@ -46,6 +46,7 @@ extension HighPerformanceTarget {
 /// The decoder owns the buffer until it yields it. The canvas only reads it.
 private struct DecodedPicture: @unchecked Sendable {
     let pixel: CVPixelBuffer
+    let stream: UInt64
 }
 private typealias VideoSequence = HPVideoSequence<DecodedPicture>
 
@@ -336,6 +337,7 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
 
     private var windowFit: MacDisplaySize?
     private var requestedMode: MacDisplaySize?
+    private var lastRequested: MacDisplaySize?
     private var queuedMode: MacDisplaySize?
     private var resizeTask: Task<Void, Never>?
     private var resizeTimeout: Task<Void, Never>?
@@ -358,6 +360,8 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
             }
             queuedMode = nil
             let (w,h) = next.pixels
+            guard next != lastRequested else { return }
+            lastRequested = next
             guard w != geometry.width || h != geometry.height else { return }
             requestedMode = next
             write(HPInputRecord.release)
@@ -381,6 +385,7 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
         let dynamic = target.fitWindow == true
         windowFit = dynamic ? MacDisplaySize.fit.withScale(choice.scale) : nil
         let mode = (windowFit ?? choice).resolved(pixels: pixels)
+        lastRequested = mode
         geometry = HPInputGeometry(width: mode.pixels.width, height: mode.pixels.height)
         guard !running, HighPerformanceTarget.supported, ConnectionProfile.validMacHost(target.host),
               ConnectionProfile.validMacAccount(target.user), HPLaunchRequests.validPassword(password),
@@ -416,14 +421,15 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
         DispatchQueue(label: "org.scrctl.hp.decode", qos: .userInitiated).async {
             defer { continuation.finish() }
             var sequence = VideoSequence()
-            consumeHPVideo(active, size: mode, feedback: feedback, onReady: onReady, clipboard: receive) { pixel in
-                guard let update = pixel.map({ sequence.publish(DecodedPicture(pixel: $0)) }) ?? sequence.interrupt()
+            consumeHPVideo(active, size: mode, feedback: feedback, onReady: onReady, clipboard: receive) { pixel, stream in
+                guard let update = pixel.map({ sequence.publish(DecodedPicture(pixel: $0, stream: stream)) }) ?? sequence.interrupt()
                 else { return true }
                 if case .terminated = continuation.yield(update) { return false }
                 return true
             }
         }
         consumer = Task { [weak self] in
+            var displayedStream: UInt64?
             var current = mode
             var lastEpoch: UInt64 = 0
             for await picture in frames {
@@ -446,22 +452,24 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
                 guard let frame = picture.frame else { continue }
                 let cw = CVPixelBufferGetWidth(frame.pixel), ch = CVPixelBufferGetHeight(frame.pixel)
                 let expected = requestedMode ?? current
-                guard expected.visibleSize(codedWidth: cw, codedHeight: ch, dynamic: false) != nil else {
-                    if requestedMode != nil, current.visibleSize(codedWidth: cw, codedHeight: ch, dynamic: false) != nil { continue }
-                    stop()
-                    output.yield(.state(.disconnected(reason: MacDisplaySize.mismatch(cw, ch))))
-                    output.finish()
-                    return
+                let (w,h) = expected.receivedSize(width: cw, height: ch)
+                let changed = w != geometry.width || h != geometry.height
+                if requestedMode != nil && displayedStream == frame.stream { continue }
+                if displayedStream != frame.stream || changed {
+                    guard reportHPDesktop(active, width: w, height: h) else { stop(); failure = true; return }
+                    displayedStream = frame.stream
                 }
-                if renderer.updateFullFrame(pixelBuffer: frame.pixel, visibleWidth: expected.pixels.width, visibleHeight: expected.pixels.height) {
+                if renderer.updateFullFrame(pixelBuffer: frame.pixel, visibleWidth: w, visibleHeight: h) {
                     if requestedMode != nil {
                         resizeTimeout?.cancel()
                         requestedMode = nil
                         current = expected
-                        geometry = HPInputGeometry(width: expected.pixels.width, height: expected.pixels.height)
-                        surface?.geometry = geometry
-                        output.yield(.framebufferSize(width: geometry.width, height: geometry.height))
                         if queuedMode != nil { scheduleResize() }
+                    }
+                    if changed {
+                        geometry = HPInputGeometry(width: w, height: h)
+                        surface?.geometry = geometry
+                        if visible { output.yield(.framebufferSize(width: w, height: h)) }
                     }
                     if !visible || interrupted {
                         timer?.cancel()

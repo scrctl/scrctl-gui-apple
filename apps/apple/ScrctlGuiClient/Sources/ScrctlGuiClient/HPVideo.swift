@@ -9,16 +9,17 @@ import ScrctlGuiCore
 public func consumeHPVideo(_ session: HpSession, size mode: MacDisplaySize, feedback: @escaping @Sendable (Data) -> Void,
                           onReady: @escaping @Sendable () -> Void,
                           clipboard: @escaping @Sendable (UInt32, String?) -> Void,
-                          deliver: (CVPixelBuffer?) -> Bool) {
+                          deliver: (CVPixelBuffer?, UInt64) -> Bool) {
     guard case let .ready(ssrc, payload, tiled)? = session.nextEvent(waitMs: 0) else { return }
     onReady()
     guard tiled == (mode.pixels == (3840, 2160)) else { return }
     var decoder = HEVCRTPDecoder(payloadType: payload, ssrc: ssrc,
                                  packetization: tiled ? .fourStrips4K : .rfc7798)
+    var stream: UInt64 = 0
     var incomplete = 0
     func publish(_ pixel: CVPixelBuffer) -> Bool {
         incomplete = 0
-        return deliver(pixel)
+        return deliver(pixel, stream)
     }
     // Only compressed RTP crosses UniFFI. A dedicated decode queue may
     // block indefinitely while the desktop is static. Disconnect wakes it.
@@ -29,6 +30,7 @@ public func consumeHPVideo(_ session: HpSession, size mode: MacDisplaySize, feed
         let bytes: Data
         switch event {
         case let .ready(nextSSRC, nextPayload, nextTiled):
+            stream &+= 1
             guard nextTiled == tiled else { return }
             decoder = HEVCRTPDecoder(payloadType: nextPayload, ssrc: nextSSRC,
                                      packetization: tiled ? .fourStrips4K : .rfc7798)
@@ -37,7 +39,7 @@ public func consumeHPVideo(_ session: HpSession, size mode: MacDisplaySize, feed
         case .idle:
             if decoder.waitingForMarker {
                 decoder.expireIncompletePicture()
-                if !deliver(nil) { return }
+                if !deliver(nil, stream) { return }
             }
             if flush, let pixel = decoder.flushDesktop(), !decoder.awaitingDesktop {
                 guard publish(pixel) else { return }
@@ -59,7 +61,7 @@ public func consumeHPVideo(_ session: HpSession, size mode: MacDisplaySize, feed
         if let request = decoder.pictureLossRequest() { feedback(request) }
         // The decoder may also return the previous desktop on a strip
         // boundary. Never treat that stale image as a recovery.
-        if decoder.awaitingDesktop && !deliver(nil) { return }
+        if decoder.awaitingDesktop && !deliver(nil, stream) { return }
         guard let pixel = decoded, !decoder.awaitingDesktop else {
             // A static screen may send nothing indefinitely. Only start
             // counting when complete picture boundaries keep arriving.
@@ -71,4 +73,11 @@ public func consumeHPVideo(_ session: HpSession, size mode: MacDisplaySize, feed
         }
         guard publish(pixel) else { return }
     }
+}
+
+/// Local-only bounds update, independent of the remote resize request.
+public func reportHPDesktop(_ session: HpSession, width: Int, height: Int) -> Bool {
+    guard (1...3840).contains(max(width, height)), (1...2160).contains(min(width, height)) else { return false }
+    return session.submit(record: Data([11, 0, UInt8(width >> 8), UInt8(truncatingIfNeeded: width),
+                                        UInt8(height >> 8), UInt8(truncatingIfNeeded: height), 0, 0]))
 }

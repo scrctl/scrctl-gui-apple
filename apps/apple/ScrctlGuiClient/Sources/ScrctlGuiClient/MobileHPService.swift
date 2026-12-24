@@ -60,6 +60,7 @@ public struct MobileHPService: NativeCanvasSessionService {
 /// A replaced loss notification still changes the next frame's generation.
 private struct MobilePicture: @unchecked Sendable {
     let pixel: CVPixelBuffer?
+    let stream: UInt64
     let generation: UInt64
 }
 
@@ -107,6 +108,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
 
     private var orientationTask: Task<Void, Never>?
     private var pendingMode: MacDisplaySize?
+    private var lastRequested: MacDisplaySize?
     private static var displayPixels: CGSize {
         #if os(iOS)
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
@@ -150,7 +152,11 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         try Task.checkCancellation()
         let choice = profile.macDisplaySize ?? .fit
         let mode = choice.resolved(pixels: Self.displayPixels)
+        lastRequested = mode
         let size = mode.request(dynamic: choice.fits)
+        if ProcessInfo.processInfo.environment["SCRCTL_HP_RECOVERY_TRACE"] == "1" {
+            FileHandle.standardError.write(Data("HP recovery request=\(size)\n".utf8))
+        }
         let active = try HpSession.openVia(host: profile.host, size: size, username: profile.username,
                                            password: password, route: route)
         session = active
@@ -179,18 +185,19 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
             var live = false
             consumeHPVideo(active, size: mode, feedback: { request in
                 if !active.submit(record: request) { active.disconnect() }
-            }, onReady: onReady, clipboard: { _, _ in }) { pixel in
+            }, onReady: onReady, clipboard: { _, _ in }) { pixel, stream in
                 if pixel == nil {
                     guard live else { return true }
                     generation &+= 1
                 }
                 live = pixel != nil
-                if case .terminated = sink.yield(MobilePicture(pixel: pixel, generation: generation)) { return false }
+                if case .terminated = sink.yield(MobilePicture(pixel: pixel, stream: stream, generation: generation)) { return false }
                 return true
             }
         }
         consumer = Task { [weak self] in
             var last: UInt64 = 0
+            var displayedStream: UInt64?
             var displayedMode = mode
             var connected = false
             for await picture in pictures {
@@ -207,10 +214,11 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
                 guard let pixel = picture.pixel else { continue }
                 let cw = CVPixelBufferGetWidth(pixel), ch = CVPixelBufferGetHeight(pixel)
                 let expected = pendingMode ?? displayedMode
-                guard let (w,h) = expected.visibleSize(codedWidth: cw, codedHeight: ch, dynamic: false) else {
-                    if pendingMode != nil, displayedMode.visibleSize(codedWidth: cw, codedHeight: ch, dynamic: false) != nil { continue }
-                    finish(MacDisplaySize.mismatch(cw, ch))
-                    return
+                let (w,h) = expected.receivedSize(width: cw, height: ch)
+                if pendingMode != nil && displayedStream == picture.stream { continue }
+                if displayedStream != picture.stream || (input.width, input.height) != (w,h) {
+                    guard reportHPDesktop(active, width: w, height: h) else { finish(firstFrameFailure); return }
+                    displayedStream = picture.stream
                 }
                 let resized = !ready || w != input.width || h != input.height
                 displayedMode = expected
@@ -276,10 +284,15 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         guard choice.fits else { return }
         let next = choice.resolved(pixels: pixels)
         let (w,h) = next.pixels
-        guard w != input.width || h != input.height else { return }
+        guard next != lastRequested else { return }
+        if (w,h) == (input.width, input.height) {
+            lastRequested = next
+            return
+        }
         releaseInput()
         if session.submit(record: Data([9, 0, UInt8(w >> 8), UInt8(truncatingIfNeeded: w),
                                        UInt8(h >> 8), UInt8(truncatingIfNeeded: h), 0, 0])) {
+            lastRequested = next
             pendingMode = next
             ready = false
             waitForFrame(seconds: 15)

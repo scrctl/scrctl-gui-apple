@@ -245,7 +245,12 @@ public struct MacDisplaySize: RawRepresentable, Codable, Hashable, Sendable, Cas
         let short = min(w, h)
         let ratio = min(max(1, 720 * CGFloat(scale) / short),
                         (scale == 2 ? 2560 : 2160) / max(w, h), sqrt(3_145_728 / w / h))
-        func points(_ axis: CGFloat) -> Int { max(600, Int(axis * ratio / 16) * 16 / scale) }
+        // Align the encoded pixels, including the minimum, before converting to points.
+        let block = 32
+        let minimum = (600 * scale + block - 1) / block
+        func points(_ axis: CGFloat) -> Int {
+            max(minimum, Int(axis * ratio / CGFloat(block))) * block / scale
+        }
         return Self(rawValue: "\(points(w))x\(points(h))" + (scale == 2 ? "@2" : "")) ?? .fullHD
     }
 
@@ -261,8 +266,10 @@ public struct MacDisplaySize: RawRepresentable, Codable, Hashable, Sendable, Cas
         return nil
     }
 
-    public static func mismatch(_ w: Int, _ h: Int) -> String {
-        String(format: String(localized: "The Mac returned %d × %d pixels. Choose another resolution."), w, h)
+    /// The server may substitute a different desktop (e.g. below its HiDPI minimum).
+    /// Keep known codec padding out of both rendering and pointer geometry.
+    public func receivedSize(width: Int, height: Int) -> (Int, Int) {
+        visibleSize(codedWidth: width, codedHeight: height, dynamic: false) ?? (width, height)
     }
 
     public func request(dynamic: Bool) -> String {

@@ -928,14 +928,24 @@ final class MacDisplaySizeTests: XCTestCase {
         XCTAssertNil(size.visibleSize(codedWidth: 1440, codedHeight: 3119, dynamic: true))
     }
 
+    func testServerDesktopOverridesRequestButKeepsKnownPadding() throws {
+        let size = try XCTUnwrap(MacDisplaySize(rawValue: "512x1056@2"))
+        let actual = size.receivedSize(width: 1600, height: 1216)
+        XCTAssertEqual(actual.0, 1600)
+        XCTAssertEqual(actual.1, 1216)
+        XCTAssertEqual(MacDisplaySize.fullHD.receivedSize(width: 1920, height: 1088).1, 1080)
+    }
+
     func testRotation() throws {
         let fit = try XCTUnwrap(MacDisplaySize.fit.withScale(2))
-        for screen in [CGSize(width: 1320, height: 2868), CGSize(width: 1008, height: 2160)] {
+        for screen in [CGSize(width: 1125, height: 2274), CGSize(width: 1320, height: 2868), CGSize(width: 1008, height: 2160)] {
             let portrait = fit.resolved(pixels: screen)
             let landscape = fit.resolved(pixels: CGSize(width: screen.height, height: screen.width))
             XCTAssertEqual(portrait.width, landscape.height)
             XCTAssertEqual(portrait.height, landscape.width)
             XCTAssertEqual(portrait.scale, 2)
+            XCTAssertEqual(portrait.pixels.width % 32, 0)
+            XCTAssertEqual(portrait.pixels.height % 32, 0)
             XCTAssertGreaterThanOrEqual(portrait.width, 600)
             XCTAssertLessThanOrEqual(portrait.pixels.height, 2560)
             XCTAssertLessThanOrEqual(portrait.pixels.width * portrait.pixels.height, 3_145_728)
