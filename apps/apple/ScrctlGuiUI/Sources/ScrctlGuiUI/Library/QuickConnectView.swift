@@ -24,8 +24,12 @@ public struct QuickConnectView: View {
     #else
     @State private var account = ""
     #endif
-    @State private var size = MacDisplaySize.hd
+    @State private var size = MacDisplaySize.fit
+    #if os(macOS)
+    @State private var fitWindow = true
+    #else
     @State private var fitWindow = false
+    #endif
     @State private var password = ""
     private var host: String { macLink?.host ?? macAddress.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var user: String { macLink?.username ?? account.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -283,7 +287,7 @@ public struct QuickConnectView: View {
             guard let onPerformance else { return }
             if remember, let existing = store.connections.first(where: {
                 $0.usesMacHighPerformance && $0.host == host && $0.username == user &&
-                    $0.tunnelID == tunnelID && ($0.macDisplaySize ?? .hd) == size
+                    $0.tunnelID == tunnelID && ($0.macDisplaySize ?? .fit) == size && $0.followsHPWindow == fitWindow
             }) {
                 profile = existing
             }

@@ -11,11 +11,11 @@ extension HighPerformanceTarget {
         guard profile.isValid, profile.usesMacHighPerformance else { return nil }
         let revision = store.hpTunnelRevision(profile.tunnelID)
         guard profile.tunnelID == nil || revision != nil else { return nil }
-        self.init(user: profile.username, host: profile.host, size: (profile.macDisplaySize ?? .hd).rawValue,
+        self.init(user: profile.username, host: profile.host, size: (profile.macDisplaySize ?? .fit).rawValue,
                   id: profile.id, profileID: saved ? profile.id : nil, tunnelID: profile.tunnelID,
                   tunnelRevision: revision, controlOnConnect: !observeOnly && profile.controls.hpControlOnConnect == true,
                   shareClipboard: profile.controls.hpSharedClipboard == true,
-                  keepAwake: profile.controls.keepScreenAwake, fitWindow: profile.hpFitWindow)
+                  keepAwake: profile.controls.keepScreenAwake, fitWindow: profile.followsHPWindow)
     }
 
     @MainActor

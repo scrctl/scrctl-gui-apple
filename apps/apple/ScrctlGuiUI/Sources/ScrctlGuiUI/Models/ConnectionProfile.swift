@@ -280,6 +280,14 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     public var protocolKind: DesktopProtocol?
     public var macDisplaySize: MacDisplaySize?
     public var hpFitWindow: Bool?
+
+    public var followsHPWindow: Bool {
+        #if os(macOS)
+        hpFitWindow ?? (macDisplaySize == nil)
+        #else
+        false
+        #endif
+    }
     public var spiceTLSPort: Int?
     public var spiceCAPEM: String?
     /// Only persistent PVE metadata. The API login and console ticket never enter the library.
@@ -519,7 +527,10 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         if usesMacHighPerformance {
             copy.platform = .macos
             copy.authentication = .macOSAccount
-            copy.macDisplaySize = macDisplaySize ?? .hd
+            #if os(macOS)
+            copy.hpFitWindow = followsHPWindow
+            #endif
+            copy.macDisplaySize = macDisplaySize ?? .fit
             copy.disconnectAction = nil
             copy.isDiscovered = false
         } else {

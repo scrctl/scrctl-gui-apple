@@ -148,7 +148,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         }
         let route = try await service.route(profile)
         try Task.checkCancellation()
-        let choice = profile.macDisplaySize ?? .hd
+        let choice = profile.macDisplaySize ?? .fit
         let mode = choice.resolved(pixels: Self.displayPixels)
         let size = mode.request(dynamic: choice.fits)
         let active = try HpSession.openVia(host: profile.host, size: size, username: profile.username,

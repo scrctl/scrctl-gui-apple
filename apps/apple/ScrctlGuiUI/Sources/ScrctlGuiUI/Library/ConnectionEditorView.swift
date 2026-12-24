@@ -684,8 +684,13 @@ public struct ConnectionEditorView: View {
         if draft.usesMacHighPerformance {
             Section {
                 HPResolutionPicker(selection: Binding(
-                    get: { draft.macDisplaySize ?? .hd }, set: { draft.macDisplaySize = $0 }
-                ), fitWindow: Binding(get: { draft.hpFitWindow == true }, set: { draft.hpFitWindow = $0 }))
+                    get: { draft.macDisplaySize ?? .fit }, set: {
+                        #if os(macOS)
+                        draft.hpFitWindow = draft.followsHPWindow
+                        #endif
+                        draft.macDisplaySize = $0
+                    }
+                ), fitWindow: Binding(get: { draft.followsHPWindow }, set: { draft.hpFitWindow = $0 }))
             } header: { Text("Display") } footer: {
                 Text("The remote display may go dark during the session.")
             }

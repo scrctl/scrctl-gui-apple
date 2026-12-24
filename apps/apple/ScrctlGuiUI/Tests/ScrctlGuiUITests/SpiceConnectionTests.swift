@@ -7,6 +7,20 @@ import class ScrctlGuiCore.SpiceViewerFile
 
 @MainActor
 final class SpiceConnectionTests: XCTestCase {
+    func testNewHPFollowsDisplayWithoutOverridingExistingModes() {
+        var hp = ConnectionProfile(name: "Mac", host: "mac.local", protocolKind: .macHighPerformance, username: "alice")
+        XCTAssertEqual(hp.normalized().macDisplaySize, .fit)
+        #if os(macOS)
+        XCTAssertTrue(hp.normalized().followsHPWindow)
+        #endif
+        hp.macDisplaySize = .fullHD
+        XCTAssertFalse(hp.normalized().followsHPWindow)
+        XCTAssertEqual(hp.normalized().macDisplaySize, .fullHD)
+        hp.macDisplaySize = .fit
+        hp.hpFitWindow = false
+        XCTAssertFalse(hp.normalized().followsHPWindow)
+    }
+
     private func proxmoxProfile() -> ConnectionProfile {
         var profile = ConnectionProfile(name: "Desktop VM", host: "cluster.invalid", protocolKind: .proxmox,
                                         platform: .generic, username: "alice@pam")
