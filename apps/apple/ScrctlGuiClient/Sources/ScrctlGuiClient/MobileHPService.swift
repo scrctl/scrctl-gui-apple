@@ -66,7 +66,24 @@ private struct MobilePicture: @unchecked Sendable {
 @MainActor
 private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictureTarget {
     func refreshPicture() -> Bool {
-        session?.submit(record: Data([4, 0, 0, 0, 0, 0, 0, 0])) == true
+        guard let active = session, active.submit(record: Data([4, 0, 0, 0, 0, 0, 0, 0])) else { return false }
+        guard ready, recoveryTask == nil, let choice = adaptiveChoice else { return true }
+        // A PLI cannot restart a stopped capture source. Only renegotiate if
+        // no complete picture arrived during the grace period.
+        recoveryTask = Task { [weak self, weak active] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            guard let self, let active, self.session === active else { return }
+            self.recoveryTask = nil
+            guard self.ready, self.pendingMode == nil, self.input.buttons == 0,
+                  self.heldModifiers.isEmpty, self.canRecoverInForeground else { return }
+            let target = choice.resolved(pixels: Self.displayPixels)
+            let current = (self.input.width, self.input.height)
+            // The first complete frame calls updateOrientation, restoring
+            // the current device size even if it rotated during recovery.
+            guard let next = HPStallMonitor.recoveryMode(target: target, current: current) else { return }
+            self.requestMode(next)
+        }
+        return true
     }
 
     var localIME = false
@@ -103,6 +120,23 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
 
     func download(remotePath: String, toDirectory directory: URL) async throws -> URL {
         try await transfers.download(remotePath: remotePath, toDirectory: directory)
+    }
+
+    private var stall = HPStallMonitor()
+    private var adaptiveChoice: MacDisplaySize?
+    private var recoveryTask: Task<Void, Never>?
+    private var canRecoverInForeground: Bool {
+        #if os(iOS)
+        UIApplication.shared.applicationState == .active
+        #else
+        false
+        #endif
+    }
+
+    private func clearProbe() {
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        stall = HPStallMonitor()
     }
 
     private var orientationTask: Task<Void, Never>?
@@ -156,6 +190,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         session = active
         #if os(iOS)
         if choice.fits {
+            adaptiveChoice = choice
             orientationTask = Task { [weak self, weak active] in
                 for await _ in NotificationCenter.default.notifications(named: UIDevice.orientationDidChangeNotification).map({ _ in true }) {
                     do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
@@ -220,6 +255,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
                     finish(String(localized: "Connected to the Mac, but no complete HEVC frame was displayed."))
                     return
                 }
+                clearProbe()
                 deadline?.cancel()
                 ready = true
                 if !connected {
@@ -272,18 +308,25 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
     }
 
     private func updateOrientation(_ choice: MacDisplaySize) {
-        guard ready, pendingMode == nil, let session else { return }
+        guard ready, pendingMode == nil else { return }
         let pixels = Self.displayPixels
         guard choice.fits else { return }
-        let next = choice.resolved(pixels: pixels)
+        requestMode(choice.resolved(pixels: pixels))
+    }
+
+    private func requestMode(_ next: MacDisplaySize) {
+        guard ready, pendingMode == nil, let session else { return }
         let (w,h) = next.pixels
         guard w != input.width || h != input.height else { return }
+        clearProbe()
         releaseInput()
         if session.submit(record: Data([9, 0, UInt8(w >> 8), UInt8(truncatingIfNeeded: w),
                                        UInt8(h >> 8), UInt8(truncatingIfNeeded: h), 0, 0])) {
             pendingMode = next
             ready = false
             waitForFrame(seconds: 15)
+        } else {
+            finish(String(localized: "Video did not recover. Reconnect to continue."))
         }
     }
 
@@ -294,6 +337,8 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
 
     private func finish(_ reason: String? = nil) {
         deadline?.cancel()
+        clearProbe()
+        adaptiveChoice = nil
         orientationTask?.cancel()
         pendingMode = nil
         consumer?.cancel()
@@ -327,6 +372,10 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         guard ready, !observing else { return }
         let data = input.pointer(event)
         write(data)
+        if event.action == .move, input.buttons == 0, let data, session != nil,
+           stall.moved(to: data, now: .now) {
+            _ = refreshPicture()
+        }
     }
 
     func sendScroll(at point: CGPoint, stepsX: Int32, stepsY: Int32) async {
@@ -355,4 +404,36 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         return try await transfers.requestClipboard()
     }
     func selectDisplay(_ id: Int?) async throws {}
+}
+
+// A static desktop may legitimately go silent. Count distinct absolute
+// mouse positions since the last rendered frame, never elapsed idle time.
+struct HPStallMonitor {
+    private var first: ContinuousClock.Instant?
+    private var last: ContinuousClock.Instant?
+    private var position: Data?
+    private var changes = 0
+    private var probed = false
+
+    mutating func moved(to value: Data, now: ContinuousClock.Instant) -> Bool {
+        guard !probed, value != position else { return false }
+        if let last, now - last > .seconds(1) { first = nil; changes = 0 }
+        if first == nil { first = now }
+        position = value
+        last = now
+        changes += 1
+        guard changes >= 6, let first, now - first >= .milliseconds(1500) else { return false }
+        probed = true
+        return true
+    }
+
+    static func recoveryMode(target: MacDisplaySize, current: (Int, Int)) -> MacDisplaySize? {
+        guard !target.fits else { return nil }
+        guard target.pixels == current else { return target }
+        // A full 64 pixels distinguishes the new stream even with HEVC padding.
+        let step = 64 / target.scale
+        let w = target.width - (target.width > target.height ? step : 0)
+        let h = target.height - (target.width > target.height ? 0 : step)
+        return MacDisplaySize(rawValue: "\(w)x\(h)")?.withScale(target.scale)
+    }
 }
