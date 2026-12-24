@@ -91,6 +91,8 @@ public struct SessionScreen: View {
     @FocusState private var keyboardFocused: Bool
     #elseif os(iOS)
     @State private var softwareKeyboardVisible = false
+    @State private var fitInsets = EdgeInsets()
+    @State private var orientationRevision = 0
     #endif
 
     public init(
@@ -129,6 +131,18 @@ public struct SessionScreen: View {
         }
         #if os(iOS)
         .statusBarHidden(isFullscreen && model.state.isConnected)
+        .persistentSystemOverlays(model.state.isConnected ? .hidden : .automatic)
+        .onGeometryChange(for: CGSize.self, of: { $0.size }) { _ in
+            fitInsets = PhoneCanvasArea.fittedInsets(direction: layoutDirection)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+            orientationRevision &+= 1
+        }
+        .task(id: orientationRevision) {
+            // A 180 degree flip changes the notch side without changing the size.
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            fitInsets = PhoneCanvasArea.fittedInsets(direction: layoutDirection)
+        }
         .modifier(SessionExternalDisplay(model: model))
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             if model.isKeyboardActive { softwareKeyboardVisible = true }
@@ -299,7 +313,7 @@ public struct SessionScreen: View {
             #if os(iOS)
             CanvasTransition(clearance: atFit ? 0 : 1) { fraction in
                 let inset = chromeInsets
-                let fit = EdgeInsets()
+                let fit = fitInsets
                 return remoteCanvas(insets: EdgeInsets(
                     top: 0, leading: fit.leading + (inset.leading - fit.leading) * fraction,
                     bottom: fit.bottom + (inset.bottom - fit.bottom) * fraction,
@@ -657,7 +671,7 @@ public struct SessionScreen: View {
     }
 
     private var toolbarInsets: EdgeInsets {
-        atFit ? EdgeInsets() : chromeInsets
+        atFit ? fitInsets : chromeInsets
     }
 
     private var chromeInsets: EdgeInsets {

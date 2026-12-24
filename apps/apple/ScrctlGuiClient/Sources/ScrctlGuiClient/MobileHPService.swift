@@ -146,7 +146,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState == .foregroundActive }) {
             // UIKit window insets exclude our toolbar and the software keyboard.
-            let size = scene.keyWindow.map { $0.bounds.inset(by: $0.safeAreaInsets).size }
+            let size = scene.keyWindow.map { PhoneCanvasArea.size(in: $0) }
                 ?? scene.coordinateSpace.bounds.size
             let factor = scene.screen.scale
             return CGSize(width: size.width * factor, height: size.height * factor)
