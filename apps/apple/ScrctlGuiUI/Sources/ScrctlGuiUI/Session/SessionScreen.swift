@@ -80,6 +80,9 @@ public struct SessionScreen: View {
     @State private var appliedChromeDefault = false
     @State private var pinchStart: (zoom: CGFloat, pan: CGSize, focal: CGPoint)?
     @State private var pressIndicator: PressIndicator?
+    @AppStorage("session.restore.x") private var restoreX = 1.0
+    @AppStorage("session.restore.y") private var restoreY = 1.0
+    @GestureState private var restoreDrag: CGSize = .zero
     @State private var toolbarDrag: CGSize = .zero
     @State private var toolbarSize: CGSize = .zero
     @State private var showsDiagnostics = false
@@ -624,9 +627,25 @@ public struct SessionScreen: View {
                 .padding(.bottom, toolbarBottomSpacing)
                 .transition(.opacity)
         } else {
-            showToolbarButton
-                .padding(12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            GeometryReader { proxy in
+                let travel = CGSize(width: max(0, proxy.size.width - 48), height: max(0, proxy.size.height - 48))
+                let x = travel.width * restoreX
+                let y = travel.height * restoreY
+                showToolbarButton
+                    .frame(width: 48, height: 48)
+                    .contentShape(Rectangle())
+                    .highPriorityGesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                        .updating($restoreDrag) { event, state, _ in state = event.translation }
+                        .onEnded { event in
+                            let end = CGPoint(x: x + event.translation.width, y: y + event.translation.height)
+                            let anchor = ToolbarDock.restoreAnchor(end, in: travel)
+                            restoreX = anchor.x
+                            restoreY = anchor.y
+                        })
+                    .position(x: 24 + min(travel.width, max(0, x + restoreDrag.width)),
+                              y: 24 + min(travel.height, max(0, y + restoreDrag.height)))
+            }
+            .padding(12)
                 .transition(.opacity)
         }
     }
@@ -646,24 +665,6 @@ public struct SessionScreen: View {
         }
         #else
         button.buttonStyle(.borderedProminent)
-        #endif
-    }
-
-    private var usesVerticalToolbar: Bool {
-        #if os(iOS)
-        verticalSizeClass == .compact
-        #else
-        false
-        #endif
-    }
-
-    /// iPad sessions let the toolbar dock to any edge; other layouts keep the
-    /// fixed bottom bar or compact-height rail.
-    private var isToolbarDockable: Bool {
-        #if os(iOS)
-        horizontalSizeClass == .regular
-        #else
-        false
         #endif
     }
 
@@ -696,8 +697,10 @@ public struct SessionScreen: View {
 
     private var toolbarClearance: EdgeInsets {
         guard model.state.isConnected, model.showsChrome, toolbarSize != .zero else { return EdgeInsets() }
-        let dock = isToolbarDockable ? settings.settings.toolbarDock : (usesVerticalToolbar ? .right : .bottom)
+        let dock = settings.settings.toolbarDock
         switch dock {
+        case .top:
+            return EdgeInsets(top: toolbarSize.height + 10, leading: 0, bottom: 0, trailing: 0)
         case .bottom:
             return EdgeInsets(top: 0, leading: 0, bottom: toolbarSize.height + toolbarBottomSpacing, trailing: 0)
         case .left:
@@ -711,28 +714,20 @@ public struct SessionScreen: View {
     @ViewBuilder
     private var toolbarChrome: some View {
         GeometryReader { proxy in
-            if isToolbarDockable {
-                let dock = settings.settings.toolbarDock
-                let available = dock == .bottom ? proxy.size.width : proxy.size.height
-                sessionToolbar(orientation: dock.orientation, availableLength: available)
-                    .contentShape(Capsule(style: .continuous))
-                    .offset(toolbarDrag)
-                    .highPriorityGesture(toolbarDragGesture(in: proxy.size))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment(for: dock))
-                    .padding(dockPadding(for: dock))
-            } else if usesVerticalToolbar {
-                sessionToolbar(orientation: .vertical, availableLength: proxy.size.height)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                    .padding(.trailing, 4)
-            } else {
-                sessionToolbar(orientation: .horizontal, availableLength: proxy.size.width)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            }
+            let dock = settings.settings.toolbarDock
+            let available = dock.orientation == .horizontal ? proxy.size.width : proxy.size.height
+            sessionToolbar(orientation: dock.orientation, availableLength: available)
+                .contentShape(Capsule(style: .continuous))
+                .highPriorityGesture(toolbarDragGesture(in: proxy.size))
+                .offset(toolbarDrag)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment(for: dock))
+                .padding(dockPadding(for: dock))
         }
     }
 
     private func alignment(for dock: ToolbarDock) -> Alignment {
         switch dock {
+        case .top: .top
         case .bottom: .bottom
         case .left: .leading
         case .right: .trailing
@@ -741,14 +736,14 @@ public struct SessionScreen: View {
 
     private func dockPadding(for dock: ToolbarDock) -> EdgeInsets {
         switch dock {
-        case .bottom: EdgeInsets()
+        case .bottom, .top: EdgeInsets()
         case .left: EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0)
         case .right: EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 4)
         }
     }
 
     private func toolbarDragGesture(in size: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 8)
+        DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .onChanged { value in
                 toolbarDrag = value.translation
             }
@@ -770,19 +765,13 @@ public struct SessionScreen: View {
             x: origin.x + translation.width,
             y: origin.y + translation.height
         )
-        let distances: [(dock: ToolbarDock, distance: CGFloat)] = [
-            (.left, center.x),
-            (.right, size.width - center.x),
-            (.bottom, size.height - center.y)
-        ]
-        guard let nearest = distances.min(by: { $0.distance < $1.distance }),
-              nearest.distance <= 140
-        else { return nil }
-        return nearest.dock
+        return ToolbarDock.nearest(center, in: size)
     }
 
     private func dockCenter(for dock: ToolbarDock, in size: CGSize) -> CGPoint {
         switch dock {
+        case .top:
+            CGPoint(x: size.width / 2, y: toolbarSize.height / 2)
         case .bottom:
             CGPoint(x: size.width / 2, y: size.height - toolbarSize.height / 2)
         case .left:
@@ -807,7 +796,7 @@ public struct SessionScreen: View {
                 showingDownloadDialog = true
             },
             onDisconnect: requestClose,
-            showsDragHandle: isToolbarDockable,
+            showsDragHandle: true,
             isFullscreen: model.isFitted(zoom: model.zoom),
             onToggleFullscreen: { model.toggleMobileZoom() },
             showsDiagnostics: showsDiagnostics,

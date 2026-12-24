@@ -127,13 +127,31 @@ public enum LibrarySortOrder: String, Codable, CaseIterable, Identifiable, Senda
 /// between edges on iPad; left and right rails stack vertically.
 public enum ToolbarDock: String, Codable, CaseIterable, Identifiable, Sendable {
     case bottom
+    case top
     case left
     case right
 
     public var id: String { rawValue }
 
     public var orientation: FloatingBarOrientation {
-        self == .bottom ? .horizontal : .vertical
+        self == .bottom || self == .top ? .horizontal : .vertical
+    }
+
+    static func nearest(_ p: CGPoint, in size: CGSize) -> Self {
+        let distances: [(Self, CGFloat)] = [(.left, p.x), (.right, size.width - p.x),
+                                            (.top, p.y), (.bottom, size.height - p.y)]
+        return distances.min { $0.1 < $1.1 }?.0 ?? .bottom
+    }
+
+    static func restoreAnchor(_ point: CGPoint, in size: CGSize) -> CGPoint {
+        guard size.width > 0, size.height > 0 else { return CGPoint(x: 1, y: 1) }
+        let edge = nearest(point, in: size)
+        func snap(_ value: CGFloat, _ length: CGFloat) -> CGFloat {
+            if min(value, length - value) <= 36 { return value < length / 2 ? 0 : 1 }
+            return value / length
+        }
+        return CGPoint(x: edge == .left ? 0 : edge == .right ? 1 : snap(point.x, size.width),
+                       y: edge == .top ? 0 : edge == .bottom ? 1 : snap(point.y, size.height))
     }
 }
 

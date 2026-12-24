@@ -150,6 +150,14 @@ public struct SettingsView: View {
             #endif
 
             Section {
+                #if os(iOS)
+                Picker("Toolbar Position", selection: $settings.settings.toolbarDock) {
+                    Text("Dock Top").tag(ToolbarDock.top)
+                    Text("Dock Bottom").tag(ToolbarDock.bottom)
+                    Text("Dock Left").tag(ToolbarDock.left)
+                    Text("Dock Right").tag(ToolbarDock.right)
+                }
+                #endif
                 Toggle("Show Toolbar on Launch", isOn: $settings.settings.showToolbarOnLaunch)
 
                 Button {

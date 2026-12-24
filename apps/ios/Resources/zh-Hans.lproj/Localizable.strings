@@ -743,3 +743,8 @@
 
 "Zoom Mode (2×)" = "缩放模式（2×）";
 "Full Screen Mode" = "全屏模式";
+"Toolbar Position" = "菜单栏位置";
+"Dock Top" = "上";
+"Dock Bottom" = "下";
+"Dock Left" = "左";
+"Dock Right" = "右";

@@ -176,6 +176,14 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(AppSettings().videoDecoding, .software)
     }
 
+    func testIndependentToolbarAndRestoreDocking() {
+        let size = CGSize(width: 300, height: 600)
+        XCTAssertEqual(ToolbarDock.nearest(CGPoint(x: 140, y: 8), in: size), .top)
+        XCTAssertEqual(ToolbarDock.top.orientation, .horizontal)
+        XCTAssertEqual(ToolbarDock.restoreAnchor(CGPoint(x: 12, y: 150), in: size), CGPoint(x: 0, y: 0.25))
+        XCTAssertEqual(ToolbarDock.restoreAnchor(CGPoint(x: 280, y: 599), in: size), CGPoint(x: 1, y: 1))
+    }
+
     func testToolbarDockRoundTripsAndDefaultsToBottom() throws {
         let encoded = try JSONEncoder().encode(AppSettings(toolbarDock: .left))
         var object = try XCTUnwrap(
