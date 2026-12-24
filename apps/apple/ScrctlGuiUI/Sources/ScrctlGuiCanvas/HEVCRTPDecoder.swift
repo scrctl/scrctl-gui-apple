@@ -15,13 +15,19 @@ public final class HEVCRTPDecoder {
     }
 
     private let packetization: Packetization
-    private var decoder: HEVCSDRDecoder?
+    private(set) var decoder: HEVCSDRDecoder?
     private var format: CMVideoFormatDescription?
     private let inBand: Bool
     // One active VPS/SPS/PPS triple, committed only after a complete marker.
     private var parameters = [UInt8: Data]()
     private var pending = [UInt8: Data]()
-    private var needsRandomAccess = true
+    private var needsRandomAccess = true {
+        didSet {
+            // A loss invalidates reference pictures even if VPS/SPS/PPS
+            // are unchanged. Retain the parameters for an IDR-only restart.
+            if needsRandomAccess && inBand { decoder = nil }
+        }
+    }
     private var hasPicture = false
     private var randomAccess = false
     private let payloadType: UInt8
@@ -59,6 +65,8 @@ public final class HEVCRTPDecoder {
     /// Keep the damaged timestamp so a late tail cannot finish this unit.
     public func expireIncompletePicture() {
         guard waitingForMarker else { return }
+        let wasReady = !awaitingDesktop
+        defer { traceTransition(wasReady: wasReady) }
         trace?.record(.markerTimeout)
         damaged = true
         pending.removeAll(keepingCapacity: true)
@@ -122,13 +130,15 @@ public final class HEVCRTPDecoder {
         decodedAnchorOrder = nil
         guard trace != nil else { return try decodePacket(datagram) }
         let wasReady = !awaitingDesktop
-        defer {
-            if let event = trace?.transition(wasReady: wasReady, ready: !awaitingDesktop,
-                                             now: DispatchTime.now().uptimeNanoseconds) {
-                FileHandle.standardError.write(Data(("HP recovery " + event + "\n").utf8))
-            }
-        }
+        defer { traceTransition(wasReady: wasReady) }
         return try decodePacket(datagram)
+    }
+
+    private func traceTransition(wasReady: Bool) {
+        if let event = trace?.transition(wasReady: wasReady, ready: !awaitingDesktop,
+                                         now: DispatchTime.now().uptimeNanoseconds) {
+            FileHandle.standardError.write(Data(("HP recovery " + event + "\n").utf8))
+        }
     }
 
     private func decodePacket(_ datagram: Data) throws -> CVPixelBuffer? {
@@ -227,7 +237,6 @@ public final class HEVCRTPDecoder {
                 trace?.record(.formatChange)
                 parameters[kind] = data
                 needsRandomAccess = true
-                decoder = nil
                 format = nil
             }
             guard hasPicture, !needsRandomAccess || randomAccess else { return nil }
@@ -236,12 +245,21 @@ public final class HEVCRTPDecoder {
                       let pps = parameters[34] else { return nil }
                 let description = try CMVideoFormatDescription(hevcParameterSets: [vps, sps, pps])
                 decoder = try HEVCSDRDecoder(format: description)
+                if trace != nil {
+                    let size = CMVideoFormatDescriptionGetDimensions(description)
+                    let event = "HP recovery decoder=\(size.width)x\(size.height) at_ms=\(DispatchTime.now().uptimeNanoseconds / 1_000_000)\n"
+                    FileHandle.standardError.write(Data(event.utf8))
+                }
                 format = description
             }
         }
         guard !accessUnit.isEmpty, let decoder, let format else { return nil }
         do {
             let image = try decoder.decode(makeSample(timestamp: packetTimestamp, format: format))
+            if trace != nil {
+                let event = "HP recovery frame=\(packetTimestamp) seq=\(Self.read16(bytes, at: 2)) bytes=\(accessUnit.count) sync=\(randomAccess) ok=\(image != nil) at_ms=\(DispatchTime.now().uptimeNanoseconds / 1_000_000)\n"
+                FileHandle.standardError.write(Data(event.utf8))
+            }
             if image != nil { needsRandomAccess = false }
             else { trace?.record(.decoderDrop); needsRandomAccess = true }
             return image

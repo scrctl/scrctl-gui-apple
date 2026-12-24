@@ -116,6 +116,24 @@ final class HEVCRTPDecoderTests: XCTestCase {
         }
     }
 
+    func testGapRebuildsSessionEvenWhenParameterSetsAreUnchanged() throws {
+        let decoder = HEVCRTPDecoder(payloadType: 100, ssrc: 7)
+        let frame = aggregate([vps, sps, pps, idr])
+        XCTAssertNotNil(try decoder.decode(authenticatedRTP: packet(1, 1, frame)))
+        let original = try XCTUnwrap(decoder.decoder)
+        XCTAssertNotNil(try decoder.decode(authenticatedRTP: packet(2, 2, idr)))
+        XCTAssertTrue(decoder.decoder === original)
+        XCTAssertNotNil(try decoder.decode(authenticatedRTP: packet(4, 4, idr)))
+        XCTAssertFalse(decoder.decoder === original)
+        let first = Data([98, 1, 0x94]) + idr.dropFirst(2).prefix(6)
+        XCTAssertNil(try decoder.decode(authenticatedRTP: packet(5, 5, first, end: false)))
+        decoder.expireIncompletePicture()
+        XCTAssertNil(decoder.decoder)
+        XCTAssertNil(try decoder.decode(authenticatedRTP: packet(6, 6, Data([2, 1, 128]))))
+        XCTAssertNil(decoder.decoder)
+        XCTAssertNotNil(try decoder.decode(authenticatedRTP: packet(7, 7, idr)))
+    }
+
     func testLossBeforeIDRAndWithinPicture() throws {
         let decoder = HEVCRTPDecoder(payloadType: 100, ssrc: 7)
         let frame = aggregate([vps, sps, pps, idr])
