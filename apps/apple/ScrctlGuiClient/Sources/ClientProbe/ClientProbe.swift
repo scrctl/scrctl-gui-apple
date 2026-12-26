@@ -25,6 +25,8 @@ struct ClientProbe {
                 switch event {
                 case .state(let state):
                     print("state: \(state.label)")
+                case .inputSuspended(let suspended):
+                    print("input suspended: \(suspended)")
                 case .desktopResizeSupport(let supported):
                     print("desktop resize support: \(supported)")
                 case .curtainModeSupport(let supported):
