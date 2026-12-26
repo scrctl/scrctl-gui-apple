@@ -454,7 +454,16 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
                         }
                         if interrupted, !waitingForPresentation, releaseWait == nil {
                             waitingForPresentation = true
-                            renderer.afterNextPresentation { [weak self] in self?.didPresentRecovery() }
+                            renderer.afterNextPresentation({ [weak self] in
+                                self?.didPresentRecovery()
+                            }, onTimeout: { [weak self] in
+                                guard let self, running, waitingForPresentation else { return }
+                                if trace {
+                                    FileHandle.standardError.write(Data("HP control presentation timeout\n".utf8))
+                                }
+                                stop()
+                                failure = true
+                            })
                         }
                     }
                 }

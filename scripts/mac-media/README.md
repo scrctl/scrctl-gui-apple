@@ -249,7 +249,14 @@ picture, the viewer suspends input and waits up to five seconds for a
 complete desktop. The selected control mode survives video loss. Input resumes
 after the main Metal canvas presents a complete replacement and the local
 mouse buttons and modifiers are released. Input during the pause is never
-replayed. If video recovery times out, reconnect. An unchanged desktop alone does not start
+replayed. The Mac requests another draw of the latest complete frame every
+100 ms while the main canvas is visible and presentation is pending. After
+50 visible retries without confirmation the session fails with a reconnect
+prompt. A hidden window does not consume the retry budget. Run
+`SCRCTL_TEST_WINDOW=1 swift test --filter CanvasRecoveryTests` from
+`apps/apple/ScrctlGuiUI` in a logged-in Mac GUI session to exercise static
+frames, missed invalidations, hide/show, cancellation and timeout.
+An unchanged desktop alone does not start
 the recovery timer. This path sends physical key events,
 without IME text composition or clipboard synchronization.
 
@@ -443,9 +450,8 @@ sequence gap still require the decoder's picture-order checks and PLI.
 Set `SCRCTL_HP_RECOVERY_TRACE=1` for the development viewer to log the
 first decoder interruption per recovery and time to complete decode.
 The control trace measures time from interruption to main-thread
-confirmation of a presented replacement. A manual fallback logs its
-reason (repeated interruption, missing input surface, lost focus, held
-input, timeout or explicit stop) without any key or pointer values.
+confirmation of a presented replacement. A presentation timeout is logged separately.
+The elapsed time includes any time the window was obscured.
 Neither timing measures source-to-glass latency. Use the numbered animation and monitor window focus separately.
 
 * With the original control policy, 47 interruptions across diagnostic

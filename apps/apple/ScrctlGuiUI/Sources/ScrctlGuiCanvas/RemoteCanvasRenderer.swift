@@ -233,9 +233,42 @@ public final class RemoteCanvasRenderer {
     private var presentationID: UUID?
     private var onPresentation: (@MainActor @Sendable () -> Void)?
 
-    public func afterNextPresentation(_ callback: (@MainActor @Sendable () -> Void)?) {
+    private var presentationRetry: Task<Void, Never>?
+
+    public func afterNextPresentation(
+        _ callback: (@MainActor @Sendable () -> Void)?,
+        onTimeout: (@MainActor @Sendable () -> Void)? = nil
+    ) {
+        presentationRetry?.cancel()
+        presentationRetry = nil
         presentationID = callback == nil ? nil : UUID()
         onPresentation = callback
+        guard let id = presentationID else { return }
+        // The upload may already have drawn. A static desktop won't send
+        // another frame just because the canvas becomes visible again.
+        requestRedraw()
+        #if os(macOS)
+        presentationRetry = Task { [weak self] in
+            var visibleAttempts = 0
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                guard let self, presentationID == id else { return }
+                guard let view = hostView, let window = view.window,
+                      window.isVisible, window.occlusionState.contains(.visible),
+                      !view.isHiddenOrHasHiddenAncestor, !view.visibleRect.isEmpty else { continue }
+                // Occlusion can suppress drawable callbacks. Never resume input
+                // on elapsed time or command submission alone.
+                if visibleAttempts >= 50 {
+                    afterNextPresentation(nil)
+                    onTimeout?()
+                    return
+                }
+                visibleAttempts += 1
+                view.requestRedraw()
+                view.displayIfNeeded()
+            }
+        }
+        #endif
     }
 
     // Keep the pool slot alive until all submitted draws complete. Retaining
