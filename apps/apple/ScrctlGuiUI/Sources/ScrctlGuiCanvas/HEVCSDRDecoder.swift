@@ -57,6 +57,12 @@ public final class HEVCSDRDecoder {
         VTDecompressionSessionInvalidate(session)
     }
 
+    // A successful callback with frameInterrupted may contain a black placeholder.
+    // Return nil so the RTP layer waits for a new reference picture.
+    static func usableImage(_ image: CVPixelBuffer?, flags: VTDecodeInfoFlags) -> CVPixelBuffer? {
+        flags.isDisjoint(with: [.frameDropped, .frameInterrupted]) ? image : nil
+    }
+
     /// Decodes one complete length-prefixed HEVC access unit in decode order.
     /// A dropped frame returns nil. A format change requires a new decoder.
     public func decode(_ sample: CMSampleBuffer) throws -> CVPixelBuffer? {
@@ -75,8 +81,8 @@ public final class HEVCSDRDecoder {
             sampleBuffer: sample,
             flags: [],
             infoFlagsOut: nil
-        ) { status, _, image, _, _ in
-            output.withLockUnchecked { $0 = (status, image) }
+        ) { status, flags, image, _, _ in
+            output.withLockUnchecked { $0 = (status, Self.usableImage(image, flags: flags)) }
         }
         guard status == noErr else { throw Failure.videoToolbox(status) }
         return try output.withLockUnchecked {

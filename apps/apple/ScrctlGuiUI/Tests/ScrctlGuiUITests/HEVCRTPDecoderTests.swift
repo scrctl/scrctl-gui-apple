@@ -1,6 +1,7 @@
 #if os(macOS)
 import CoreVideo
 import Metal
+import VideoToolbox
 @testable import ScrctlGuiCanvas
 import XCTest
 
@@ -54,6 +55,19 @@ final class HEVCRTPDecoderTests: XCTestCase {
         XCTAssertLessThan(bgra[0], 16)
         XCTAssertLessThan(bgra[1], 16)
         XCTAssertGreaterThan(bgra[2], 235)
+    }
+
+    func testInterruptedOutputIsNotARecoveryFrame() throws {
+        // VideoToolbox can deliver a placeholder even when status is noErr.
+        var buffer: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, 16, 16, kCVPixelFormatType_32BGRA,
+                                           nil, &buffer), kCVReturnSuccess)
+        let pixel = try XCTUnwrap(buffer)
+        XCTAssertNil(HEVCSDRDecoder.usableImage(pixel, flags: .frameInterrupted))
+        XCTAssertNil(HEVCSDRDecoder.usableImage(pixel, flags: [.frameDropped, .imageBufferModifiable]))
+        XCTAssertTrue(HEVCSDRDecoder.usableImage(pixel, flags: []) === pixel)
+        XCTAssertTrue(HEVCSDRDecoder.usableImage(pixel, flags: [.asynchronous, .imageBufferModifiable]) === pixel)
+        XCTAssertNil(HEVCSDRDecoder.usableImage(nil, flags: []))
     }
 
     func testFragmentedKeyframeAndDuplicate() throws {
