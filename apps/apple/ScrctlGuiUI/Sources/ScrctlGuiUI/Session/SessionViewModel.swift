@@ -141,6 +141,21 @@ public final class SessionViewModel {
     var shouldWatchClipboard: Bool { !profile.usesMacHighPerformance && canShareClipboard && sharedClipboard && state.isConnected && !isObserving }
     @ObservationIgnored private var clipboardGeneration = 0
     public private(set) var canToggleObserveMode = true
+    private(set) var inputSuspended = false
+    private(set) var inputGeneration: UInt64 = 0
+    private var acceptsInput: Bool { state.isConnected && !isObserving && !inputSuspended }
+
+    private func suspendInput(_ suspended: Bool) {
+        guard suspended != inputSuspended else { return }
+        if suspended {
+            releasePointerInput()
+            clearStickyModifiers()
+            cancelKeyboardTyping()
+            inputGeneration &+= 1
+        }
+        inputSuspended = suspended
+    }
+
     public var isObserving: Bool {
         didSet {
             if isObserving {
@@ -165,7 +180,7 @@ public final class SessionViewModel {
     }
 
     func toggleHPInput() {
-        guard state.isConnected, !isObserving, let target = nativeCanvas as? any HPTextTarget else { return }
+        guard acceptsInput, let target = nativeCanvas as? any HPTextTarget else { return }
         clearStickyModifiers()
         hpLocalIME.toggle()
         target.localIME = hpLocalIME
@@ -251,7 +266,7 @@ public final class SessionViewModel {
     public var mouseReleaseHint: String? { mouseReleaseKey?.hint }
 
     var usesRelativeMouse: Bool {
-        spiceMouseAbsolute == false && state.isConnected && !isObserving
+        spiceMouseAbsolute == false && acceptsInput
     }
 
     func requestMouseMode(absolute: Bool) {
@@ -262,6 +277,7 @@ public final class SessionViewModel {
     }
 
     func sendCapturedMotion(mask: UInt8, dx: Int32 = 0, dy: Int32 = 0, wheel: Int32 = 0) {
+        guard !inputSuspended else { return }
         inputQueue?.events.yield(.spiceRelative(mask, dx, dy, wheel))
     }
     #endif
@@ -689,6 +705,8 @@ public final class SessionViewModel {
         pendingDisplayRestore = saved.remembersSelectedDisplay ? saved.preferredDisplayID : nil
         inputQueue?.events.finish()
         inputQueue = SessionInputQueue(session: session)
+        // Reconnected transports can authenticate before the first replacement picture.
+        if isReconnect && nativeCanvas == nil { suspendInput(true) }
         previewRecorder.beginSession()
         renderer.reset()
         receivedFrames = 0
@@ -802,6 +820,8 @@ public final class SessionViewModel {
         clearStickyModifiers()
         inputQueue?.close()
         inputQueue = nil
+        inputSuspended = false
+        inputGeneration &+= 1
         resetClipboard()
         session = nil
         resetDisplaySelection()
@@ -822,6 +842,8 @@ public final class SessionViewModel {
 
     private func handle(_ event: RemoteSessionEvent) {
         switch event {
+        case .inputSuspended(let suspended):
+            suspendInput(suspended)
         case .state(let newState):
             let wasConnected = state.isConnected
             state = newState
@@ -912,6 +934,11 @@ public final class SessionViewModel {
                 connectionDeadlineTask = nil
             }
             if serverSize != size {
+                if serverSize != nil && nativeCanvas == nil {
+                    releasePointerInput()
+                    clearStickyModifiers()
+                    inputGeneration &+= 1
+                }
                 previewRecorder.reset()
                 serverSize = size
                 if canvasSize.width > 0, canvasSize.height > 0 {
@@ -976,6 +1003,7 @@ public final class SessionViewModel {
             }
 
             guard renderer.frameRevision != revision else { return }
+            if nativeCanvas == nil { suspendInput(false) }
             renderer.recordFrameUpdate(frame.presentationSequence)
             if viewport != frame.viewport {
                 viewport = frame.viewport
@@ -1335,7 +1363,7 @@ public final class SessionViewModel {
     }
 
     public func tap(at point: CGPoint, in size: CGSize) {
-        guard state.isConnected, !isObserving, size.width > 0, size.height > 0 else { return }
+        guard acceptsInput, size.width > 0, size.height > 0 else { return }
         // Trackpad clicks target the pointer anywhere on the touch surface.
         // Direct taps outside the image must not clamp to a desktop edge.
         if !isCenteredTrackpad {
@@ -1364,7 +1392,7 @@ public final class SessionViewModel {
     }
 
     public func drag(to point: CGPoint, in size: CGSize) {
-        guard state.isConnected, !isObserving, size.width > 0, size.height > 0 else { return }
+        guard acceptsInput, size.width > 0, size.height > 0 else { return }
         if cursorMode == .touch {
             let target = normalized(point, in: size)
             remoteCursor = target
@@ -1381,7 +1409,7 @@ public final class SessionViewModel {
     /// Starts a held-button drag (long press): the button goes down under the
     /// finger and stays down until `endPress`.
     public func beginPress(button: PointerButton, at point: CGPoint, in size: CGSize) {
-        guard state.isConnected, !isObserving, size.width > 0, size.height > 0 else { return }
+        guard acceptsInput, size.width > 0, size.height > 0 else { return }
         if isCenteredTrackpad { recenterTrackpad(in: size) } else { stopRecentering() }
         let target = isCenteredTrackpad ? remoteCursor : normalized(point, in: size)
         if isCenteredTrackpad { dragAnchor = point }
@@ -1394,7 +1422,7 @@ public final class SessionViewModel {
     }
 
     public func movePress(to point: CGPoint, in size: CGSize) {
-        guard pressedButton != nil, state.isConnected, !isObserving else { return }
+        guard pressedButton != nil, acceptsInput else { return }
         if isCenteredTrackpad {
             moveCenteredTrackpad(to: point, in: size)
             return
@@ -1405,7 +1433,7 @@ public final class SessionViewModel {
     }
 
     func moveHeldDrag(by delta: CGPoint, in size: CGSize) {
-        guard pressedButton == .left, state.isConnected, !isObserving,
+        guard pressedButton == .left, acceptsInput,
               let rect = displayedImageRect(in: size) else { return }
         recenterTrackpad(in: size)
         remoteCursor = CGPoint(
@@ -1432,7 +1460,7 @@ public final class SessionViewModel {
     /// clicking, so remote hot corners and an auto-hidden Dock react. Works in
     /// trackpad mode too, where an absolute move would otherwise be unavailable.
     public func jumpPointer(to normalized: CGPoint) {
-        guard state.isConnected, !isObserving else { return }
+        guard acceptsInput else { return }
         let target = CGPoint(
             x: min(max(normalized.x, 0), 1),
             y: min(max(normalized.y, 0), 1)
@@ -1447,7 +1475,7 @@ public final class SessionViewModel {
     /// Tracks the pointer on pointer-capable platforms and forwards absolute
     /// moves, so the remote desktop follows hover without a button held.
     public func hover(at point: CGPoint, in size: CGSize) {
-        guard state.isConnected, !isObserving, size.width > 0, size.height > 0 else { return }
+        guard acceptsInput, size.width > 0, size.height > 0 else { return }
         guard cursorMode != .trackpad, dragAnchor == nil else { return }
 
         let normalized = normalized(point, in: size)
@@ -1477,7 +1505,7 @@ public final class SessionViewModel {
     }
 
     private func click(button: PointerButton, at point: CGPoint?, in size: CGSize) {
-        guard state.isConnected, !isObserving else { return }
+        guard acceptsInput else { return }
         let target: CGPoint
         if let point, cursorMode != .trackpad, size.width > 0, size.height > 0 {
             target = normalized(point, in: size)
@@ -1506,7 +1534,7 @@ public final class SessionViewModel {
     }
 
     public func scroll(by delta: CGSize) {
-        guard state.isConnected, !isObserving,
+        guard acceptsInput,
               delta.width != 0 || delta.height != 0
         else { return }
         let multiplier = touchScrollMultiplier
@@ -1799,6 +1827,7 @@ public final class SessionViewModel {
     }
 
     private func queuePointer(_ events: [PointerEvent]) {
+        guard !inputSuspended else { return }
         for event in events {
             inputQueue?.events.yield(.pointer(event))
             if event.action == .up { consumeModifiers() }
@@ -1808,12 +1837,14 @@ public final class SessionViewModel {
 
     #if os(macOS)
     func sendMousePointer(_ action: PointerAction, button: PointerButton, to point: CGPoint) {
+        guard !inputSuspended else { return }
         remoteCursor = point
         inputQueue?.events.yield(.pointer(PointerEvent(action: action, button: button, x: point.x, y: point.y)))
         if action == .up { consumeModifiers() }
     }
 
     func sendMouseScroll(at point: CGPoint, x: Int32, y: Int32) {
+        guard !inputSuspended else { return }
         remoteCursor = point
         inputQueue?.events.yield(.scroll(point, x, y))
     }
@@ -1937,7 +1968,7 @@ public final class SessionViewModel {
     }
 
     public func type(_ text: String) {
-        guard typingPreview == nil, !text.isEmpty, state.isConnected, !isObserving, acceptsKeyboardText(text) else { return }
+        guard typingPreview == nil, !text.isEmpty, acceptsInput, acceptsKeyboardText(text) else { return }
         verifyAfterInput()
         if !keyboardModifiers.isEmpty, let first = text.unicodeScalars.first {
             // The accessory modifiers apply to one remote key, even when an
@@ -1953,7 +1984,7 @@ public final class SessionViewModel {
     }
 
     public func sendKey(_ key: RemoteKey, extraModifiers: RemoteModifiers = []) {
-        guard typingPreview == nil, state.isConnected, !isObserving else { return }
+        guard typingPreview == nil, acceptsInput else { return }
         if case .text(let text) = key, !acceptsKeyboardText(text) { return }
         verifyAfterInput()
         let modifiers = keyboardModifiers.union(extraModifiers).subtracting(sentModifiers)
@@ -1963,7 +1994,7 @@ public final class SessionViewModel {
 
     /// A menu command has an exact chord, independent of the accessory row's sticky modifiers.
     func sendCommand(_ command: RemoteDesktopCommand) {
-        guard state.isConnected, !isObserving else { return }
+        guard acceptsInput else { return }
         verifyAfterInput()
         clearStickyModifiers()
         inputQueue?.events.yield(.key(command.event))
@@ -1983,12 +2014,12 @@ public final class SessionViewModel {
     }
 
     func setPhysicalModifiers(_ flags: RemoteModifiers) {
-        physicalModifiers = state.isConnected && !isObserving && sceneIsActive ? flags : []
+        physicalModifiers = acceptsInput && sceneIsActive ? flags : []
         syncModifiers()
     }
 
     func beginModifier(_ key: RemoteModifiers, at now: TimeInterval) {
-        guard state.isConnected, !isObserving, sceneIsActive, typingPreview == nil else { return }
+        guard acceptsInput, sceneIsActive, typingPreview == nil else { return }
         let last = lastModifierTap.removeValue(forKey: key)
         if keyboardModifiers.contains(key) {
             if let last, now - last <= 0.3 { lockedModifiers.insert(key) }
@@ -2048,7 +2079,7 @@ public final class SessionViewModel {
     // MARK: - Clipboard
 
     private var canTypePreview: Bool {
-        sceneIsActive && state.isConnected && !isStopping && !isObserving && inputQueue != nil
+        sceneIsActive && acceptsInput && !isStopping && inputQueue != nil
     }
 
     func previewKeyboardTyping() {

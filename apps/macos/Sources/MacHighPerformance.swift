@@ -140,7 +140,6 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
             }
         }
     }
-    private(set) var controlSuspended = false
 
     @ObservationIgnored private weak var surface: HPInputSurface.Surface?
 
@@ -149,13 +148,12 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
     var sharing: Bool { clipboard.enabled }
 
     private var foregroundControl: Bool {
-        visible && controlling && !interrupted && surface?.window?.isKeyWindow == true && NSApp.isActive
+        visible && controlling && !interrupted && requestedMode == nil && surface?.window?.isKeyWindow == true && NSApp.isActive
     }
 
     func resign(_ window: NSWindow?) {
-        guard window != nil, window === surface?.window || window === pausedWindow else { return }
+        guard window != nil, window === surface?.window else { return }
         setSharing(false)
-        cancelContinuity(.inactive)
     }
 
     func setSharing(_ enabled: Bool) {
@@ -213,13 +211,12 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
         surface = view
         view.acceptsEvent = { [weak self] event in
             guard let self else { return false }
-            return self.requestedMode == nil && self.controlling && !self.interrupted && event.timestamp >= self.recoveredAfter
+            return self.foregroundControl && event.timestamp >= self.recoveredAfter
         }
     }
 
-    @ObservationIgnored private weak var pausedWindow: NSWindow?
-    private var pause: HPControlPause?
-    private var pauseTimer: Task<Void, Never>?
+    private var releaseWait: Task<Void, Never>?
+    private var interruptedAt: UInt64?
     private var waitingForPresentation = false
     private var recoveredAfter: TimeInterval = 0
     private let trace = ProcessInfo.processInfo.environment["SCRCTL_HP_RECOVERY_TRACE"] == "1"
@@ -229,99 +226,56 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
             NSEvent.modifierFlags.intersection([.shift, .option, .control, .command]).isEmpty
     }
 
-    private func clearPause() {
-        pauseTimer?.cancel()
-        pauseTimer = nil
-        pause = nil
-        pausedWindow = nil
-    }
-
     private func clearPresentation() {
+        releaseWait?.cancel()
+        releaseWait = nil
         waitingForPresentation = false
         renderer.afterNextPresentation(nil)
     }
 
-    enum PauseExit: String {
-        case repeated, noSurface, inactive, busy, timeout, stopped
-    }
-
-    func cancelContinuity(_ reason: PauseExit) {
-        guard controlling && interrupted else { return }
-        if trace {
-            FileHandle.standardError.write(Data("HP control manual=\(reason.rawValue)\n".utf8))
-        }
-        controlling = false
-        controlSuspended = true
-        clearPause()
-    }
-
-    private func interruptControl(start: UInt64?, consecutive: Bool) {
-        setSharing(false)
+    private func interruptControl(start: UInt64?) {
         guard running else { return }
-        let alreadyPaused = pause != nil
-        clearPause()
         clearPresentation()
+        interruptedAt = start
         interrupted = true
-        guard controlling else { return }
-        let window = surface?.window
-        let now = DispatchTime.now().uptimeNanoseconds
-        let single = consecutive && !alreadyPaused
-        let idle = surface?.idle == true && inputIdle
-        let focused = window?.isKeyWindow == true && NSApp.isActive
-        let eligible = HPControlPause(start: start, consecutive: single, idle: idle, focused: focused, now: now)
-        // Always release, even for a one-frame outage. Never queue input.
-        write(HPInputRecord.release)
-        guard running else { return }
-        guard let eligible else {
-            if !single { cancelContinuity(.repeated) }
-            else if window == nil { cancelContinuity(.noSurface) }
-            else if !focused { cancelContinuity(.inactive) }
-            else if !idle { cancelContinuity(.busy) }
-            else { cancelContinuity(.timeout) }
-            return
-        }
-        pausedWindow = window
-        pause = eligible
-        pauseTimer = Task { [weak self] in
-            let left = eligible.remaining(at: DispatchTime.now().uptimeNanoseconds)
-            do { try await Task.sleep(nanoseconds: left) } catch { return }
-            guard !Task.isCancelled else { return }
-            self?.cancelContinuity(.timeout)
-        }
+        if start != nil { setSharing(false) }
+        // Invalidate the old gesture even when a new frame overtakes the
+        // interruption before SwiftUI removes the input view.
+        surface?.releaseAll()
+        if controlling { write(HPInputRecord.release) }
+        output.yield(.inputSuspended(true))
     }
 
     private func didPresentRecovery() {
         guard running, waitingForPresentation, interrupted else { return }
-        let now = DispatchTime.now().uptimeNanoseconds
-        if let pause {
-            if pause.remaining(at: now) == 0 {
-                cancelContinuity(.timeout)
-            } else if pausedWindow?.isKeyWindow != true || !NSApp.isActive {
-                cancelContinuity(.inactive)
-            } else if !inputIdle {
-                cancelContinuity(.busy)
-            } else {
-                recoveredAfter = ProcessInfo.processInfo.systemUptime
-                if trace {
-                    let ms = (now &- pause.started) / 1_000_000
-                    FileHandle.standardError.write(Data("HP control presented_ms=\(ms)\n".utf8))
+        waitingForPresentation = false
+        if trace, let start = interruptedAt {
+            let ms = (DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000
+            FileHandle.standardError.write(Data("HP control presented_ms=\(ms)\n".utf8))
+        }
+        // Do not re-arm a held drag or modifier. A subsequent interruption
+        // or disconnect cancels this wait. No event is replayed.
+        releaseWait = Task { [weak self] in
+            while let self, self.running, self.interrupted, !Task.isCancelled {
+                if !self.controlling || self.inputIdle {
+                    self.recoveredAfter = ProcessInfo.processInfo.systemUptime
+                    self.interrupted = false
+                    self.releaseWait = nil
+                    self.output.yield(.inputSuspended(false))
+                    return
                 }
+                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
             }
         }
-        clearPause()
-        clearPresentation()
-        interrupted = false
     }
 
     func toggleControl() {
-        if controlling && interrupted { cancelContinuity(.stopped); return }
-        guard canControl, visible, !interrupted else { return }
+        guard canControl, visible else { return }
         if controlling {
             setSharing(false)
             send(HPInputRecord.release)
         }
-        controlling = canControl && !controlling
-        controlSuspended = false
+        controlling.toggle()
     }
 
     func send(_ record: Data) {
@@ -366,7 +320,7 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
             lastRequested = next
             guard w != geometry.width || h != geometry.height else { return }
             requestedMode = next
-            write(HPInputRecord.release)
+            interruptControl(start: nil)
             write(Data([9,0,UInt8(w >> 8),UInt8(truncatingIfNeeded: w),
                         UInt8(h >> 8),UInt8(truncatingIfNeeded: h),0,0]))
             resizeTimeout = Task { [weak self] in
@@ -400,7 +354,6 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
         canControl = true
         failure = false
         interrupted = false
-        controlSuspended = false
         running = true
         let (frames, continuation) = AsyncStream<VideoSequence.Update>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let feedback: @Sendable (Data) -> Void = { [weak self, weak active] request in
@@ -438,7 +391,7 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
             for await picture in frames {
                 guard !Task.isCancelled, let self else { return }
                 if picture.epoch != lastEpoch {
-                    interruptControl(start: picture.interruptedAt, consecutive: picture.epoch == (lastEpoch &+ 1))
+                    interruptControl(start: picture.interruptedAt)
                     lastEpoch = picture.epoch
                     guard !Task.isCancelled else { return }
                     // Even a static server may send nothing after damage.
@@ -499,7 +452,7 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
                             output.yield(.framebufferSize(width: geometry.width, height: geometry.height))
                             output.yield(.state(.connected))
                         }
-                        if interrupted, !waitingForPresentation {
+                        if interrupted, !waitingForPresentation, releaseWait == nil {
                             waitingForPresentation = true
                             renderer.afterNextPresentation { [weak self] in self?.didPresentRecovery() }
                         }
@@ -527,7 +480,6 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
         clipboardTask?.cancel()
         clipboardTask = nil
         _ = clipboard.disable()
-        clearPause()
         clearPresentation()
         recoveredAfter = 0
         consumer?.cancel()
@@ -538,12 +490,11 @@ private final class HighPerformancePlayer: DesktopNativeCanvasSession, HPTextTar
         Task { [transfers] in await transfers.detachHPServices() }
         session = nil
         canControl = false
+        visible = false
         controlling = false
-        controlSuspended = false
         consumer = nil
         timer = nil
         running = false
-        visible = false
     }
 }
 
@@ -596,7 +547,7 @@ extension HighPerformancePlayer {
     func inputOverlay(imageRect: CGRect) -> AnyView {
         AnyView(Group {
             if interrupted {
-                Text("Waiting for a complete picture. Control is off.")
+                Text(LocalizedStringKey(releaseWait == nil ? "Waiting for a complete picture. Control is off." : "Release the mouse and modifier keys to resume control."))
                     .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             } else if visible && controlling {
                 HPInputSurface(geometry: geometry, send: send, onCreate: { [weak self] view in
@@ -618,9 +569,6 @@ extension HighPerformancePlayer {
                 })
                 .frame(width: imageRect.width, height: imageRect.height)
                 .position(x: imageRect.midX, y: imageRect.midY)
-            } else if controlSuspended {
-                Text("Video recovered · Enable Control to resume")
-                    .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { [weak self] note in

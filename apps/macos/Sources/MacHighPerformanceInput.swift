@@ -28,23 +28,6 @@ struct HPVideoSequence<Frame: Sendable> {
     }
 }
 
-/// Keep an existing, idle control selection only through a short video
-/// outage. Start the clock at decoder loss, not at main-thread delivery.
-struct HPControlPause {
-    static let limit: UInt64 = 250_000_000
-    let started: UInt64
-
-    init?(start: UInt64?, consecutive: Bool, idle: Bool, focused: Bool, now: UInt64) {
-        guard let start, consecutive, idle, focused, now &- start < Self.limit else { return nil }
-        started = start
-    }
-
-    func remaining(at now: UInt64) -> UInt64 {
-        let elapsed = now &- started
-        return elapsed < Self.limit ? Self.limit - elapsed : 0
-    }
-}
-
 /// The Metal canvas aspect-fits in points, independently of the backing scale.
 struct HPInputGeometry {
     let width: Int
@@ -172,7 +155,8 @@ struct HPInputSurface: NSViewRepresentable {
         private var held: [Int: UInt8] = [:]
         private var mask: UInt8 { held.values.reduce(0, |) }
         private var keys = Set<UInt16>()
-        var idle: Bool { held.isEmpty && keys.isEmpty }
+        private var imeKeys = Set<UInt16>()
+        var idle: Bool { held.isEmpty && keys.isEmpty && imeKeys.isEmpty }
         var scrollGain: ((CGSize, TimeInterval, Bool) -> CGFloat)?
         private var wheel = CGPoint.zero
         private var tracking: NSTrackingArea?
@@ -212,6 +196,7 @@ struct HPInputSurface: NSViewRepresentable {
             if !held.isEmpty || !keys.isEmpty { send?(HPInputRecord.release) }
             held.removeAll()
             keys.removeAll()
+            imeKeys.removeAll()
             wheel = .zero
         }
 
@@ -279,6 +264,8 @@ struct HPInputSurface: NSViewRepresentable {
                 event.modifierFlags.intersection([.command, .control]).isEmpty &&
                 (hasMarkedText() || ![36, 48, 51, 53, 76, 117, 123, 124, 125, 126].contains(event.keyCode)) &&
                 (hasMarkedText() || !event.modifierFlags.contains(.function)) {
+                if event.isARepeat && !imeKeys.contains(event.keyCode) { return }
+                imeKeys.insert(event.keyCode)
                 interpretKeyEvents([event])
                 return
             }
@@ -288,6 +275,7 @@ struct HPInputSurface: NSViewRepresentable {
         }
         override func keyUp(with event: NSEvent) {
             guard acceptsEvent(event) else { return }
+            imeKeys.remove(event.keyCode)
             if keys.remove(event.keyCode) != nil { send?(HPInputRecord.key(event.keyCode, down: false)) }
         }
         override func flagsChanged(with event: NSEvent) {

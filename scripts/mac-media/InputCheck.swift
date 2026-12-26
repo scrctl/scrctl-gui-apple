@@ -31,21 +31,6 @@ private enum InputCheck {
         precondition(latest?.interruptedAt == 123)
         print("PASS: interruption survives newest-frame coalescing")
 
-        let start: UInt64 = 1_000_000_000
-        func attempt(_ elapsed: UInt64, idle: Bool = true, focused: Bool = true,
-                     consecutive: Bool = true) -> HPControlPause? {
-            HPControlPause(start: start, consecutive: consecutive, idle: idle,
-                           focused: focused, now: start + elapsed)
-        }
-        let pause = attempt(60_000_000)!
-        precondition(pause.remaining(at: start + HPControlPause.limit - 1) == 1)
-        precondition(pause.remaining(at: start + HPControlPause.limit) == 0)
-        precondition(attempt(HPControlPause.limit) == nil)
-        precondition(attempt(1, idle: false) == nil)
-        precondition(attempt(1, focused: false) == nil)
-        precondition(attempt(1, consecutive: false) == nil)
-        print("PASS: pause expires from first loss and excludes held input, blur and skipped outages")
-
         _ = NSApplication.shared
         let bounds = CGRect(x: 0, y: 0, width: 960, height: 600)
         for preset in ["720p", "1080p", "4k"] {

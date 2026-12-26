@@ -700,7 +700,7 @@
 "Use up to 63 UTF-8 bytes without null characters." = "密碼最多 63 個 UTF-8 位元組，且不能包含空字元。";
 "Direct LAN cannot verify the Mac’s identity. Only enter a password on a trusted network." = "區域網路直連無法驗證遠端 Mac 的身分。請僅在可信網路內輸入密碼。";
 "Direct connection ended. Check screen sharing, LAN access and UDP availability." = "直連已結束。請檢查螢幕共享、本機網路權限及 UDP 連通性。";
-"Video recovered · Enable Control to resume" = "畫面已恢復，點「啟用控制」繼續操作";
+"Release the mouse and modifier keys to resume control." = "放開滑鼠按鍵和修飾鍵後將恢復控制。";
 "Video interrupted · Input paused" = "畫面恢復中，輸入已暫停";
 
 "Mac High Performance (Experimental)" = "Mac 高效能（實驗性）";

@@ -246,11 +246,9 @@ to remote pixels, ignores clicks on the bars and clamps drags. Focus loss,
 Stop Control and input EOF release held keys and buttons. Local system
 shortcuts still take precedence. When the decoder loses its reference
 picture, the viewer suspends input and waits up to five seconds for a
-complete desktop. Only an already active controller with idle input
-and continuous key-window focus can keep control through a single
-outage. The main Metal canvas must confirm presentation of a complete
-replacement within 250 ms of the decoder interruption. Otherwise,
-select Enable Control after recovery. Input during the pause is never
+complete desktop. The selected control mode survives video loss. Input resumes
+after the main Metal canvas presents a complete replacement and the local
+mouse buttons and modifiers are released. Input during the pause is never
 replayed. If video recovery times out, reconnect. An unchanged desktop alone does not start
 the recovery timer. This path sends physical key events,
 without IME text composition or clipboard synchronization.

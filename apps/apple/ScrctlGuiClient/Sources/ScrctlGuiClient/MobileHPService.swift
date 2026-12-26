@@ -210,7 +210,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
                     if connected {
                         releaseInput()
                         ready = false
-                        // ready gates input until a complete frame returns. Keep the user’s mode.
+                        output.yield(.inputSuspended(true))
                         waitForFrame(seconds: 5)
                     }
                 }
@@ -231,6 +231,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
                     return
                 }
                 deadline?.cancel()
+                if connected && !ready { output.yield(.inputSuspended(false)) }
                 ready = true
                 if !connected {
                     connected = true
@@ -298,11 +299,13 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
             lastRequested = next
             pendingMode = next
             ready = false
+            output.yield(.inputSuspended(true))
             waitForFrame(seconds: 15)
         }
     }
 
     private func releaseInput() {
+        heldModifiers = []
         input.buttons = 0
         _ = session?.submit(record: Data([3,0,0,0,0,0,0,0]))
     }
@@ -345,6 +348,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
     }
 
     func sendScroll(at point: CGPoint, stepsX: Int32, stepsY: Int32) async {
+        guard ready, !observing else { return }
         let data = input.pointer(.init(action: .move, x: point.x, y: point.y), dx: stepsX, dy: stepsY)
         write(data)
     }
@@ -352,6 +356,7 @@ private final class MobileHPSession: NativeCanvasSession, HPTextTarget, HPPictur
     private var heldModifiers: RemoteModifiers = []
 
     func sendModifier(_ modifier: RemoteModifiers, down: Bool) async {
+        guard ready, !observing else { return }
         if down { heldModifiers.insert(modifier) } else { heldModifiers.remove(modifier) }
         write(MobileHPInput.modifier(modifier, down: down))
     }

@@ -23,6 +23,40 @@ final class SessionRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testPictureLossEndsDragWithoutChangingSelectedMode() async {
+        let service = RecoveryService()
+        let model = makeModel(service: service, clock: RecoveryTestClock())
+        defer { model.stop() }
+        model.start()
+        await drain()
+        let session = service.sessions[0]
+        session.frame(1)
+        await drain()
+        let size = CGSize(width: 100, height: 100)
+        model.beginPress(button: .left, at: .zero, in: size)
+        session.pause(true)
+        await drain()
+        XCTAssertTrue(model.inputSuspended)
+        XCTAssertFalse(model.isObserving)
+        model.beginPress(button: .left, at: .zero, in: size)
+        session.pause(false)
+        await drain()
+        model.movePress(to: .zero, in: size)
+        model.endPress()
+        await drain()
+        let actions = await session.actions
+        XCTAssertEqual(actions, [.move, .down, .up])
+        XCTAssertFalse(model.inputSuspended)
+        XCTAssertFalse(model.isObserving)
+        session.pause(true)
+        await drain()
+        model.toggleObserveMode()
+        session.pause(false)
+        await drain()
+        XCTAssertTrue(model.isObserving)
+    }
+
+    @MainActor
     func testRecoveredPathProbesOnceAndAnIdleReplyDoesNotRearm() async {
         let service = RecoveryService()
         let clock = RecoveryTestClock()
@@ -276,7 +310,9 @@ private actor RecoveryTransport: RemoteSessionProtocol {
     }
 
     func requestRefresh() async throws { refreshCount += 1 }
-    func sendPointer(_ event: PointerEvent) async {}
+    nonisolated func pause(_ suspended: Bool) { stream.yield(.inputSuspended(suspended)) }
+    private(set) var actions: [PointerAction] = []
+    func sendPointer(_ event: PointerEvent) async { actions.append(event.action) }
     func sendKey(_ event: RemoteKeyEvent) async {}
     func sendClipboard(_ text: String, automatic: Bool) async throws {}
     func setClipboardSharing(_ enabled: Bool) async throws {}

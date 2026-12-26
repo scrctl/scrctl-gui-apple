@@ -301,6 +301,8 @@ public struct RemoteViewport: Sendable, Equatable {
 }
 
 public enum RemoteSessionEvent: Sendable {
+    /// A transport lost its usable picture. This never changes the user's observe preference.
+    case inputSuspended(Bool)
     case state(RemoteSessionState)
     case curtainModeSupport(Bool)
     case serverFeatures(appleRemote: Bool, fileUpload: Bool, fileDownload: Bool)

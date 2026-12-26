@@ -306,7 +306,9 @@ public struct SessionScreen: View {
     }
 
     private var sharedInput: some View {
-        pointerSurface.allowsHitTesting(model.state.isConnected && model.frameSize != nil)
+        pointerSurface
+            .id(model.inputGeneration)
+            .allowsHitTesting(model.state.isConnected && model.frameSize != nil && !model.inputSuspended)
     }
 
     private var sessionLayers: some View {
