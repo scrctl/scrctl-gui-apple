@@ -16,7 +16,7 @@ struct SessionKeyboardProxy: UIViewRepresentable {
 
     func updateUIView(_ uiView: SessionKeyboardProxyView, context: Context) {
         uiView.configure(model: model)
-        uiView.setKeyboardActive(model.isKeyboardActive)
+        uiView.setKeyboardActive(model.isKeyboardActive && model.acceptsInput)
     }
 
     static func dismantleUIView(_ uiView: SessionKeyboardProxyView, coordinator: ()) {

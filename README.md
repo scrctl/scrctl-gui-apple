@@ -2,6 +2,8 @@
 
 Open-source remote desktop client for macOS, iOS and iPadOS, built on a shared Rust core.
 
+Select Sunshine, enter the host and base port (default 47989), then approve the PIN on the host to launch or resume an app. Up to four gamepads are supported with a compatible virtual gamepad driver on the host.
+
 ## Downloads
 
 - **macOS** — [GitHub Releases](https://github.com/scrctl/scrctl-gui-apple/releases).

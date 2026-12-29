@@ -31,7 +31,7 @@ struct SessionToolbar: View {
     private let buttonSize: CGFloat = 40
     #endif
 
-    private var availableItems: [SessionToolbarItem] {
+    static func availableItems(for model: SessionViewModel) -> [SessionToolbarItem] {
         SessionToolbarItem.allCases.filter { item in
             switch item {
             case .clipboard:
@@ -41,11 +41,12 @@ struct SessionToolbar: View {
             case .displays:
                 model.displays.count > 1 || model.selectedDisplayID != nil
             case .hotCorners:
-                !model.profile.usesSpice && !model.isObserving && (model.isAppleRemote || model.profile.platform == .macos)
+                (model.profile.usesVNC || model.profile.usesMacHighPerformance)
+                    && !model.isObserving && (model.isAppleRemote || model.profile.platform == .macos)
             case .download:
                 model.supportsFileTransfer
             case .commands:
-                !model.isObserving
+                !model.isObserving && !model.inputSuspended
             case .hide:
                 #if os(iOS)
                 false
@@ -56,7 +57,7 @@ struct SessionToolbar: View {
                 #if os(macOS)
                 false
                 #else
-                !model.isObserving
+                !model.isObserving && !model.inputSuspended
                 #endif
             default:
                 true
@@ -73,7 +74,7 @@ struct SessionToolbar: View {
     }
 
     var body: some View {
-        let layout = SessionToolbarLayout(pinned: items, available: availableItems)
+        let layout = SessionToolbarLayout(pinned: items, available: Self.availableItems(for: model))
         let inlineCount = layout.inlineCount(
             availableLength: availableLength - fixedLength,
             buttonSize: buttonSize,
@@ -170,7 +171,9 @@ struct SessionToolbar: View {
                         }
                         .padding(.vertical, 6)
                     }
-                    displayRow("Connection info", selected: model.showsTraffic) { model.showsTraffic.toggle() }
+                    if model.trafficSession != nil {
+                        displayRow("Connection info", selected: model.showsTraffic) { model.showsTraffic.toggle() }
+                    }
                 }
                 if model.diagnosticsSession != nil {
                     displayRow("Debug information", selected: showsDiagnostics, action: onToggleDiagnostics)
@@ -204,7 +207,7 @@ struct SessionToolbar: View {
                         .font(.subheadline)
                         .frame(minHeight: 44)
                 }
-                DesktopResolutionMenu(model: model)
+                SessionResolutionControl(model: model)
                     .font(.subheadline)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 displayHeading("Scaling")
@@ -212,7 +215,7 @@ struct SessionToolbar: View {
                 displayRow("Scale to Fill", icon: "arrow.up.left.and.arrow.down.right") { model.zoomToFill() }
                 displayRow("Actual Size (1:1)", icon: "1.magnifyingglass") { model.zoomToActualSize() }
 
-                if !model.profile.usesSpice && !model.profile.usesMacHighPerformance {
+                if model.profile.usesVNC {
                     displayHeading("Picture Quality")
                     ForEach(ConnectionQuality.allCases) { quality in
                         displayRow(LocalizedStringKey(quality.title), selected: quality == model.quality) {
@@ -320,6 +323,26 @@ struct SessionToolbar: View {
             Circle()
                 .fill(.secondary.opacity(0.7))
                 .frame(width: 3, height: 3)
+        }
+    }
+}
+
+private struct SessionResolutionControl: View {
+    let model: SessionViewModel
+
+    var body: some View {
+        if model.profile.usesSunshine {
+            // GameStream's mode is negotiated once, before the stream starts.
+            if let size = model.serverSize {
+                let resolution = "\(Int(size.width)) × \(Int(size.height))"
+                #if os(iOS)
+                LabeledContent("Remote Resolution", value: resolution)
+                #else
+                Text(NSLocalizedString("Remote Resolution", comment: "") + " · " + resolution)
+                #endif
+            }
+        } else {
+            DesktopResolutionMenu(model: model)
         }
     }
 }
@@ -545,7 +568,7 @@ private struct SessionToolbarControl: View {
             }
             .disabled(model.isObserving || (model.profile.usesMacHighPerformance && model.canShareClipboard && !model.sharedClipboard))
 
-            if !model.profile.usesSpice && !model.profile.usesMacHighPerformance {
+            if model.profile.usesVNC {
                 Button {
                     model.previewKeyboardTyping()
                 } label: {
@@ -615,7 +638,7 @@ private struct SessionToolbarControl: View {
     private var displayMenu: some View {
         Menu {
             if let absolute = model.spiceMouseAbsolute, model.state.isConnected, !model.isObserving {
-                Section("SPICE Mouse") {
+                Section(LocalizedStringKey(model.profile.usesSunshine ? "Mouse" : "SPICE Mouse")) {
                     Toggle("Absolute Position", isOn: Binding(
                         get: { absolute },
                         set: { if $0 { model.requestMouseMode(absolute: true) } }
@@ -644,22 +667,24 @@ private struct SessionToolbarControl: View {
                             GestureControls.scope
                         }
                     }
-                    Toggle("Connection info", isOn: Binding(
-                        get: { model.showsTraffic }, set: { model.showsTraffic = $0 }
-                    ))
+                    if model.trafficSession != nil {
+                        Toggle("Connection info", isOn: Binding(
+                            get: { model.showsTraffic }, set: { model.showsTraffic = $0 }
+                        ))
+                    }
                     if model.diagnosticsSession != nil {
                         Toggle("Debug information", isOn: diagnosticsEnabled)
                     }
                 }
             }
             if model.supportsSpiceAudio { SpiceAudioToggle(model: model) }
-            DesktopResolutionMenu(model: model)
+            SessionResolutionControl(model: model)
             Section("Scaling") {
                 Button("Scale to Fit", systemImage: "arrow.down.right.and.arrow.up.left") { model.setScaling(.fit) }
                 Button("Scale to Fill", systemImage: "arrow.up.left.and.arrow.down.right") { model.setScaling(.fill) }
                 Button("Actual Size (1:1)", systemImage: "1.magnifyingglass") { model.zoomToActualSize() }
             }
-            if !model.profile.usesSpice && !model.profile.usesMacHighPerformance {
+            if model.profile.usesVNC {
                 Section("Picture Quality") {
                     ForEach(ConnectionQuality.allCases) { quality in
                         Toggle(quality.title, isOn: Binding(

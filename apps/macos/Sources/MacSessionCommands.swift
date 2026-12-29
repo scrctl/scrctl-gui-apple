@@ -33,6 +33,11 @@ extension FocusedValues {
 struct SessionMenuCommands: Commands {
     @FocusedValue(\.sessionCommands) private var session
 
+    private var sunshine: SessionViewModel? {
+        guard let model = session?.model, model.profile.usesSunshine else { return nil }
+        return model
+    }
+
     var body: some Commands {
         CommandMenu("Session") {
             Button("Reconnect") {
@@ -60,38 +65,60 @@ struct SessionMenuCommands: Commands {
             }
             .disabled(session?.isConnected != true)
 
-            Button("File Transfers") {
-                session?.showFileTransfers()
+            if sunshine == nil {
+                Button("File Transfers") {
+                    session?.showFileTransfers()
+                }
+                .disabled(session?.supportsFileTransfer != true)
             }
-            .disabled(session?.supportsFileTransfer != true)
 
             Toggle("Show Toolbar", isOn: Binding(
                 get: { session?.showsToolbar ?? false },
                 set: { _ in session?.toggleToolbar() }
             ))
             .keyboardShortcut("t", modifiers: [.command, .option])
-            .disabled(session == nil)
+            .disabled(session == nil || sunshine?.state.isConnected == false)
 
             Toggle("Observe Mode", isOn: Binding(
                 get: { session?.isObserving ?? false },
                 set: { _ in session?.toggleObserveMode() }
             ))
             .keyboardShortcut("o", modifiers: [.command, .option])
-            .disabled(session?.model.canToggleObserveMode != true)
+            .disabled(session?.model.canToggleObserveMode != true || sunshine?.state.isConnected == false)
 
             if let session {
                 RemoteCommandMenu(model: session.model)
+                    .disabled(sunshine?.sunshineAcceptsInput == false)
             }
 
-            Menu("Cursor Mode") {
-                ForEach(CursorMode.allCases) { mode in
-                    Toggle(mode.title, isOn: Binding(
-                        get: { session?.cursorMode == mode },
-                        set: { _ in session?.setCursorMode(mode) }
+            if let model = sunshine {
+                Toggle("Local Input Method", isOn: Binding(
+                    get: { model.sunshineLocalIME },
+                    set: { model.setSunshineLocalIME($0) }
+                ))
+                .disabled(!model.sunshineAcceptsInput)
+                Menu("Cursor Mode") {
+                    Toggle("Absolute Position", isOn: Binding(
+                        get: { model.sunshineMouseAbsolute == true },
+                        set: { if $0 { model.setSunshineMouseAbsolute(true) } }
+                    ))
+                    Toggle("Relative Motion", isOn: Binding(
+                        get: { model.sunshineMouseAbsolute == false },
+                        set: { if $0 { model.setSunshineMouseAbsolute(false) } }
                     ))
                 }
+                .disabled(model.sunshineMouseAbsolute == nil)
+            } else {
+                Menu("Cursor Mode") {
+                    ForEach(CursorMode.allCases) { mode in
+                        Toggle(mode.title, isOn: Binding(
+                            get: { session?.cursorMode == mode },
+                            set: { _ in session?.setCursorMode(mode) }
+                        ))
+                    }
+                }
+                .disabled(session == nil)
             }
-            .disabled(session == nil)
         }
     }
 }

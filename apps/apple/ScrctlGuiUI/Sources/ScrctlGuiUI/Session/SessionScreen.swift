@@ -189,6 +189,9 @@ public struct SessionScreen: View {
         .onChange(of: scenePhase, initial: true) { _, phase in
             model.handleScenePhase(phase)
         }
+        .onChange(of: model.acceptsGamepads, initial: true) { _, _ in
+            if model.profile.usesSunshine { model.gamepads.update(model) }
+        }
         .onChange(of: model.state, initial: true) { _, state in
             if let challenge = model.credentialChallenge {
                 presentedChallenge = challenge
@@ -370,10 +373,18 @@ public struct SessionScreen: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
             #endif
-            if model.state.isConnected && !hasDesktopOverlay { hardwareKeyboardLayer }
+            #if os(macOS)
+            if model.state.isConnected && !hasDesktopOverlay && !model.profile.usesSunshine { hardwareKeyboardLayer }
+            #else
+            if model.state.isConnected { hardwareKeyboardLayer }
+            #endif
 
             if model.state.isTerminal && model.credentialChallenge == nil {
                 connectionClosedOverlay
+            } else if !model.state.isConnected, let browser = model.sunshineBrowser {
+                SunshineBrowserView(browser: browser, profile: model.profile, perform: { action in
+                    model.performSunshineAction(action)
+                }, close: closeSession)
             } else if (!model.state.isConnected || model.frameSize == nil) && presentedChallenge == nil && model.credentialChallenge == nil {
                 connectingOverlay
             }
@@ -467,6 +478,7 @@ public struct SessionScreen: View {
                 }
             #else
             RemoteTouchSurface(
+                sunshineModel: model.profile.usesSunshine ? model : nil,
                 onTap: { model.tap(at: $0, in: proxy.size) },
                 onDrag: { model.drag(to: $0, in: proxy.size) },
                 onDragEnd: {

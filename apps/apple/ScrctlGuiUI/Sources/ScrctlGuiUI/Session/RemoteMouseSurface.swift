@@ -70,13 +70,18 @@ struct RemoteMouseSurface: NSViewRepresentable {
     let focusKeyboard: () -> Void
 
     func makeNSView(context: Context) -> RemoteMouseView {
-        RemoteMouseView()
+        model.profile.usesSunshine ? SunshineMouseView() : RemoteMouseView()
     }
 
     func updateNSView(_ view: RemoteMouseView, context: Context) {
         view.model = model
-        view.focusKeyboard = focusKeyboard
-        view.cursorRect = !model.usesRelativeMouse && model.state.isConnected && !model.isObserving && model.remoteCursorImage != nil
+        let interactive = model.state.isConnected && !model.isObserving && !model.inputSuspended
+        if let sunshine = view as? SunshineMouseView {
+            sunshine.configure(enabled: interactive, localIME: model.sunshineLocalIME)
+        } else {
+            view.focusKeyboard = focusKeyboard
+        }
+        view.cursorRect = !model.usesRelativeMouse && interactive && (model.profile.usesSunshine || model.remoteCursorImage != nil)
             ? model.displayedImageRect(in: size) : nil
     }
 
@@ -86,7 +91,7 @@ struct RemoteMouseSurface: NSViewRepresentable {
 }
 
 @MainActor
-final class RemoteMouseView: NSView {
+class RemoteMouseView: NSView {
     weak var model: SessionViewModel?
     var focusKeyboard: (() -> Void)?
     var cursorRect: CGRect? {
@@ -127,7 +132,7 @@ final class RemoteMouseView: NSView {
             model?.mouseInput.cancel()
         }
         super.viewWillMove(toWindow: newWindow)
-        if let newWindow {
+        if newWindow != nil, !(self is SunshineMouseView) {
             flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
                 MainActor.assumeIsolated {
                     if let self, self.window?.isKeyWindow == true, self.window?.attachedSheet == nil {
@@ -136,6 +141,8 @@ final class RemoteMouseView: NSView {
                 }
                 return event
             }
+        }
+        if let newWindow {
             NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey),
                 name: NSWindow.didResignKeyNotification, object: newWindow)
             NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey),
@@ -143,12 +150,12 @@ final class RemoteMouseView: NSView {
         }
     }
 
-    @objc private func windowResignedKey() {
+    @objc func windowResignedKey() {
         model?.mouseInput.cancel()
         model?.clearStickyModifiers()
     }
 
-    private func updateModifiers(_ flags: NSEvent.ModifierFlags) {
+    func updateModifiers(_ flags: NSEvent.ModifierFlags) {
         var keys: RemoteModifiers = []
         if flags.contains(.control) { keys.insert(.control) }
         if flags.contains(.option) { keys.insert(.option) }
@@ -220,6 +227,7 @@ final class RemoteMouseView: NSView {
 final class RemoteMouseInput {
     private unowned let model: SessionViewModel
     private var held: [Int: PointerButton] = [:]
+    private var sideButtons: Set<Int> = []
     private var lastPosition = CGPoint.zero
     private var wheelRemainder = CGSize.zero
     private var wheelMotion = GestureMotion()
@@ -287,7 +295,7 @@ final class RemoteMouseInput {
     }
 
     private func target(_ point: CGPoint, size: CGSize, clamp: Bool = false) -> CGPoint? {
-        guard model.state.isConnected, !model.isObserving,
+        guard model.acceptsInput,
               let rect = model.displayedImageRect(in: size),
               clamp || (CGRect(origin: .zero, size: size).contains(point) && rect.contains(point))
         else { return nil }
@@ -302,6 +310,11 @@ final class RemoteMouseInput {
         case 0: button = control ? .right : .left
         case 1: button = .right
         case 2: button = .middle
+        case 3, 4:
+            guard model.profile.usesSunshine, sideButtons.insert(number).inserted else { return }
+            if !model.mouseCaptured { send(.move, to: target) }
+            model.sendSideButton(UInt8(number + 1), down: true)
+            return
         default: return
         }
         let alreadyPressed = held.values.contains(button)
@@ -310,18 +323,26 @@ final class RemoteMouseInput {
     }
 
     func move(at point: CGPoint, size: CGSize, dragging number: Int? = nil) {
-        if let number, held[number] == nil { return }
+        if let number, held[number] == nil, !sideButtons.contains(number) { return }
         guard let target = target(point, size: size, clamp: number != nil) else { return }
         send(.move, to: target)
     }
 
     func up(_ number: Int, at point: CGPoint, size: CGSize) {
+        if sideButtons.remove(number) != nil {
+            model.sendSideButton(UInt8(number + 1), down: false)
+            return
+        }
         guard let button = held.removeValue(forKey: number) else { return }
         send(held.values.contains(button) ? .move : .up, button: button,
              to: target(point, size: size, clamp: true) ?? lastPosition)
     }
 
     func cancel() {
+        defer {
+            sideButtons.removeAll()
+            model.releaseDesktopInput()
+        }
         if let releaseMonitor {
             NSEvent.removeMonitor(releaseMonitor)
             self.releaseMonitor = nil
@@ -367,7 +388,7 @@ final class RemoteMouseInput {
         guard x != 0 || y != 0 else { return }
         wheelRemainder.width -= CGFloat(x)
         wheelRemainder.height -= CGFloat(y)
-        if model.mouseCaptured {
+        if model.mouseCaptured && !model.profile.usesSunshine {
             if y != 0 { model.sendCapturedMotion(mask: mask, wheel: min(max(y, -128), 128)) }
             return
         }

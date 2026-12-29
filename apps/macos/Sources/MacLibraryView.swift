@@ -145,7 +145,7 @@ struct MacLibraryView: View {
                 .environment(settings)
                 .frame(width: 720, height: 620)
         case .quickConnect:
-            QuickConnectView(onPerformance: performanceHandler, onConnect: connectLink)
+            QuickConnectView(onSunshine: { connect($0) }, onPerformance: performanceHandler, onConnect: connectLink)
                 .environment(store)
                 .environment(settings)
                 .frame(width: 440)

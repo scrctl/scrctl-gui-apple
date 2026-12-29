@@ -2,6 +2,25 @@ import XCTest
 @testable import ScrctlGuiUI
 
 final class SessionToolbarLayoutTests: XCTestCase {
+    @MainActor
+    func testSunshineToolbarPreservesViewingControlsAndFiltersUnavailableCommands() {
+        let profile = ConnectionProfile(
+            name: "Game PC", host: "gaming.local", port: 47989, protocolKind: .sunshine, platform: .macos
+        )
+        let model = SessionViewModel(profile: profile)
+        let controls = Set(SessionToolbar.availableItems(for: model))
+        XCTAssertTrue(controls.isSuperset(of: [.commands, .display, .observe, .screenshot, .disconnect]))
+        XCTAssertTrue(controls.isDisjoint(with: [.hotCorners, .clipboard, .download, .displays]))
+        #if os(iOS)
+        XCTAssertTrue(controls.isSuperset(of: [.pointer, .keyboard]))
+        #endif
+
+        model.isObserving = true
+        let viewing = Set(SessionToolbar.availableItems(for: model))
+        XCTAssertTrue(viewing.isDisjoint(with: [.pointer, .keyboard, .commands]))
+        XCTAssertTrue(viewing.isSuperset(of: [.display, .observe, .screenshot, .disconnect]))
+    }
+
     func testUsesOneOrderAcrossTargetsAndOnlyOffersAvailableActions() {
         let order: [SessionToolbarItem] = [.download, .keyboard, .pointer]
         let available: [SessionToolbarItem] = [.pointer, .keyboard, .disconnect]

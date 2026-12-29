@@ -5,6 +5,7 @@ public struct QuickConnectView: View {
     @Environment(\.dismiss) private var dismiss
 
     private let onConnect: (URL) -> Void
+    private let onSunshine: ((ConnectionProfile) -> Void)?
     private let onOpenSpice: (() -> Void)?
 
     private let onPerformance: ((ConnectionProfile, String, Bool) -> Bool)?
@@ -15,6 +16,7 @@ public struct QuickConnectView: View {
     @State private var remember = false
     @State private var launching = false
     @State private var address = ""
+    @State private var sunshineAddress = ""
     @State private var vncAccount = ""
     @State private var macAddress = ""
     @State private var visitedMac = false
@@ -44,9 +46,11 @@ public struct QuickConnectView: View {
     @FocusState private var addressFocused: Bool
 
     public init(onOpenSpice: (() -> Void)? = nil,
+                onSunshine: ((ConnectionProfile) -> Void)? = nil,
                 onMobileMac: ((ConnectionProfile) -> Void)? = nil,
                 onPerformance: ((ConnectionProfile, String, Bool) -> Bool)? = nil,
                 onConnect: @escaping (URL) -> Void) {
+        self.onSunshine = onSunshine
         self.onMobileMac = onMobileMac
         self.onPerformance = onPerformance
         self.onOpenSpice = onOpenSpice
@@ -61,12 +65,63 @@ public struct QuickConnectView: View {
         !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && link == nil
     }
 
+    private var sunshineTarget: SunshineEndpoint? { SunshineEndpoint(sunshineAddress) }
+
+    private var blockedSunshineRoute: Bool {
+        if tunnelID != nil { return true }
+        guard let sunshineTarget else { return false }
+        return store.connections.first(where: { $0.sunshineEndpoint == sunshineTarget })?.isValid == false
+    }
+
+    private var connectDisabled: Bool {
+        switch kind {
+        case .macHighPerformance: !canConnect
+        case .sunshine: launching || sunshineTarget == nil || blockedSunshineRoute
+        default: link == nil
+        }
+    }
+
+    private var sunshineField: some View {
+        TextField("Sunshine address", text: $sunshineAddress, prompt: Text("host:47989"))
+            .focused($addressFocused)
+            .onSubmit(connect)
+            .autocorrectionDisabled()
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            .keyboardType(.URL)
+            .submitLabel(.go)
+            #endif
+    }
+
+    @ViewBuilder
+    private var sunshineHint: some View {
+        if tunnelID != nil {
+            Text("This protocol does not support the selected tunnel.").foregroundStyle(.red)
+            Button("Use a direct connection") { tunnelID = nil }
+        } else if blockedSunshineRoute {
+            Text("Check the saved Sunshine connection and remove any tunnel.").foregroundStyle(.red)
+        } else if !sunshineAddress.isEmpty && sunshineTarget == nil {
+            Text("Enter a valid Sunshine host and port.").foregroundStyle(.red)
+        } else {
+            Text("Enter a host or host:port. The default Sunshine HTTP port is 47989.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
     public var body: some View {
         #if os(iOS)
         NavigationStack {
             Form {
-                if onMobileMac != nil { protocolPicker }
-                if kind == .macHighPerformance {
+                if onMobileMac != nil || onSunshine != nil { protocolPicker }
+                if kind == .sunshine {
+                    Section {
+                        sunshineField
+                        Text("This protocol currently supports direct connections only.").font(.footnote)
+                    } footer: {
+                        sunshineHint
+                        Text("Scrctl saves the connection so you can reuse its pairing.")
+                    }
+                } else if kind == .macHighPerformance {
                     Section {
                         TextField("Mac LAN IPv4 address", text: $macAddress)
                             .focused($addressFocused)
@@ -112,7 +167,7 @@ public struct QuickConnectView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Connect", action: connect)
-                        .disabled(kind == .macHighPerformance ? !canConnect : link == nil)
+                        .disabled(connectDisabled)
                 }
             }
         }
@@ -129,7 +184,7 @@ public struct QuickConnectView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Quick Connect")
                         .font(.headline)
-                    Text(kind == .macHighPerformance
+                    Text(kind == .sunshine ? "Scrctl saves the connection so you can reuse its pairing." : kind == .macHighPerformance
                          ? "Scrctl cannot verify this Mac’s identity. Only connect on a trusted network."
                          : "Open a session by entering its vnc:// address.")
                         .font(.subheadline)
@@ -137,8 +192,12 @@ public struct QuickConnectView: View {
                 }
             }
 
-            if onPerformance != nil { protocolPicker }
-            if kind == .macHighPerformance {
+            if onPerformance != nil || onSunshine != nil { protocolPicker }
+            if kind == .sunshine {
+                sunshineField
+                sunshineHint.font(.footnote)
+                Text("This protocol currently supports direct connections only.").font(.footnote).foregroundStyle(.secondary)
+            } else if kind == .macHighPerformance {
                 TextField("Mac LAN IPv4 address", text: $macAddress).focused($addressFocused)
                 if !host.isEmpty && !ConnectionProfile.validMacHost(host) {
                     Text("Enter a private IPv4 address.").foregroundStyle(.red)
@@ -171,7 +230,7 @@ public struct QuickConnectView: View {
                 Button("Connect", action: connect)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(kind == .macHighPerformance ? !canConnect : link == nil)
+                    .disabled(connectDisabled)
             }
         }
         .padding(20)
@@ -191,18 +250,20 @@ public struct QuickConnectView: View {
         ConnectionProtocolPicker(selection: Binding(get: { kind }, set: { next in
             guard next != kind else { return }
             finishAddress()
-            if next == .macHighPerformance && !visitedMac {
+            if next == .sunshine && sunshineAddress.isEmpty {
+                sunshineAddress = kind == .macHighPerformance ? host : link?.host ?? ""
+            } else if next == .macHighPerformance && !visitedMac {
                 visitedMac = true
                 macAddress = link?.host ?? address
                 if let name = link?.username, !name.isEmpty { account = name }
-            } else if next == .vnc && !editedVNC {
+            } else if next == .vnc && kind == .macHighPerformance && !editedVNC {
                 address = macAddress
                 vncAccount = account
                 editedVNC = true
             }
             kind = next
             addressFocused = true
-        }), allowsHP: true, quick: true)
+        }), allowsHP: onPerformance != nil || onMobileMac != nil, quick: true, allowsSunshine: onSunshine != nil)
     }
 
     // Commit the split only after editing. Rewriting a live address can lose IME keystrokes.
@@ -212,7 +273,7 @@ public struct QuickConnectView: View {
                 macAddress = macLink.host
                 account = macLink.username
             }
-        } else {
+        } else if kind == .vnc {
             let parts = VNCLink.splitInput(address)
             address = parts.address
             if let name = parts.account { vncAccount = name }
@@ -272,6 +333,13 @@ public struct QuickConnectView: View {
     }
 
     private func connect() {
+        if kind == .sunshine {
+            guard !launching, !blockedSunshineRoute, let onSunshine, let sunshineTarget, let profile = store.openSunshine(sunshineTarget) else { return }
+            launching = true
+            onSunshine(profile)
+            dismiss()
+            return
+        }
         if kind == .macHighPerformance {
             guard canConnect else { return }
             RecentUsernames.record(user, for: .macHighPerformance)

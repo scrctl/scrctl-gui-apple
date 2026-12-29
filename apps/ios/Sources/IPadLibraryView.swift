@@ -9,11 +9,11 @@ struct IPadLibraryView: View {
     @State private var selection: LibraryDestination? = .section(.nearby)
     @State private var searchText = ""
     @State private var activeSheet: IOSLibrarySheet?
-    @State private var activeSession: IOSLibrarySession?
     @Binding var selectingViewer: Bool
+    @Binding var activeSession: IOSLibrarySession?
     @State private var pendingViewerPicker = false
     @State private var pendingQuickConnect: URL?
-    @State private var pendingMac: ConnectionProfile?
+    @State private var pendingProfile: ConnectionProfile?
 
     private var isSearching: Bool {
         !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -69,18 +69,16 @@ struct IPadLibraryView: View {
                     .environment(store)
                     .environment(settings)
             case .quickConnect:
-                QuickConnectView(onOpenSpice: { pendingViewerPicker = true }, onMobileMac: { pendingMac = $0 }) { url in
+                QuickConnectView(
+                    onOpenSpice: { pendingViewerPicker = true },
+                    onSunshine: { pendingProfile = $0 },
+                    onMobileMac: { pendingProfile = $0 }
+                ) { url in
                     pendingQuickConnect = url
                 }
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
             }
-        }
-        .fullScreenCover(item: $activeSession) { session in
-            IOSSessionPresenter(
-                profile: session.profile, store: store, settings: settings, asGuest: session.asGuest
-            )
-                .environment(settings)
         }
     }
 
@@ -164,8 +162,8 @@ struct IPadLibraryView: View {
             selectingViewer = true
             return
         }
-        if let profile = pendingMac {
-            pendingMac = nil
+        if let profile = pendingProfile {
+            pendingProfile = nil
             openSession(profile)
             return
         }

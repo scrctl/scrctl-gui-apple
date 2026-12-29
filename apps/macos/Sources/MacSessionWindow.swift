@@ -77,8 +77,19 @@ struct MacSessionWindow: View {
         }
         let viewer = Self.pending.removeValue(forKey: route.profileID)
         guard let profile = viewer?.profile ?? store.connection(id: route.profileID), !profile.usesMacHighPerformance else { return }
+        let launch = profile.forSession(observeOnly: route.observeRequestID != nil)
+        if launch.usesSunshine {
+            // The route carries only the saved ID and launch mode. Pairing and
+            // app selection stay in this window, including on scene restoration.
+            model = SessionViewModel(
+                profile: launch,
+                service: SunshineService(profile: launch, store: store),
+                connectionStore: store
+            )
+            return
+        }
         model = SessionViewModel(
-            profile: profile.forSession(observeOnly: route.observeRequestID != nil),
+            profile: launch,
             service: UniFfiSessionService(viewer: viewer) { [settings] in settings.settings.videoDecoding },
             connectionStore: store,
             initialMacSessionChoice: route.guestRequestID != nil ? .guest : nil

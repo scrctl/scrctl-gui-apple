@@ -95,6 +95,12 @@ public final class SessionViewModel {
         qualityOverride ?? (store?.connection(id: profile.id) ?? profile).initialQuality
     }
     public let renderer: RemoteCanvasRenderer
+    private(set) var sunshineBrowser: SunshineBrowser?
+
+    func performSunshineAction(_ action: SunshineAction) {
+        (session as? any SunshineSession)?.perform(action)
+    }
+
     var nativeCanvas: (any NativeCanvasSession)? { session as? any NativeCanvasSession }
     var nativeService: (any NativeCanvasSessionService)? { service as? any NativeCanvasSessionService }
 
@@ -127,6 +133,7 @@ public final class SessionViewModel {
     private var spiceResize = false
     private(set) var spiceLayoutAllowsResize = true
     var clipboardAvailable: Bool {
+        if profile.usesSunshine { return false }
         if profile.usesMacHighPerformance {
             return state.isConnected && !isObserving
         }
@@ -143,7 +150,9 @@ public final class SessionViewModel {
     public private(set) var canToggleObserveMode = true
     private(set) var inputSuspended = false
     private(set) var inputGeneration: UInt64 = 0
-    private var acceptsInput: Bool { state.isConnected && !isObserving && !inputSuspended }
+    var acceptsInput: Bool {
+        state.isConnected && !isObserving && !inputSuspended && (!profile.usesSunshine || sceneIsActive)
+    }
 
     private func suspendInput(_ suspended: Bool) {
         guard suspended != inputSuspended else { return }
@@ -154,11 +163,13 @@ public final class SessionViewModel {
             inputGeneration &+= 1
         }
         inputSuspended = suspended
+        if profile.usesSunshine { gamepads.update(self) }
     }
 
     public var isObserving: Bool {
         didSet {
             if isObserving {
+                if profile.usesSunshine { gamepads.suspend(self) }
                 cancelKeyboardTyping()
                 keepDesktopSize()
             }
@@ -255,8 +266,10 @@ public final class SessionViewModel {
     @ObservationIgnored private var fetchTask: Task<Void, Never>?
     @ObservationIgnored private let service: any RemoteSessionService
     @ObservationIgnored private var session: (any RemoteSessionProtocol)?
-    @ObservationIgnored private var inputQueue: SessionInputQueue?
+    @ObservationIgnored private(set) var inputQueue: SessionInputQueue?
+    @ObservationIgnored var gamepads = SunshineGamepadRouter.shared
     #if os(macOS)
+    public var sunshineLocalIME = false
     @ObservationIgnored lazy var mouseInput = RemoteMouseInput(model: self)
     private(set) var spiceMouseAbsolute: Bool?
     private(set) var canUseSpiceAbsolute = false
@@ -343,7 +356,7 @@ public final class SessionViewModel {
         writeClipboard: @escaping @MainActor (String) -> Void = { PlatformClipboard.setString($0) }
     ) {
         self.loginUsername = profile.protocolKind == .spice ? "" : profile.username
-        self.selectedMacSession = profile.usesSpice ? nil : initialMacSessionChoice
+        self.selectedMacSession = profile.usesVNC ? initialMacSessionChoice : nil
         self.profile = profile
         self.service = service
         self.store = connectionStore
@@ -363,6 +376,7 @@ public final class SessionViewModel {
         let renderer = RemoteCanvasRenderer()
         self.renderer = renderer
         self.previewRecorder = SessionPreviewRecorder(id: profile.id, renderer: renderer)
+        if profile.usesSunshine { self.sharedClipboard = false }
         if profile.usesMacHighPerformance {
             self.sharedClipboard = false
             self.sessionPassword = initialHPPassword
@@ -508,6 +522,7 @@ public final class SessionViewModel {
     public func handleScenePhase(_ phase: ScenePhase) {
         let wasActive = sceneIsActive
         sceneIsActive = phase == .active
+        if profile.usesSunshine { gamepads.update(self) }
         if profile.usesSpice, wasActive != sceneIsActive, followsWindowSize {
             // The scene can change while debouncing or awaiting the guest's reply.
             if sceneIsActive {
@@ -518,6 +533,9 @@ public final class SessionViewModel {
         }
         if !sceneIsActive {
             releasePointerInput()
+            #if os(iOS)
+            releaseDesktopInput()
+            #endif
             clearStickyModifiers()
             cancelClipboardFetch()
             cancelKeyboardTyping()
@@ -525,6 +543,11 @@ public final class SessionViewModel {
         if phase == .background {
             previewRecorder.flush()
             #if os(iOS)
+            if profile.usesSunshine && !state.isTerminal {
+                state = .disconnected(reason: String(localized: "Disconnected"))
+                endTransport()
+                return
+            }
             if profile.usesMacHighPerformance && !state.isTerminal {
                 disconnect()
                 return
@@ -593,12 +616,12 @@ public final class SessionViewModel {
     }
 
     private var canProbeTransport: Bool {
-        !profile.usesMacHighPerformance && !profile.usesSpice && recoveryTiming.enabled && !isStopping && sceneIsActive && pathAvailable != false
+        profile.usesVNC && recoveryTiming.enabled && !isStopping && sceneIsActive && pathAvailable != false
             && state.isConnected && receivedFrames > 0
     }
 
     private func recoveryFrameArrived(sequence: UInt64?) {
-        guard !profile.usesMacHighPerformance, !profile.usesSpice, recoveryTiming.enabled else { return }
+        guard profile.usesVNC, recoveryTiming.enabled else { return }
         let now = recoveryTiming.now()
         if recoveryProbeTask != nil {
             // Cached geometry and cursor changes are not framebuffer answers.
@@ -683,14 +706,16 @@ public final class SessionViewModel {
 
     private func beginSession(isReconnect: Bool) {
         guard !isStopping, !temporarySpiceFileUsed, session == nil else { return }
-        // An imported or restored HP entry must never fall back to VNC.
-        guard profile.usesMacHighPerformance == (nativeService != nil) else {
+        // An imported or restored native profile must never fall back to VNC.
+        let session = service.makeSession()
+        guard profile.usesMacHighPerformance == (nativeService != nil),
+              profile.usesSunshine == (session is any SunshineSession) else {
             state = .disconnected(reason: String(localized: "This connection type is unavailable on this device."))
             return
         }
         temporarySpiceFileUsed = service.usesTemporarySpiceFile
-        let session = service.makeSession()
         self.session = session
+        sunshineBrowser = (session as? any SunshineSession)?.browser
         hpLocalIME = false
         if let native = nativeCanvas {
             native.bind(renderer) { [weak self, weak native] observing, sharing in
@@ -753,7 +778,9 @@ public final class SessionViewModel {
         let macSessionChoice = selectedMacSession
         profile.controls.sharedClipboard = sharedClipboard
         if profile.usesSpice { profile.controls.spiceSharedClipboard = sharedClipboard }
-        connectionDeadlineTask = Task { [weak self] in
+        // Sunshine has separate host and first-frame deadlines. The user may
+        // take as long as needed to pick an app between them.
+        connectionDeadlineTask = profile.usesSunshine ? nil : Task { [weak self] in
             do {
                 try await Task.sleep(for: .seconds(45))
             } catch {
@@ -788,6 +815,8 @@ public final class SessionViewModel {
     private(set) var supportsCurtainMode = false
 
     private func endTransport() {
+        if profile.usesSunshine { gamepads.suspend(self) }
+        (session as? any SunshineSession)?.cancelSetup()
         pendingProxmoxPassword = nil
         if profile.usesMacHighPerformance { sharedClipboard = false }
         cancelRecovery()
@@ -824,6 +853,7 @@ public final class SessionViewModel {
         inputGeneration &+= 1
         resetClipboard()
         session = nil
+        sunshineBrowser = nil
         resetDisplaySelection()
         connectionDeadlineTask?.cancel()
         connectionDeadlineTask = nil
@@ -1033,7 +1063,7 @@ public final class SessionViewModel {
 
         case .spiceMouseMode(let absolute, let canAbsolute, let canRelative):
             #if os(macOS)
-            guard profile.usesSpice else { return }
+            guard profile.usesSpice || profile.usesSunshine else { return }
             if spiceMouseAbsolute != absolute { mouseInput.cancel() }
             spiceMouseAbsolute = absolute
             canUseSpiceAbsolute = canAbsolute
@@ -1199,7 +1229,7 @@ public final class SessionViewModel {
     }
 
     private func scheduleReconnect() {
-        guard !isStopping, !temporarySpiceFileUsed, session == nil, selectedMacSession != .guest,
+        guard !profile.usesSunshine, !isStopping, !temporarySpiceFileUsed, session == nil, selectedMacSession != .guest,
               profile.controls.autoReconnect, reconnectAttempts < 3 else { return }
         let attempt = reconnectAttempts + 1
         state = .reconnecting(attempt: attempt)
@@ -1239,6 +1269,7 @@ public final class SessionViewModel {
     }
 
     private func challengeIfNeeded(_ kind: RemoteFailureKind) -> Bool {
+        guard !profile.usesSunshine else { return false }
         guard kind == .missingUsername || kind == .missingPassword
                 || kind == .authenticationFailed || kind.offersMacGuestAccess else { return false }
         endTransport()
@@ -1394,6 +1425,7 @@ public final class SessionViewModel {
     public func drag(to point: CGPoint, in size: CGSize) {
         guard acceptsInput, size.width > 0, size.height > 0 else { return }
         if cursorMode == .touch {
+            guard !profile.usesSunshine || displayedImageRect(in: size)?.contains(point) == true else { return }
             let target = normalized(point, in: size)
             remoteCursor = target
             queuePointer([PointerEvent(action: .move, x: target.x, y: target.y)])
@@ -1410,6 +1442,7 @@ public final class SessionViewModel {
     /// finger and stays down until `endPress`.
     public func beginPress(button: PointerButton, at point: CGPoint, in size: CGSize) {
         guard acceptsInput, size.width > 0, size.height > 0 else { return }
+        guard !profile.usesSunshine || isCenteredTrackpad || displayedImageRect(in: size)?.contains(point) == true else { return }
         if isCenteredTrackpad { recenterTrackpad(in: size) } else { stopRecentering() }
         let target = isCenteredTrackpad ? remoteCursor : normalized(point, in: size)
         if isCenteredTrackpad { dragAnchor = point }
@@ -1477,6 +1510,7 @@ public final class SessionViewModel {
     public func hover(at point: CGPoint, in size: CGSize) {
         guard acceptsInput, size.width > 0, size.height > 0 else { return }
         guard cursorMode != .trackpad, dragAnchor == nil else { return }
+        guard !profile.usesSunshine || displayedImageRect(in: size)?.contains(point) == true else { return }
 
         let normalized = normalized(point, in: size)
         remoteCursor = normalized
@@ -1508,6 +1542,7 @@ public final class SessionViewModel {
         guard acceptsInput else { return }
         let target: CGPoint
         if let point, cursorMode != .trackpad, size.width > 0, size.height > 0 {
+            guard !profile.usesSunshine || displayedImageRect(in: size)?.contains(point) == true else { return }
             target = normalized(point, in: size)
             remoteCursor = target
         } else {
@@ -1835,7 +1870,6 @@ public final class SessionViewModel {
         if !events.isEmpty { verifyAfterInput() }
     }
 
-    #if os(macOS)
     func sendMousePointer(_ action: PointerAction, button: PointerButton, to point: CGPoint) {
         guard !inputSuspended else { return }
         remoteCursor = point
@@ -1848,7 +1882,6 @@ public final class SessionViewModel {
         remoteCursor = point
         inputQueue?.events.yield(.scroll(point, x, y))
     }
-    #endif
 
     private func releasePointerInput() {
         #if os(macOS)
@@ -2414,6 +2447,7 @@ public final class SessionViewModel {
             recenterTrackpad(in: canvasSize)
         }
         inputQueue?.events.yield(.observe(isObserving))
+        if profile.usesSunshine { gamepads.update(self) }
     }
 
     public func setCursorMode(_ mode: CursorMode) {
@@ -2688,6 +2722,6 @@ public final class SessionViewModel {
 }
 
 extension SessionViewModel {
-    var trafficSession: (any RemoteSessionProtocol)? { session }
-    var diagnosticsSession: (any RemoteSessionProtocol)? { profile.usesSpice || profile.usesMacHighPerformance ? nil : session }
+    var trafficSession: (any RemoteSessionProtocol)? { profile.usesSunshine ? nil : session }
+    var diagnosticsSession: (any RemoteSessionProtocol)? { profile.usesVNC ? session : nil }
 }

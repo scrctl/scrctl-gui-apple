@@ -497,6 +497,22 @@ fileprivate struct FfiConverterUInt16: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterInt16: FfiConverterPrimitive {
+    typealias FfiType = Int16
+    typealias SwiftType = Int16
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Int16 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Int16, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
     typealias FfiType = UInt32
     typealias SwiftType = UInt32
@@ -880,6 +896,431 @@ public func FfiConverterTypeConnectionAttempt_lift(_ handle: UInt64) throws -> C
 #endif
 public func FfiConverterTypeConnectionAttempt_lower(_ value: ConnectionAttempt) -> UInt64 {
     return FfiConverterTypeConnectionAttempt.lower(value)
+}
+
+
+
+
+
+
+public protocol GsHostProtocol: AnyObject, Sendable {
+
+    /**
+     * Terminal for this handle, including a request that has not yet started.
+     */
+    func cancel()
+
+    func catalog(identity: Data) throws  -> GsCatalog
+
+    func newPin() throws  -> String
+
+    /**
+     * Store the opaque result in the platform's secure credential store.
+     */
+    func pair(pin: String) throws  -> Data
+
+}
+open class GsHost: GsHostProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_rfb_ffi_fn_clone_gshost(self.handle, $0) }
+    }
+public convenience init(address: String)throws  {
+    let handle =
+        try rustCallWithError(FfiConverterTypeGsError_lift) {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_constructor_gshost_new(
+        FfiConverterString.lower(address),uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_rfb_ffi_fn_free_gshost(handle, $0) }
+    }
+
+
+
+
+    /**
+     * Terminal for this handle, including a request that has not yet started.
+     */
+open func cancel()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gshost_cancel(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+open func catalog(identity: Data)throws  -> GsCatalog  {
+    return try  FfiConverterTypeGsCatalog_lift(try rustCallWithError(FfiConverterTypeGsError_lift) {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gshost_catalog(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(identity),uniffiCallStatus
+    )
+})
+}
+
+open func newPin()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeGsError_lift) {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gshost_new_pin(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Store the opaque result in the platform's secure credential store.
+     */
+open func pair(pin: String)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeGsError_lift) {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gshost_pair(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(pin),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGsHost: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = GsHost
+
+    public static func lift(_ handle: UInt64) throws -> GsHost {
+        return GsHost(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: GsHost) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GsHost {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: GsHost, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsHost_lift(_ handle: UInt64) throws -> GsHost {
+    return try FfiConverterTypeGsHost.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsHost_lower(_ value: GsHost) -> UInt64 {
+    return FfiConverterTypeGsHost.lower(value)
+}
+
+
+
+
+
+
+public protocol GsSessionProtocol: AnyObject, Sendable {
+
+    func disconnect()
+
+    func gamepad(state: GsGamepad)
+
+    func key(vk: UInt16, pressed: Bool, modifiers: UInt8)
+
+    func mouseAbsolute(x: UInt16, y: UInt16, width: UInt16, height: UInt16)
+
+    func mouseButton(button: UInt8, pressed: Bool)
+
+    func mouseRelative(dx: Int16, dy: Int16)
+
+    func nextEvent(waitMs: UInt32)  -> GsEvent
+
+    func releaseInput()
+
+    func requestIdr()
+
+    func scroll(vertical: Int16, horizontal: Int16)
+
+    func setViewOnly(enabled: Bool)
+
+    func text(text: String)
+
+}
+open class GsSession: GsSessionProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_rfb_ffi_fn_clone_gssession(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_rfb_ffi_fn_free_gssession(handle, $0) }
+    }
+
+
+public static func `open`(config: GsConfig)throws  -> GsSession  {
+    return try  FfiConverterTypeGsSession_lift(try rustCallWithError(FfiConverterTypeGsError_lift) {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_constructor_gssession_open(
+        FfiConverterTypeGsConfig_lower(config),uniffiCallStatus
+    )
+})
+}
+
+
+
+open func disconnect()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gssession_disconnect(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+open func gamepad(state: GsGamepad)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gssession_gamepad(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeGsGamepad_lower(state),uniffiCallStatus
+    )
+}
+}
+
+open func key(vk: UInt16, pressed: Bool, modifiers: UInt8)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gssession_key(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt16.lower(vk),
+        FfiConverterBool.lower(pressed),
+        FfiConverterUInt8.lower(modifiers),uniffiCallStatus
+    )
+}
+}
+
+open func mouseAbsolute(x: UInt16, y: UInt16, width: UInt16, height: UInt16)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gssession_mouse_absolute(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt16.lower(x),
+        FfiConverterUInt16.lower(y),
+        FfiConverterUInt16.lower(width),
+        FfiConverterUInt16.lower(height),uniffiCallStatus
+    )
+}
+}
+
+open func mouseButton(button: UInt8, pressed: Bool)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gssession_mouse_button(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt8.lower(button),
+        FfiConverterBool.lower(pressed),uniffiCallStatus
+    )
+}
+}
+
+open func mouseRelative(dx: Int16, dy: Int16)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gssession_mouse_relative(
+            self.uniffiCloneHandle(),
+        FfiConverterInt16.lower(dx),
+        FfiConverterInt16.lower(dy),uniffiCallStatus
+    )
+}
+}
+
+open func nextEvent(waitMs: UInt32) -> GsEvent  {
+    return try!  FfiConverterTypeGsEvent_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gssession_next_event(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(waitMs),uniffiCallStatus
+    )
+})
+}
+
+open func releaseInput()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gssession_release_input(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+open func requestIdr()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gssession_request_idr(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+open func scroll(vertical: Int16, horizontal: Int16)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gssession_scroll(
+            self.uniffiCloneHandle(),
+        FfiConverterInt16.lower(vertical),
+        FfiConverterInt16.lower(horizontal),uniffiCallStatus
+    )
+}
+}
+
+open func setViewOnly(enabled: Bool)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gssession_set_view_only(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(enabled),uniffiCallStatus
+    )
+}
+}
+
+open func text(text: String)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rfb_ffi_fn_method_gssession_text(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(text),uniffiCallStatus
+    )
+}
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGsSession: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = GsSession
+
+    public static func lift(_ handle: UInt64) throws -> GsSession {
+        return GsSession(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: GsSession) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GsSession {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: GsSession, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsSession_lift(_ handle: UInt64) throws -> GsSession {
+    return try FfiConverterTypeGsSession.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsSession_lower(_ value: GsSession) -> UInt64 {
+    return FfiConverterTypeGsSession.lower(value)
 }
 
 
@@ -1407,35 +1848,35 @@ public func FfiConverterTypeProxmoxClient_lower(_ value: ProxmoxClient) -> UInt6
 
 
 public protocol RemoteSessionProtocol: AnyObject, Sendable {
-    
+
     /**
      * Announces a drag-in with local file URLs and returns once the message is
      * queued. The server replies with a `SessionEvent::UploadRequest`.
      */
-    func announceUpload(handle: UInt32, fileUrls: [String]) async throws 
-    
+    func announceUpload(handle: UInt32, fileUrls: [String]) async throws
+
     /**
      * Starts an Apple drag-out sequence (message 0x0E) and returns the handle
      * used. The server answers with `SessionEvent.DragOutInfo`.
      */
     func beginDragOut(handle: UInt32?) async throws  -> UInt32
-    
+
     func cancelSpiceUpload(id: UInt32) async throws
 
-    func cancelTransfer(handle: UInt32) async throws 
-    
+    func cancelTransfer(handle: UInt32) async throws
+
     /**
      * Returns tightly packed BGRA8888 pixels for one framebuffer region.
      */
     func copyRegion(rect: Rect)  -> Data?
-    
+
     /**
      * Returns a region sampled every `scale` pixels for a downscaled display.
      */
     func copyRegionScaled(rect: Rect, scale: UInt16)  -> Data?
-    
-    func disconnect() async 
-    
+
+    func disconnect() async
+
     func enableSpiceAudio(enabled: Bool) async throws
 
     func finishSpiceUpload(id: UInt32) async throws
@@ -1455,43 +1896,43 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     func nextEvent() async  -> SessionEvent?
 
     func nextSpiceAudio() async  -> SpiceAudioPacket?
-    
+
     func nextTransferHandle()  -> UInt32
-    
+
     /**
      * Returns false for push-only servers. A successful Apple request delivers
      * the reply through the ordinary Clipboard event.
      */
     func requestClipboard() async throws  -> Bool
-    
-    func requestCurtainMode(enabled: Bool) async throws 
-    
-    func requestDownload(handle: UInt32, path: String) async throws 
-    
-    func requestRefresh() async throws 
-    
+
+    func requestCurtainMode(enabled: Bool) async throws
+
+    func requestDownload(handle: UInt32, path: String) async throws
+
+    func requestRefresh() async throws
+
     func requestSpiceMouseMode(absolute: Bool) async throws
 
     /**
      * Selects an Apple display by id; `None` shows all displays.
      */
-    func selectDisplay(displayId: UInt32?) async throws 
-    
-    func sendClipboard(text: String, automatic: Bool) async throws 
-    
-    func sendKey(down: Bool, keysym: UInt32) async throws 
-    
-    func sendPointer(mask: UInt8, x: UInt16, y: UInt16) async throws 
-    
-    func sendScroll(x: UInt16, y: UInt16, stepsX: Int32, stepsY: Int32) async throws 
+    func selectDisplay(displayId: UInt32?) async throws
+
+    func sendClipboard(text: String, automatic: Bool) async throws
+
+    func sendKey(down: Bool, keysym: UInt32) async throws
+
+    func sendPointer(mask: UInt8, x: UInt16, y: UInt16) async throws
+
+    func sendScroll(x: UInt16, y: UInt16, stepsX: Int32, stepsY: Int32) async throws
 
     func sendSpiceRelative(mask: UInt8, dx: Int32, dy: Int32, wheel: Int32) async throws
-    
+
     func serverName()  -> String
-    
+
     func setAutomaticFrameUpdates() async throws
 
-    func setClipboardSharing(enabled: Bool) async throws 
+    func setClipboardSharing(enabled: Bool) async throws
 
     /**
      * Consume a one-shot native backend token; zero selects software.
@@ -1506,7 +1947,7 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
      * Selects manual delivery without reconnecting.
      */
     func setOnDemandUpdates(enabled: Bool) async throws
-    
+
     /**
      * Sets a fixed Tight JPEG quality (0 through 9) and refreshes the
      * current viewport. The server may ignore the quality hint.
@@ -1517,24 +1958,24 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
      * Restricts incremental update requests to a region and refreshes it.
      * A zero width or height restores full-screen updates.
      */
-    func setViewport(x: UInt16, y: UInt16, width: UInt16, height: UInt16) async throws 
-    
+    func setViewport(x: UInt16, y: UInt16, width: UInt16, height: UInt16) async throws
+
     func size()  -> SessionSize?
-    
+
     /**
      * Requests `path` and materialises it below `root`; progress arrives as
      * `SessionEvent.DownloadProgress` / `DownloadComplete`.
      */
-    func startDownload(handle: UInt32, path: String, root: String) async throws 
-    
-    func startDragOut(handle: UInt32) async throws 
-    
+    func startDownload(handle: UInt32, path: String, root: String) async throws
+
+    func startDragOut(handle: UInt32) async throws
+
     func startSpiceUpload(id: UInt32, name: String, size: UInt64) async throws
 
     func supportsCurtainMode()  -> Bool
 
     func supportsDesktopResize()  -> Bool
-    
+
     /**
      * Reports whether the Apple server advertised drag-out support.
      */
@@ -1549,18 +1990,18 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
 
     func trafficTotals()  -> TrafficTotals
 
-    func uploadComplete(handle: UInt32) async throws 
-    
-    func uploadData(handle: UInt32, chunk: Data) async throws 
-    
-    func uploadDestination(handle: UInt32, folder: String) async throws 
-    
-    func uploadEntry(handle: UInt32, entry: TransferEntry) async throws 
-    
-    func uploadSummary(handle: UInt32, totalBytes: UInt64, files: UInt32, directories: UInt32) async throws 
+    func uploadComplete(handle: UInt32) async throws
+
+    func uploadData(handle: UInt32, chunk: Data) async throws
+
+    func uploadDestination(handle: UInt32, folder: String) async throws
+
+    func uploadEntry(handle: UInt32, entry: TransferEntry) async throws
+
+    func uploadSummary(handle: UInt32, totalBytes: UInt64, files: UInt32, directories: UInt32) async throws
 
     func writeSpiceUpload(id: UInt32, chunk: Data) async throws
-    
+
 }
 open class RemoteSession: RemoteSessionProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -1612,7 +2053,7 @@ open class RemoteSession: RemoteSessionProtocol, @unchecked Sendable {
         try! rustCall { uniffi_rfb_ffi_fn_free_remotesession(handle, $0) }
     }
 
-    
+
 public static func connect(config: SessionConfig)async throws  -> RemoteSession  {
     return
         try  await uniffiRustCallAsync(
@@ -1627,7 +2068,7 @@ public static func connect(config: SessionConfig)async throws  -> RemoteSession 
             errorHandler: FfiConverterTypeSessionFailure_lift
         )
 }
-    
+
 public static func connectPersonalMacSession(config: SessionConfig)async throws  -> RemoteSession  {
     return
         try  await uniffiRustCallAsync(
@@ -1642,7 +2083,7 @@ public static func connectPersonalMacSession(config: SessionConfig)async throws 
             errorHandler: FfiConverterTypeSessionFailure_lift
         )
 }
-    
+
 public static func connectRequestingMacSharing(config: SessionConfig)async throws  -> RemoteSession  {
     return
         try  await uniffiRustCallAsync(
@@ -1657,9 +2098,9 @@ public static func connectRequestingMacSharing(config: SessionConfig)async throw
             errorHandler: FfiConverterTypeSessionFailure_lift
         )
 }
-    
 
-    
+
+
     /**
      * Announces a drag-in with local file URLs and returns once the message is
      * queued. The server replies with a `SessionEvent::UploadRequest`.
@@ -1679,7 +2120,7 @@ open func announceUpload(handle: UInt32, fileUrls: [String])async throws   {
             errorHandler: FfiConverterTypeSessionFailure_lift
         )
 }
-    
+
     /**
      * Starts an Apple drag-out sequence (message 0x0E) and returns the handle
      * used. The server answers with `SessionEvent.DragOutInfo`.
@@ -2645,9 +3086,9 @@ public struct DisplayScreen: Equatable, Hashable {
         self.flags = flags
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -2661,11 +3102,11 @@ public struct FfiConverterTypeDisplayScreen: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DisplayScreen {
         return
             try DisplayScreen(
-                id: FfiConverterUInt32.read(from: &buf), 
-                x: FfiConverterUInt16.read(from: &buf), 
-                y: FfiConverterUInt16.read(from: &buf), 
-                width: FfiConverterUInt16.read(from: &buf), 
-                height: FfiConverterUInt16.read(from: &buf), 
+                id: FfiConverterUInt32.read(from: &buf),
+                x: FfiConverterUInt16.read(from: &buf),
+                y: FfiConverterUInt16.read(from: &buf),
+                width: FfiConverterUInt16.read(from: &buf),
+                height: FfiConverterUInt16.read(from: &buf),
                 flags: FfiConverterUInt32.read(from: &buf)
         )
     }
@@ -2790,9 +3231,9 @@ public struct GeneratedSshKey: Equatable, Hashable {
         self.fingerprint = fingerprint
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -2806,8 +3247,8 @@ public struct FfiConverterTypeGeneratedSshKey: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GeneratedSshKey {
         return
             try GeneratedSshKey(
-                privateKeyPem: FfiConverterString.read(from: &buf), 
-                publicKeyOpenssh: FfiConverterString.read(from: &buf), 
+                privateKeyPem: FfiConverterString.read(from: &buf),
+                publicKeyOpenssh: FfiConverterString.read(from: &buf),
                 fingerprint: FfiConverterString.read(from: &buf)
         )
     }
@@ -2832,6 +3273,306 @@ public func FfiConverterTypeGeneratedSshKey_lift(_ buf: RustBuffer) throws -> Ge
 #endif
 public func FfiConverterTypeGeneratedSshKey_lower(_ value: GeneratedSshKey) -> RustBuffer {
     return FfiConverterTypeGeneratedSshKey.lower(value)
+}
+
+
+public struct GsApp: Equatable, Hashable {
+    public var id: UInt32
+    public var title: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: UInt32, title: String) {
+        self.id = id
+        self.title = title
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension GsApp: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGsApp: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GsApp {
+        return
+            try GsApp(
+                id: FfiConverterUInt32.read(from: &buf),
+                title: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GsApp, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.id, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsApp_lift(_ buf: RustBuffer) throws -> GsApp {
+    return try FfiConverterTypeGsApp.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsApp_lower(_ value: GsApp) -> RustBuffer {
+    return FfiConverterTypeGsApp.lower(value)
+}
+
+
+public struct GsCatalog: Equatable, Hashable {
+    public var name: String
+    public var hostId: String
+    public var fingerprint: String
+    public var currentGame: UInt32
+    public var hevc: Bool
+    public var apps: [GsApp]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, hostId: String, fingerprint: String, currentGame: UInt32, hevc: Bool, apps: [GsApp]) {
+        self.name = name
+        self.hostId = hostId
+        self.fingerprint = fingerprint
+        self.currentGame = currentGame
+        self.hevc = hevc
+        self.apps = apps
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension GsCatalog: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGsCatalog: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GsCatalog {
+        return
+            try GsCatalog(
+                name: FfiConverterString.read(from: &buf),
+                hostId: FfiConverterString.read(from: &buf),
+                fingerprint: FfiConverterString.read(from: &buf),
+                currentGame: FfiConverterUInt32.read(from: &buf),
+                hevc: FfiConverterBool.read(from: &buf),
+                apps: FfiConverterSequenceTypeGsApp.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GsCatalog, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.hostId, into: &buf)
+        FfiConverterString.write(value.fingerprint, into: &buf)
+        FfiConverterUInt32.write(value.currentGame, into: &buf)
+        FfiConverterBool.write(value.hevc, into: &buf)
+        FfiConverterSequenceTypeGsApp.write(value.apps, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsCatalog_lift(_ buf: RustBuffer) throws -> GsCatalog {
+    return try FfiConverterTypeGsCatalog.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsCatalog_lower(_ value: GsCatalog) -> RustBuffer {
+    return FfiConverterTypeGsCatalog.lower(value)
+}
+
+
+public struct GsConfig: Equatable, Hashable {
+    public var address: String
+    public var identity: Data
+    public var appId: UInt32
+    public var resume: Bool
+    public var width: UInt32
+    public var height: UInt32
+    public var fps: UInt32
+    public var bitrateKbps: UInt32
+    public var preferHevc: Bool
+    public var audio: Bool
+    public var viewOnly: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(address: String, identity: Data, appId: UInt32, resume: Bool, width: UInt32, height: UInt32, fps: UInt32, bitrateKbps: UInt32, preferHevc: Bool, audio: Bool, viewOnly: Bool) {
+        self.address = address
+        self.identity = identity
+        self.appId = appId
+        self.resume = resume
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.bitrateKbps = bitrateKbps
+        self.preferHevc = preferHevc
+        self.audio = audio
+        self.viewOnly = viewOnly
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension GsConfig: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGsConfig: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GsConfig {
+        return
+            try GsConfig(
+                address: FfiConverterString.read(from: &buf),
+                identity: FfiConverterData.read(from: &buf),
+                appId: FfiConverterUInt32.read(from: &buf),
+                resume: FfiConverterBool.read(from: &buf),
+                width: FfiConverterUInt32.read(from: &buf),
+                height: FfiConverterUInt32.read(from: &buf),
+                fps: FfiConverterUInt32.read(from: &buf),
+                bitrateKbps: FfiConverterUInt32.read(from: &buf),
+                preferHevc: FfiConverterBool.read(from: &buf),
+                audio: FfiConverterBool.read(from: &buf),
+                viewOnly: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GsConfig, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.address, into: &buf)
+        FfiConverterData.write(value.identity, into: &buf)
+        FfiConverterUInt32.write(value.appId, into: &buf)
+        FfiConverterBool.write(value.resume, into: &buf)
+        FfiConverterUInt32.write(value.width, into: &buf)
+        FfiConverterUInt32.write(value.height, into: &buf)
+        FfiConverterUInt32.write(value.fps, into: &buf)
+        FfiConverterUInt32.write(value.bitrateKbps, into: &buf)
+        FfiConverterBool.write(value.preferHevc, into: &buf)
+        FfiConverterBool.write(value.audio, into: &buf)
+        FfiConverterBool.write(value.viewOnly, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsConfig_lift(_ buf: RustBuffer) throws -> GsConfig {
+    return try FfiConverterTypeGsConfig.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsConfig_lower(_ value: GsConfig) -> RustBuffer {
+    return FfiConverterTypeGsConfig.lower(value)
+}
+
+
+/**
+ * A full snapshot in XInput coordinates. Positive Y is up. Slot indices
+ * are 0..=3; a disconnected snapshot ignores every field except the index.
+ */
+public struct GsGamepad: Equatable, Hashable {
+    public var index: UInt8
+    public var connected: Bool
+    public var buttons: UInt32
+    public var leftTrigger: UInt8
+    public var rightTrigger: UInt8
+    public var leftX: Int16
+    public var leftY: Int16
+    public var rightX: Int16
+    public var rightY: Int16
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(index: UInt8, connected: Bool, buttons: UInt32, leftTrigger: UInt8, rightTrigger: UInt8, leftX: Int16, leftY: Int16, rightX: Int16, rightY: Int16) {
+        self.index = index
+        self.connected = connected
+        self.buttons = buttons
+        self.leftTrigger = leftTrigger
+        self.rightTrigger = rightTrigger
+        self.leftX = leftX
+        self.leftY = leftY
+        self.rightX = rightX
+        self.rightY = rightY
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GsGamepad: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGsGamepad: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GsGamepad {
+        return
+            try GsGamepad(
+                index: FfiConverterUInt8.read(from: &buf),
+                connected: FfiConverterBool.read(from: &buf),
+                buttons: FfiConverterUInt32.read(from: &buf),
+                leftTrigger: FfiConverterUInt8.read(from: &buf),
+                rightTrigger: FfiConverterUInt8.read(from: &buf),
+                leftX: FfiConverterInt16.read(from: &buf),
+                leftY: FfiConverterInt16.read(from: &buf),
+                rightX: FfiConverterInt16.read(from: &buf),
+                rightY: FfiConverterInt16.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GsGamepad, into buf: inout [UInt8]) {
+        FfiConverterUInt8.write(value.index, into: &buf)
+        FfiConverterBool.write(value.connected, into: &buf)
+        FfiConverterUInt32.write(value.buttons, into: &buf)
+        FfiConverterUInt8.write(value.leftTrigger, into: &buf)
+        FfiConverterUInt8.write(value.rightTrigger, into: &buf)
+        FfiConverterInt16.write(value.leftX, into: &buf)
+        FfiConverterInt16.write(value.leftY, into: &buf)
+        FfiConverterInt16.write(value.rightX, into: &buf)
+        FfiConverterInt16.write(value.rightY, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsGamepad_lift(_ buf: RustBuffer) throws -> GsGamepad {
+    return try FfiConverterTypeGsGamepad.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsGamepad_lower(_ value: GsGamepad) -> RustBuffer {
+    return FfiConverterTypeGsGamepad.lower(value)
 }
 
 
@@ -3491,6 +4232,196 @@ public func FfiConverterTypeTransferEntry_lift(_ buf: RustBuffer) throws -> Tran
 public func FfiConverterTypeTransferEntry_lower(_ value: TransferEntry) -> RustBuffer {
     return FfiConverterTypeTransferEntry.lower(value)
 }
+
+
+public
+enum GsError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+
+
+    case Failed(code: String, reason: String
+    )
+
+
+
+
+
+
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+
+}
+
+#if compiler(>=6)
+extension GsError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGsError: FfiConverterRustBuffer {
+    typealias SwiftType = GsError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GsError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+
+
+
+        case 1: return .Failed(
+            code: try FfiConverterString.read(from: &buf),
+            reason: try FfiConverterString.read(from: &buf)
+            )
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: GsError, into buf: inout [UInt8]) {
+        switch value {
+
+
+
+
+
+        case let .Failed(code,reason):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(code, into: &buf)
+            FfiConverterString.write(reason, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsError_lift(_ buf: RustBuffer) throws -> GsError {
+    return try FfiConverterTypeGsError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsError_lower(_ value: GsError) -> RustBuffer {
+    return FfiConverterTypeGsError.lower(value)
+}
+
+
+
+public enum GsEvent: Equatable, Hashable {
+
+    case ready(width: UInt32, height: UInt32, hevc: Bool
+    )
+    case video(data: Data, ptsUs: UInt64, keyframe: Bool
+    )
+    case audio(pcm: Data
+    )
+    case inputPaused(paused: Bool
+    )
+    case closed(reason: String
+    )
+    case idle
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension GsEvent: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGsEvent: FfiConverterRustBuffer {
+    typealias SwiftType = GsEvent
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GsEvent {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .ready(width: try FfiConverterUInt32.read(from: &buf), height: try FfiConverterUInt32.read(from: &buf), hevc: try FfiConverterBool.read(from: &buf)
+        )
+
+        case 2: return .video(data: try FfiConverterData.read(from: &buf), ptsUs: try FfiConverterUInt64.read(from: &buf), keyframe: try FfiConverterBool.read(from: &buf)
+        )
+
+        case 3: return .audio(pcm: try FfiConverterData.read(from: &buf)
+        )
+
+        case 4: return .inputPaused(paused: try FfiConverterBool.read(from: &buf)
+        )
+
+        case 5: return .closed(reason: try FfiConverterString.read(from: &buf)
+        )
+
+        case 6: return .idle
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: GsEvent, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .ready(width,height,hevc):
+            writeInt(&buf, Int32(1))
+            FfiConverterUInt32.write(width, into: &buf)
+            FfiConverterUInt32.write(height, into: &buf)
+            FfiConverterBool.write(hevc, into: &buf)
+
+
+        case let .video(data,ptsUs,keyframe):
+            writeInt(&buf, Int32(2))
+            FfiConverterData.write(data, into: &buf)
+            FfiConverterUInt64.write(ptsUs, into: &buf)
+            FfiConverterBool.write(keyframe, into: &buf)
+
+
+        case let .audio(pcm):
+            writeInt(&buf, Int32(3))
+            FfiConverterData.write(pcm, into: &buf)
+
+
+        case let .inputPaused(paused):
+            writeInt(&buf, Int32(4))
+            FfiConverterBool.write(paused, into: &buf)
+
+
+        case let .closed(reason):
+            writeInt(&buf, Int32(5))
+            FfiConverterString.write(reason, into: &buf)
+
+
+        case .idle:
+            writeInt(&buf, Int32(6))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsEvent_lift(_ buf: RustBuffer) throws -> GsEvent {
+    return try FfiConverterTypeGsEvent.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGsEvent_lower(_ value: GsEvent) -> RustBuffer {
+    return FfiConverterTypeGsEvent.lower(value)
+}
+
 
 
 
@@ -5126,6 +6057,31 @@ fileprivate struct FfiConverterSequenceTypeDisplayScreen: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeGsApp: FfiConverterRustBuffer {
+    typealias SwiftType = [GsApp]
+
+    public static func write(_ value: [GsApp], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeGsApp.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [GsApp] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [GsApp]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeGsApp.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeProxmoxMachine: FfiConverterRustBuffer {
     typealias SwiftType = [ProxmoxMachine]
 
@@ -5630,6 +6586,54 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rfb_ffi_checksum_method_spiceviewerfile_proxied() != 53131) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rfb_ffi_checksum_method_gshost_cancel() != 60414) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_gshost_catalog() != 5424) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_gshost_new_pin() != 49230) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_gshost_pair() != 20766) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_gssession_disconnect() != 2682) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_gssession_gamepad() != 18303) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_gssession_key() != 41009) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_gssession_mouse_absolute() != 34938) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_gssession_mouse_button() != 16844) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_gssession_mouse_relative() != 46486) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_gssession_next_event() != 12379) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_gssession_release_input() != 54212) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_gssession_request_idr() != 57799) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_gssession_scroll() != 6088) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_gssession_set_view_only() != 16249) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_gssession_text() != 51661) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rfb_ffi_checksum_method_hpsession_disconnect() != 7935) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5685,6 +6689,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_constructor_spiceviewerfile_parse() != 51213) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_constructor_gshost_new() != 1158) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_constructor_gssession_open() != 49990) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_constructor_hpsession_open() != 44987) {

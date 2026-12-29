@@ -23,6 +23,7 @@ public struct ConnectionEditorView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var draft: ConnectionProfile
+    @State private var sunshineAddress: String?
     @State private var protocolDrafts: [DesktopProtocol: ConnectionProfile] = [:]
     @State private var declinedHP = false
     @State private var declinedVNC = false
@@ -90,7 +91,7 @@ public struct ConnectionEditorView: View {
                     hpPassword = store.hpPassword(for: draft) ?? ""
                     hpRemember = !hpPassword.isEmpty
                 }
-            } else if !isCreating {
+            } else if !isCreating && !draft.usesSunshine {
                 if draft.usesSpice {
                     spiceTicket = OpenScreensCredentials.secret(kind: OpenScreensCredentials.spiceTicketKind, for: draft.id) ?? ""
                     rememberTicket = !spiceTicket.isEmpty
@@ -294,15 +295,28 @@ public struct ConnectionEditorView: View {
                 // Avoid the isolated method-reference thunk that crashes Swift 6.3.3 in Release.
                 set: { kind in selectProtocol(kind) }
             ), allowsHP: allowsMacHighPerformance || draft.usesMacHighPerformance)
-            TextField("Hostname", text: Binding(
-                get: { draft.host },
-                set: { value in
-                    guard value != draft.host else { return }
-                    if draft.usesProxmox { resetProxmoxOrigin() }
-                    draft.host = value
-                }
-            ), prompt: Text("hostname or IP address"))
+            if draft.usesSunshine {
+                TextField("Sunshine address", text: Binding(
+                    get: { sunshineAddress ?? draft.sunshineEndpoint?.address ?? draft.host },
+                    set: { input in
+                        sunshineAddress = input
+                        let parsed = SunshineEndpoint(input)
+                        draft.host = parsed?.host ?? ""
+                        draft.port = parsed?.port ?? SunshineEndpoint.defaultPort
+                    }
+                ), prompt: Text("host:47989"))
                 .modifier(HostInputStyle())
+            } else {
+                TextField("Hostname", text: Binding(
+                    get: { draft.host },
+                    set: { value in
+                        guard value != draft.host else { return }
+                        if draft.usesProxmox { resetProxmoxOrigin() }
+                        draft.host = value
+                    }
+                ), prompt: Text("hostname or IP address"))
+                    .modifier(HostInputStyle())
+            }
             if draft.usesProxmox {
                 TextField("HTTPS Port", text: Binding(
                     get: { draft.connectionPort == 0 ? "" : String(draft.connectionPort) },
@@ -322,7 +336,7 @@ public struct ConnectionEditorView: View {
                     get: { draft.connectionPort }, set: { draft.spiceTLSPort = $0 }
                 ), format: .number.grouping(.never))
                 .monospacedDigit()
-            } else if !draft.usesMacHighPerformance {
+            } else if draft.usesVNC {
                 TextField("Port", value: $draft.port, format: .number)
                     .monospacedDigit()
             }
@@ -356,7 +370,9 @@ public struct ConnectionEditorView: View {
             Text("Connection")
         } footer: {
             Text(addressFooter)
-            if case .edit(let old) = mode, (old.protocolKind ?? .vnc) != (draft.protocolKind ?? .vnc) {
+            if case .edit(let old) = mode, old.usesSunshine, old.sunshineEndpoint != draft.sunshineEndpoint {
+                Text("Saving this change removes the saved Sunshine pairing.")
+            } else if case .edit(let old) = mode, (old.protocolKind ?? .vnc) != (draft.protocolKind ?? .vnc) {
                 if Self.sameMacAccount(old, draft) &&
                     ((old.usesVNC && draft.usesMacHighPerformance && hpRemember && !hpPassword.isEmpty) ||
                      (old.usesMacHighPerformance && draft.usesVNC && rememberVNC && !password.isEmpty)) {
@@ -405,7 +421,13 @@ public struct ConnectionEditorView: View {
 
     @ViewBuilder
     private var securitySection: some View {
-        if draft.usesMacHighPerformance {
+        if draft.usesSunshine {
+            Section {
+                Label("Pair with a PIN", systemImage: "lock.shield")
+                Text("When you connect, enter the PIN shown here in the Sunshine web interface on your host.")
+                Text("The pairing is stored in Keychain on this device only.")
+            } header: { Text("Authentication") }
+        } else if draft.usesMacHighPerformance {
             Section {
                 TextField("User Name", text: hpUsername).modifier(PlainInputStyle())
                     .usernameMenu(.macHighPerformance, query: draft.username, saved: store.connections, host: draft.trimmedHost) {
@@ -563,7 +585,7 @@ public struct ConnectionEditorView: View {
         Picker("Tunnel", selection: Binding(get: { routeChoice }, set: { choice in selectTunnel(choice) })) {
             Text("Direct connection").tag(RouteChoice.direct)
             if case .edit(let old) = mode, old.hasInlineTunnel {
-                Text("This connection only").tag(RouteChoice.inline).disabled(draft.usesSpice || draft.usesMacHighPerformance)
+                Text("This connection only").tag(RouteChoice.inline).disabled(!draft.usesVNC)
             }
             ForEach(store.tunnels) { tunnel in
                 Text(verbatim: "\(tunnel.name) · \(tunnel.kind.rawValue)")
@@ -631,7 +653,7 @@ public struct ConnectionEditorView: View {
 
         Section {
             awakeToggle
-            if DisconnectAction.options(for: draft.platform).count > 1 {
+            if !draft.usesSunshine && DisconnectAction.options(for: draft.platform).count > 1 {
                 Picker("Before Disconnecting", selection: Binding(
                     get: { draft.supportedDisconnectAction },
                     set: { draft.disconnectAction = $0 == .none ? nil : $0 }
@@ -647,17 +669,21 @@ public struct ConnectionEditorView: View {
                     get: { draft.controls.spiceSharedClipboard == true },
                     set: { draft.controls.spiceSharedClipboard = $0 }
                 ))
-            } else {
+            } else if draft.usesVNC {
                 Toggle("Use Shared Clipboard", isOn: $draft.controls.sharedClipboard)
             }
-            Toggle("Remember Selected Display", isOn: Binding(
-                get: { draft.remembersSelectedDisplay },
-                set: { draft.rememberSelectedDisplay = $0 }
-            ))
+            if !draft.usesSunshine {
+                Toggle("Remember Selected Display", isOn: Binding(
+                    get: { draft.remembersSelectedDisplay },
+                    set: { draft.rememberSelectedDisplay = $0 }
+                ))
+            }
         } header: {
             Text("Session")
         } footer: {
-            if draft.usesSpice {
+            if draft.usesSunshine {
+                Text("Observe mode disables remote input. Disconnecting leaves the app running on the host.")
+            } else if draft.usesSpice {
                 Text("A SPICE session started in observe mode stays read-only until you reconnect with control enabled.")
                 Text("Shared Clipboard automatically exchanges text with the SPICE guest agent while you have control.")
             } else {
@@ -744,16 +770,25 @@ public struct ConnectionEditorView: View {
                     set: { draft.controls.zoomEnabled = $0 }
                 )
             )
-            Toggle("Reconnect Automatically", isOn: $draft.controls.autoReconnect)
+            if draft.usesSunshine {
+                SunshineStreamOptions(stream: $draft.sunshineStream)
+            } else {
+                Toggle("Reconnect Automatically", isOn: $draft.controls.autoReconnect)
+            }
         } header: {
             Text("Display")
         } footer: {
-            Text("Scaling controls how the framebuffer fits the session window. Pinching zooms the remote desktop; turn it off to reserve two-finger gestures for scrolling. Automatic reconnect retries up to three times after an unexpected close.")
+            if draft.usesSunshine {
+                Text("Sunshine streams in SDR. If HEVC is unavailable, Scrctl uses H.264.")
+            } else {
+                Text("Scaling controls how the framebuffer fits the session window. Pinching zooms the remote desktop; turn it off to reserve two-finger gestures for scrolling. Automatic reconnect retries up to three times after an unexpected close.")
+            }
         }
     }
 
     private var unsupportedTunnel: Bool {
         guard draft.hasTunnel else { return false }
+        if draft.usesSunshine { return true }
         let transport = draft.protocolKind ?? .vnc
         if let id = draft.tunnelID, let named = store.tunnels.first(where: { $0.id == id }) {
             return !transport.accepts(named.kind.capabilities)
@@ -814,6 +849,10 @@ public struct ConnectionEditorView: View {
         if draft.usesProxmox { proxmox.clear(keepingPassword: true) }
         let origin = draft
         protocolDrafts[current] = origin
+        if kind == .sunshine || current == .sunshine {
+            draft.port = protocolDrafts[kind]?.port ?? (kind == .sunshine ? SunshineEndpoint.defaultPort : 5900)
+            sunshineAddress = nil
+        }
         if let previous = protocolDrafts[kind] {
             draft.username = previous.username
             draft.authentication = previous.authentication
@@ -829,6 +868,12 @@ public struct ConnectionEditorView: View {
             draft.authentication = .vncPassword
             if current == .proxmox || kind == .proxmox || kind == .spice {
                 draft.username = ""
+            }
+            if kind == .sunshine {
+                draft.username = ""
+                draft.authentication = .none
+                draft.platform = .windows
+                draft.disconnectAction = nil
             }
             if kind == .proxmox {
                 draft.platform = .generic
@@ -929,6 +974,9 @@ public struct ConnectionEditorView: View {
                 saveError = NSLocalizedString("The SPICE ticket could not be saved to Keychain.", comment: "SPICE ticket")
                 return
             }
+        } else if profile.usesSunshine {
+            // Pairing is performed only after opening the saved connection.
+            proxmox.clear()
         } else if profile.authentication == .none || !rememberVNC {
             if (!isCreating && (removeVNC || profile.authentication == .none)) || storedNewVNCPassword {
                 guard OpenScreensCredentials.deleteSecret(kind: "vnc", for: profile.id) else {
@@ -994,6 +1042,9 @@ public struct ConnectionEditorView: View {
     }
 
     private var addressFooter: String {
+        if draft.usesSunshine {
+            return String(localized: "Enter a host or host:port. The default Sunshine HTTP port is 47989.")
+        }
         if draft.usesMacHighPerformance {
             return String(localized: "Use a trusted network. Choose a tunnel that carries TCP and UDP, or connect directly. Manage the password in Security.")
         }
@@ -1019,6 +1070,9 @@ public struct ConnectionEditorView: View {
     }
 
     private var missingFieldsMessage: String {
+        if draft.usesSunshine && draft.sunshineEndpoint == nil {
+            return String(localized: "Enter a valid Sunshine host and port.")
+        }
         if draft.usesMacHighPerformance {
             if !ConnectionProfile.validMacHost(draft.trimmedHost) { return String(localized: "Enter a private IPv4 address.") }
             if !ConnectionProfile.validMacAccount(draft.username.trimmingCharacters(in: .whitespacesAndNewlines)) {
@@ -1118,6 +1172,7 @@ struct ConnectionProtocolPicker: View {
     @Binding var selection: DesktopProtocol
     let allowsHP: Bool
     var quick = false
+    var allowsSunshine = true
 
     var body: some View {
         Picker("Connection Type", selection: $selection) {
@@ -1125,12 +1180,31 @@ struct ConnectionProtocolPicker: View {
             if allowsHP {
                 Text("Mac High Performance (Experimental)").tag(DesktopProtocol.macHighPerformance)
             }
+            if allowsSunshine {
+                Text("Sunshine").tag(DesktopProtocol.sunshine)
+            }
             if !quick {
                 Text("SPICE TLS (Experimental)").tag(DesktopProtocol.spice)
                 Text("Proxmox VE").tag(DesktopProtocol.proxmox)
             }
         }
         .pickerStyle(.menu)
+    }
+}
+
+private struct SunshineStreamOptions: View {
+    @Binding var stream: SunshineSettings
+
+    var body: some View {
+        Picker("Stream resolution", selection: $stream.lowBandwidth) {
+            Text(verbatim: "1920 × 1080 · 60 fps").tag(false)
+            Text(verbatim: "1280 × 720 · 30 fps").tag(true)
+        }
+        Stepper(value: $stream.bitrateMbps, in: 1...150) {
+            LabeledContent("Video bitrate", value: "\(stream.bitrateMbps) Mbps")
+        }
+        Toggle("Prefer HEVC", isOn: $stream.preferHEVC)
+        Toggle("Play remote audio", isOn: $stream.audio)
     }
 }
 

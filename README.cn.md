@@ -2,6 +2,8 @@
 
 开源远程桌面客户端，目标平台 macOS、iOS 与 iPadOS，协议核心由 Rust 共享。
 
+选择 Sunshine，填写主机和串流端口（默认 47989），在主机管理页确认 PIN 后即可启动或恢复应用。支持最多四只手柄，需要主机安装兼容的虚拟手柄驱动。
+
 ## 下载
 
 - **macOS**：[GitHub Releases](https://github.com/scrctl/scrctl-gui-apple/releases)。

@@ -11,6 +11,7 @@ public final class ConnectionStore {
     private static let logger = Logger(subsystem: "app.openscreens", category: "ConnectionStore")
 
     public private(set) var connections: [ConnectionProfile]
+    @ObservationIgnored var sunshineSecrets = SunshineSecrets.keychain
     @ObservationIgnored var hpSecrets = HPSecrets.keychain
     @ObservationIgnored var tunnelSecrets = TunnelSecrets.keychain
     private(set) var tunnels: [NamedTunnel] = []
@@ -158,6 +159,9 @@ public final class ConnectionStore {
             stored.section = .custom
         }
         if let index = connections.firstIndex(where: { $0.id == profile.id }) {
+            if SunshineAccount(connections[index]) != SunshineAccount(stored) {
+                try? forgetSunshineIdentity(for: connections[index])
+            }
             if hpAccount(connections[index]) != hpAccount(stored) {
                 forgetHPPassword(connections[index])
             }
@@ -175,6 +179,7 @@ public final class ConnectionStore {
     public func delete(id: UUID) {
         guard let profile = connections.first(where: { $0.id == id }) else { return }
         forgetHPPassword(profile)
+        try? forgetSunshineIdentity(for: profile)
         connections.removeAll { $0.id == id }
         previews.remove(id)
         if let account = ProxmoxAccount(profile) {
@@ -199,7 +204,7 @@ public final class ConnectionStore {
     }
 
     func rememberLogin(for profile: ConnectionProfile, username: String, password: String) -> Bool {
-        guard !profile.usesProxmox, !profile.usesMacHighPerformance else { return false }
+        guard profile.usesVNC || profile.protocolKind == .spice else { return false }
         let key = Self.endpointKey(host: profile.host, port: profile.connectionPort)
         var current: ConnectionProfile
         if let existing = connection(id: profile.id) {

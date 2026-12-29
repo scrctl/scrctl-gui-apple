@@ -100,6 +100,7 @@ extension ConnectionProfile {
     }
 
     public func validateTunnel(_ configuration: TunnelConfiguration?) throws {
+        if usesSunshine && (hasTunnel || configuration != nil) { throw TunnelFailure.unsupported }
         guard let configuration else {
             if tunnelID != nil { throw TunnelFailure.unavailable }
             return

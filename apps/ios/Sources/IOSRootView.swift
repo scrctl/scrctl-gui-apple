@@ -10,18 +10,22 @@ struct IOSRootView: View {
 
     @State private var selectingViewer = false
     @State private var viewer: SpiceFileRequest?
-    @State private var linkProfile: ConnectionProfile?
+    @State private var activeSession: IOSLibrarySession?
 
     var body: some View {
-        Group {
+        // Keep the presenter above the adaptive library. Rotating the device or
+        // resizing a split view must not tear down a negotiated stream.
+        ZStack {
             if horizontalSizeClass == .regular {
-                IPadLibraryView(selectingViewer: $selectingViewer)
+                IPadLibraryView(selectingViewer: $selectingViewer, activeSession: $activeSession)
             } else {
-                PhoneLibraryView(selectingViewer: $selectingViewer)
+                PhoneLibraryView(selectingViewer: $selectingViewer, activeSession: $activeSession)
             }
         }
-        .fullScreenCover(item: $linkProfile) { profile in
-            IOSSessionPresenter(profile: profile, store: store, settings: settings)
+        .fullScreenCover(item: $activeSession) { session in
+            IOSSessionPresenter(
+                profile: session.profile, store: store, settings: settings, asGuest: session.asGuest
+            )
         }
         .fullScreenCover(item: $viewer) { request in
             IOSSessionPresenter(profile: request.profile, store: store, settings: settings, viewer: request)
@@ -34,7 +38,7 @@ struct IOSRootView: View {
         if horizontalSizeClass == .regular {
             openWindow(id: IOSSessionScene.id, value: profile.id)
         } else {
-            linkProfile = profile
+            activeSession = IOSLibrarySession(profile: profile, asGuest: false)
         }
     }
 }
@@ -50,6 +54,12 @@ private func sessionModel(
     for profile: ConnectionProfile, store: ConnectionStore, settings: SettingsStore,
     asGuest: Bool = false, viewer: SpiceFileRequest? = nil
 ) -> SessionViewModel {
+    if profile.usesSunshine {
+        return SessionViewModel(
+            profile: profile, service: SunshineService(profile: profile, store: store),
+            connectionStore: store
+        )
+    }
     if profile.usesMacHighPerformance {
         let target = profile
         return SessionViewModel(

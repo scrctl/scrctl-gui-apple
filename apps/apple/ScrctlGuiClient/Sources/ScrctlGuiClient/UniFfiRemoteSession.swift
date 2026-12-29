@@ -196,6 +196,9 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
                         tunnel: TunnelConfiguration?) async throws {
         guard session == nil, connecting == nil, !finished else { return }
         try profile.validateTunnel(tunnel)
+        guard profile.usesSpice || profile.usesVNC else {
+            throw ScrctlGuiUI.RemoteSessionFailure(kind: .invalidInput, reason: "")
+        }
         dctFrameSource = nil
         hasDecoderBaseline = false
         observing = profile.controls.startInObserveMode

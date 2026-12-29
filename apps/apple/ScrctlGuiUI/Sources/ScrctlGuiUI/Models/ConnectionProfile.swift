@@ -163,12 +163,13 @@ public enum ConnectionQuality: String, Codable, CaseIterable, Identifiable, Send
 
 /// An engine runs a session. A connection source supplies its target.
 public enum SessionEngine: String, CaseIterable, Sendable {
-    case vnc, macHighPerformance, spice, xdb
+    case vnc, macHighPerformance, sunshine, spice, xdb
 
     func accepts(_ capabilities: Set<TunnelCapability>) -> Bool {
         switch self {
         case .vnc, .spice: capabilities.contains(.tcpStream)
         case .macHighPerformance: capabilities.isSuperset(of: [.tcpStream, .udpDatagrams])
+        case .sunshine: false // The GameStream transport owns its direct TCP and UDP sockets.
         case .xdb: false // A paired device is opened through the local XDB runtime.
         }
     }
@@ -176,12 +177,13 @@ public enum SessionEngine: String, CaseIterable, Sendable {
 
 /// Persist the source, including the distinction between PVE and direct SPICE.
 public enum DesktopProtocol: String, Codable, Sendable {
-    case vnc, macHighPerformance, spice, proxmox
+    case vnc, macHighPerformance, sunshine, spice, proxmox
 
     public var engine: SessionEngine {
         switch self {
         case .vnc: .vnc
         case .macHighPerformance: .macHighPerformance
+        case .sunshine: .sunshine
         case .spice, .proxmox: .spice
         }
     }
@@ -288,6 +290,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     public var macDisplaySize: MacDisplaySize?
     public var hpBandwidth: UInt16?
     public var hpFitWindow: Bool?
+    public var sunshineSettings: SunshineSettings?
 
     public var followsHPWindow: Bool {
         #if os(macOS)
@@ -336,7 +339,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         id: UUID = UUID(),
         name: String = "",
         host: String = "",
-        port: Int = 5900,
+        port: Int? = nil,
         protocolKind: DesktopProtocol? = nil,
         spiceTLSPort: Int? = nil,
         spiceCAPEM: String? = nil,
@@ -363,7 +366,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         self.id = id
         self.name = name
         self.host = host
-        self.port = port
+        self.port = port ?? (protocolKind == .sunshine ? SunshineEndpoint.defaultPort : 5900)
         self.protocolKind = protocolKind
         self.spiceTLSPort = spiceTLSPort
         self.spiceCAPEM = spiceCAPEM
@@ -400,6 +403,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
     public var engine: SessionEngine { (protocolKind ?? .vnc).engine }
     public var usesVNC: Bool { engine == .vnc }
     public var usesMacHighPerformance: Bool { engine == .macHighPerformance }
+    public var usesSunshine: Bool { engine == .sunshine }
 
     // Match the endpoint and account constraints of the LAN transport.
     public static func validMacHost(_ host: String) -> Bool {
@@ -459,6 +463,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
         !trimmedName.isEmpty
             && !trimmedHost.isEmpty
             && (1...65535).contains(connectionPort)
+            && (!usesSunshine || (!hasTunnel && sunshineEndpoint != nil && (1...150).contains(sunshineStream.bitrateMbps)))
             && (!usesMacHighPerformance || (!hasInlineTunnel && Self.validMacHost(trimmedHost)
                 && Self.validMacAccount(username.trimmingCharacters(in: .whitespacesAndNewlines))))
             && (usesSpice ? !hasInlineTunnel && spiceCAIsValid : sshIsValid)
@@ -494,6 +499,7 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
             return "PVE\(vm) · \(host):\(connectionPort)"
         }
         if usesMacHighPerformance { return String(localized: "Mac High Performance (Experimental)") + " · " + host }
+        if usesSunshine { return "Sunshine · " + (sunshineEndpoint?.address ?? trimmedHost) }
         if usesSpice { return "SPICE TLS · \(host):\(connectionPort)" }
         return port == 5900 ? host : "\(host):\(port)"
     }
@@ -543,6 +549,22 @@ public struct ConnectionProfile: Identifiable, Codable, Hashable, Sendable {
             copy.isDiscovered = false
         } else {
             copy.macDisplaySize = nil
+        }
+        if usesSunshine {
+            copy.host = sunshineEndpoint?.host ?? trimmedHost
+            copy.port = port
+            copy.username = ""
+            copy.authentication = .none
+            copy.spiceTLSPort = nil
+            copy.hpBandwidth = nil
+            copy.hpFitWindow = nil
+            copy.controls.hpSharedClipboard = nil
+            copy.controls.sharedClipboard = false
+            copy.controls.autoReconnect = false
+            copy.disconnectAction = nil
+            copy.isDiscovered = false
+        } else {
+            copy.sunshineSettings = nil
         }
         if !usesSpice { copy.controls.spiceSharedClipboard = nil }
         if var ssh = copy.ssh {

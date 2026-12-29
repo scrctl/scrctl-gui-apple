@@ -9,6 +9,8 @@ import UIKit.UIGestureRecognizerSubclass
 /// two-finger taps click the right button, three-finger taps the middle one,
 /// and a pinch magnifies.
 struct RemoteTouchSurface: UIViewRepresentable {
+    @Environment(\.scenePhase) private var scenePhase
+    var sunshineModel: SessionViewModel? = nil
     var onTap: (CGPoint) -> Void
     var onDrag: (CGPoint) -> Void
     var onDragEnd: () -> Void
@@ -32,17 +34,20 @@ struct RemoteTouchSurface: UIViewRepresentable {
     var onThreeFingerSwipe: (UISwipeGestureRecognizer.Direction) -> Void
 
     func makeUIView(context: Context) -> TouchGestureView {
-        let view = TouchGestureView()
+        let view = sunshineModel == nil ? TouchGestureView() : SunshineTouchGestureView()
         view.handlers = self
         return view
     }
 
     func updateUIView(_ uiView: TouchGestureView, context: Context) {
         uiView.handlers = self
+        if let sunshine = uiView as? SunshineTouchGestureView {
+            sunshine.updateFocus(active: scenePhase == .active)
+        }
     }
 }
 
-final class TouchGestureView: UIView, UIGestureRecognizerDelegate {
+class TouchGestureView: UIView, UIGestureRecognizerDelegate {
     var handlers: RemoteTouchSurface?
 
     // Reserve three-finger gestures on the remote canvas for remote input.

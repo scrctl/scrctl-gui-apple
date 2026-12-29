@@ -42,6 +42,7 @@ public enum DisconnectAction: String, Codable, Sendable {
 
 extension ConnectionProfile {
     var supportedDisconnectAction: DisconnectAction {
+        guard !usesSunshine else { return .none }
         let action = disconnectAction ?? .none
         return DisconnectAction.options(for: platform).contains(action) ? action : .none
     }

@@ -1,4 +1,5 @@
 import Foundation
+import struct ScrctlGuiCore.GsGamepad
 
 /// AppKit/UIKit deliver input synchronously. A single consumer preserves that
 /// order across async transport calls, including the release before Observe.
@@ -10,6 +11,10 @@ struct SessionInputQueue {
         case scroll(CGPoint, Int32, Int32)
         case modifier(RemoteModifiers, Bool)
         case key(RemoteKeyEvent)
+        case physicalKey(UInt16, Bool)
+        case sideButton(UInt8, Bool)
+        case gamepad(GsGamepad, SunshineGamepadLease)
+        case releaseDesktopInput
         case typing(RemoteTypingBatch)
         case observe(Bool)
     }
@@ -32,6 +37,13 @@ struct SessionInputQueue {
                 case .scroll(let point, let x, let y): await session.sendScroll(at: point, stepsX: x, stepsY: y)
                 case .modifier(let modifier, let down): await session.sendModifier(modifier, down: down)
                 case .key(let key): await session.sendKey(key)
+                case .physicalKey(let vk, let down):
+                    await (session as? any SunshineDesktopInput)?.sendPhysicalKey(vk, down: down)
+                case .sideButton(let button, let down):
+                    await (session as? any SunshineDesktopInput)?.sendSideButton(button, down: down)
+                case .gamepad(let state, let lease): await lease.deliver(state, to: session)
+                case .releaseDesktopInput:
+                    await (session as? any SunshineDesktopInput)?.releaseDesktopInput()
                 case .typing(let batch): await session.sendTyping(batch)
                 case .observe(let enabled): await session.setObserveMode(enabled)
                 }
