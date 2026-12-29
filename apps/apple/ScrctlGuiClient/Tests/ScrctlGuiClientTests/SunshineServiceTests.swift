@@ -132,6 +132,34 @@ final class SunshineServiceTests: XCTestCase {
         await session.disconnect()
     }
 
+    func testRestorationUsesFreshCatalogWithoutPairingOrSwitchingApps() async throws {
+        let identity = Data([3, 4, 5])
+        for scenario in ["matching", "other application", "other host", "new pairing"] {
+            let (folder, store, profile, host, session) = fixture()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            try store.saveSunshineIdentity(identity, replacing: nil, for: profile)
+            session.resumeTarget = SunshineResumeTarget(
+                appID: scenario == "other application" ? 19 : 42,
+                fingerprint: scenario == "other host" ? "other" : "1234",
+                identity: scenario == "new pairing" ? Data([9]) : identity
+            )
+            try await session.connect(profile: profile)
+            if scenario == "matching" {
+                // The fake stream records the config, then returns a controlled failure.
+                try await waitFor { if case .failed = session.browser.phase { true } else { false } }
+                let request = try XCTUnwrap(host.opening.withLock { $0 })
+                XCTAssertTrue(request.resume)
+                XCTAssertEqual(request.appId, 42)
+                XCTAssertTrue(request.viewOnly)
+            } else {
+                try await waitFor { if case .choose = session.browser.phase { true } else { false } }
+                XCTAssertNil(host.opening.withLock { $0 })
+            }
+            XCTAssertEqual(host.catalogs.withLock { $0.count }, 1)
+            await session.disconnect()
+        }
+    }
+
     func testInputNeedsBothHostRecoveryAndCurrentPictureInEitherOrder() {
         var gate = SunshinePictureGate()
         gate.pause(true, generation: 1)

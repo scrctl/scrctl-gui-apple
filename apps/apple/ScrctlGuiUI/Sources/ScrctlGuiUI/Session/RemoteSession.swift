@@ -478,6 +478,8 @@ public protocol RemoteSessionProtocol: Sendable {
     func requestCurtainMode(_ enabled: Bool) async
     func setQuality(_ quality: ConnectionQuality) async throws
     func setFrameUpdatePolicy(_ policy: FrameUpdatePolicy) async throws -> FrameUpdateMode
+    /// Temporarily stop requesting pictures without changing the saved update policy.
+    func setFrameUpdatesPaused(_ paused: Bool) async throws
     /// Requests a complete framebuffer update, including when the desktop is idle.
     func requestRefresh() async throws
     func setDesktopSize(width: UInt16, height: UInt16) async throws -> Bool
@@ -530,6 +532,9 @@ public extension RemoteSessionProtocol {
     /// Transports without wheel support ignore the request.
     func sendScroll(at point: CGPoint, stepsX: Int32, stepsY: Int32) async {}
     func requestCurtainMode(_ enabled: Bool) async {}
+    func setFrameUpdatesPaused(_ paused: Bool) async throws {
+        throw RemoteTransferError.unsupported
+    }
     func setFrameUpdatePolicy(_ policy: FrameUpdatePolicy) async throws -> FrameUpdateMode {
         throw RemoteSessionFailure(kind: .invalidInput, reason: "This session cannot change frame update mode.")
     }

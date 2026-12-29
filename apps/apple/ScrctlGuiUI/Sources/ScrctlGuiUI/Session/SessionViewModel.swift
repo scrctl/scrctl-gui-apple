@@ -98,6 +98,7 @@ public final class SessionViewModel {
     private(set) var sunshineBrowser: SunshineBrowser?
 
     func performSunshineAction(_ action: SunshineAction) {
+        guard !recoveryTiming.enabled || sceneIsActive else { return }
         (session as? any SunshineSession)?.perform(action)
     }
 
@@ -151,7 +152,7 @@ public final class SessionViewModel {
     private(set) var inputSuspended = false
     private(set) var inputGeneration: UInt64 = 0
     var acceptsInput: Bool {
-        state.isConnected && !isObserving && !inputSuspended && (!profile.usesSunshine || sceneIsActive)
+        state.isConnected && !isObserving && !inputSuspended && (!(profile.usesSunshine || recoveryTiming.enabled) || sceneIsActive)
     }
 
     private func suspendInput(_ suspended: Bool) {
@@ -311,6 +312,17 @@ public final class SessionViewModel {
     @ObservationIgnored private var lastHoverPixel: CGPoint?
     @ObservationIgnored private var sceneIsActive = true
     @ObservationIgnored private var backgroundedAt: Date?
+    @ObservationIgnored private var parkedStream: ParkedStream?
+    @ObservationIgnored private var closingStream: Task<Void, Never>?
+    @ObservationIgnored private var framePauseTask: Task<Void, Never>?
+    @ObservationIgnored private var vncPaused = false
+    @ObservationIgnored private var resumingVNC = false
+    @ObservationIgnored private var resumeFrameReceived = false
+    @ObservationIgnored private var waitingForResumeFrame = false
+    @ObservationIgnored private var deferredStart = false
+    @ObservationIgnored private var restoreSpiceAudio = false
+    @ObservationIgnored private var originalSavedTarget: ConnectionProfile?
+    @ObservationIgnored private var originalTunnelRevision: UUID?
     @ObservationIgnored var recoveryTiming = SessionRecoveryTiming.platform
     @ObservationIgnored private var recovery = SessionRecoveryPolicy()
     @ObservationIgnored private var recoveryWatchTask: Task<Void, Never>?
@@ -387,13 +399,16 @@ public final class SessionViewModel {
     // MARK: - Lifecycle
 
     public func start(store: ConnectionStore? = nil) {
-        guard !temporarySpiceFileUsed, credentialChallenge == nil, eventTask == nil, connectTask == nil else { return }
+        guard !temporarySpiceFileUsed, parkedStream == nil, !deferredStart,
+              credentialChallenge == nil, eventTask == nil, connectTask == nil else { return }
         if let store {
             self.store = store
             #if os(iOS)
             cursorMode = store.cursorMode(for: profile)
             #endif
         }
+        originalSavedTarget = self.store?.connection(id: profile.id)
+        originalTunnelRevision = self.store?.tunnels.first { $0.id == profile.tunnelID }?.revision
         previewRecorder.store = self.store
         recordedConnection = false
         isStopping = false
@@ -540,35 +555,160 @@ public final class SessionViewModel {
             cancelClipboardFetch()
             cancelKeyboardTyping()
         }
-        if phase == .background {
-            previewRecorder.flush()
-            #if os(iOS)
-            if profile.usesSunshine && !state.isTerminal {
-                state = .disconnected(reason: String(localized: "Disconnected"))
-                endTransport()
-                return
-            }
-            if profile.usesMacHighPerformance && !state.isTerminal {
-                disconnect()
-                return
-            }
-            #endif
-        }
+        if phase == .background { previewRecorder.flush() }
         guard recoveryTiming.enabled else { return }
-        if phase == .background { backgroundedAt = Date() }
         if !sceneIsActive {
             stopPathMonitoring()
             cancelRecovery()
+            reconnectTask?.cancel()
+            reconnectTask = nil
+            if phase == .background {
+                backgroundedAt = Date()
+                pauseBackgroundStream()
+            }
             return
         }
+        let background = backgroundedAt
+        backgroundedAt = nil
         startPathMonitoring()
-        if case .reconnecting = state, session == nil, reconnectTask == nil { scheduleReconnect() }
-        if let backgroundedAt {
-            self.backgroundedAt = nil
-            if Date().timeIntervalSince(backgroundedAt) >= Self.resumeReconnectDelay {
-                probeExistingTransport()
+        if parkedStream != nil || vncPaused || deferredStart || waitingForResumeFrame {
+            resumeForegroundStream()
+        } else if case .reconnecting = state, session == nil, reconnectTask == nil {
+            scheduleReconnect()
+        } else if let background, Date().timeIntervalSince(background) >= Self.resumeReconnectDelay {
+            probeExistingTransport()
+        }
+    }
+
+    // MARK: Mobile background streaming
+
+    private struct ParkedStream {
+        var sunshine: SunshineResumeTarget?
+        var localIME: Bool
+        var spiceAudio: Bool
+        var followsWindow: Bool
+        var selectedDisplay: Int?
+        var cursor: CGPoint
+    }
+
+    /// Inactive also covers Control Center, permission dialogs and Face ID.
+    /// Only a real background transition should tear down a live transport.
+    private func pauseBackgroundStream() {
+        guard backgroundedAt != nil, !isStopping, session != nil, !temporarySpiceFileUsed,
+              !state.isTerminal, !vncPaused else { return }
+        if profile.usesVNC && state.isConnected {
+            vncPaused = true
+            suspendInput(true)
+            connectionDeadlineTask?.cancel()
+            connectionDeadlineTask = nil
+            setFramePause(true)
+            return
+        }
+        // A pending invitation or PIN is a user interaction, not a stream.
+        guard selectedMacSession != .guest, !hasActiveTransfers else { return }
+        if let sunshine = session as? any SunshineSession, !state.isConnected, sunshine.resumeTarget == nil { return }
+        parkTransport()
+    }
+
+    /// Serialize pause and resume across rapid task switches. The completed
+    /// request always rechecks the latest scene before sending its opposite.
+    private func setFramePause(_ paused: Bool) {
+        guard framePauseTask == nil, let session else { return }
+        framePauseTask = Task { [weak self] in
+            do {
+                try Task.checkCancellation()
+                self?.resumingVNC = !paused
+                self?.resumeFrameReceived = false
+                try await session.setFrameUpdatesPaused(paused)
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                framePauseTask = nil
+                resumingVNC = false
+                vncPaused = false
+                // Never reinvite a guest or discard a transfer on a rejected pause.
+                if selectedMacSession == .guest || hasActiveTransfers {
+                    waitingForResumeFrame = false
+                    cancelRecovery()
+                    if paused { suspendInput(false) }
+                    if sceneIsActive { probeExistingTransport() }
+                } else {
+                    parkTransport()
+                }
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            framePauseTask = nil
+            resumingVNC = false
+            if paused != (backgroundedAt != nil) {
+                setFramePause(!paused)
+            } else if !paused {
+                vncPaused = false
+                // Core requests a complete picture when updates resume.
+                if resumeFrameReceived { acceptResumeFrame() }
             }
         }
+    }
+
+    private func parkTransport() {
+        guard let disconnected = inputQueue?.disconnected else { return }
+        let parked = ParkedStream(sunshine: (session as? any SunshineSession)?.resumeTarget,
+                                  localIME: hpLocalIME, spiceAudio: spiceAudioEnabled || restoreSpiceAudio,
+                                  followsWindow: followsWindowSize, selectedDisplay: selectedDisplayID ?? pendingDisplayRestore,
+                                  cursor: remoteCursor)
+        state = .reconnecting(attempt: 1)
+        endTransport()
+        if profile.usesMacHighPerformance { sessionPassword = nil }
+        parkedStream = parked
+        closingStream = Task { [weak self] in
+            for await _ in disconnected {}
+            guard !Task.isCancelled, let self else { return }
+            closingStream = nil
+            resumeForegroundStream()
+        }
+    }
+
+    /// Planned suspension is independent of the preference for retrying
+    /// network failures. Do not fetch credentials until the scene is unlocked.
+    private func resumeForegroundStream() {
+        guard sceneIsActive, !isStopping, pathAvailable != false else { return }
+        if vncPaused || waitingForResumeFrame {
+            waitingForResumeFrame = true
+            if vncPaused { setFramePause(false) }
+            // Include a stuck pause or resume write in the picture deadline.
+            probeExistingTransport(requestRefresh: false)
+            return
+        }
+        guard session == nil, closingStream == nil, deferredStart || parkedStream != nil else { return }
+        if let saved = originalSavedTarget {
+            guard let current = store?.connection(id: saved.id), saved.sameSessionTarget(as: current),
+                  originalTunnelRevision == store?.tunnels.first(where: { $0.id == saved.tunnelID })?.revision else {
+                handleTransportFailure(RemoteSessionFailure(kind: .invalidInput,
+                    reason: String(localized: "This connection has changed. Open it again.")), isReconnect: false)
+                return
+            }
+        }
+        if deferredStart {
+            deferredStart = false
+            beginSession(isReconnect: false)
+            return
+        }
+        guard let parked = parkedStream else { return }
+        parkedStream = nil
+        if let nativeService {
+            guard nativeService.canRemember, store?.hpTunnelRevision(profile.tunnelID) == nativeService.tunnelRevision,
+                  let password = store?.hpPassword(for: profile) else {
+                _ = challengeIfNeeded(.missingPassword)
+                return
+            }
+            sessionPassword = password
+        }
+        beginSession(isReconnect: true, restoring: parked)
+    }
+
+    private func acceptResumeFrame() {
+        waitingForResumeFrame = false
+        cancelRecovery()
+        suspendInput(false)
     }
 
     private func startPathMonitoring() {
@@ -608,6 +748,8 @@ public final class SessionViewModel {
             cancelRecovery()
             reconnectTask?.cancel()
             reconnectTask = nil
+        } else if parkedStream != nil || vncPaused || deferredStart || waitingForResumeFrame {
+            resumeForegroundStream()
         } else if case .reconnecting = state, session == nil, reconnectTask == nil {
             scheduleReconnect()
         } else if previous == false || (!isInitial && previous != nil) {
@@ -617,11 +759,11 @@ public final class SessionViewModel {
 
     private var canProbeTransport: Bool {
         profile.usesVNC && recoveryTiming.enabled && !isStopping && sceneIsActive && pathAvailable != false
-            && state.isConnected && receivedFrames > 0
+            && state.isConnected && (waitingForResumeFrame || (!vncPaused && receivedFrames > 0))
     }
 
     private func recoveryFrameArrived(sequence: UInt64?) {
-        guard profile.usesVNC, recoveryTiming.enabled else { return }
+        guard profile.usesVNC, recoveryTiming.enabled, !waitingForResumeFrame else { return }
         let now = recoveryTiming.now()
         if recoveryProbeTask != nil {
             // Cached geometry and cursor changes are not framebuffer answers.
@@ -653,18 +795,26 @@ public final class SessionViewModel {
         probeExistingTransport()
     }
 
-    private func probeExistingTransport() {
+    private func probeExistingTransport(requestRefresh: Bool = true) {
         guard canProbeTransport, recoveryProbeTask == nil, let session else { return }
         recoveryWatchTask?.cancel()
         recoveryWatchTask = nil
         recovery.disarm()
-        recoveryWriteTask = Task { try? await session.requestRefresh() }
+        if requestRefresh { recoveryWriteTask = Task { try? await session.requestRefresh() } }
         let timing = recoveryTiming
         recoveryProbeTask = Task { [weak self] in
             var delay = timing.deadline
             while true {
                 do { try await timing.sleep(delay) } catch { return }
                 guard !Task.isCancelled, let self, self.canProbeTransport else { return }
+                if self.waitingForResumeFrame, self.selectedMacSession != .guest {
+                    if self.hasActiveTransfers {
+                        delay = timing.deadline
+                        continue
+                    }
+                    self.parkTransport()
+                    return
+                }
                 if self.hasActiveTransfers, let progress = self.lastTransferProgressAt {
                     delay = progress + timing.deadline - timing.now()
                     if delay > 0 { continue }
@@ -704,8 +854,12 @@ public final class SessionViewModel {
         beginSession(isReconnect: false)
     }
 
-    private func beginSession(isReconnect: Bool) {
+    private func beginSession(isReconnect: Bool, restoring parked: ParkedStream? = nil) {
         guard !isStopping, !temporarySpiceFileUsed, session == nil else { return }
+        if recoveryTiming.enabled && !sceneIsActive {
+            deferredStart = true
+            return
+        }
         // An imported or restored native profile must never fall back to VNC.
         let session = service.makeSession()
         guard profile.usesMacHighPerformance == (nativeService != nil),
@@ -715,8 +869,11 @@ public final class SessionViewModel {
         }
         temporarySpiceFileUsed = service.usesTemporarySpiceFile
         self.session = session
+        if let sunshine = session as? any SunshineSession { sunshine.resumeTarget = parked?.sunshine }
         sunshineBrowser = (session as? any SunshineSession)?.browser
-        hpLocalIME = false
+        hpLocalIME = parked?.localIME ?? false
+        (session as? any HPTextTarget)?.localIME = hpLocalIME
+        restoreSpiceAudio = parked?.spiceAudio ?? false
         if let native = nativeCanvas {
             native.bind(renderer) { [weak self, weak native] observing, sharing in
                 guard let self, let native, self.nativeCanvas === native else { return }
@@ -727,7 +884,12 @@ public final class SessionViewModel {
         resetDisplaySelection()
         serverSize = nil
         let saved = store?.connection(id: profile.id) ?? profile
-        pendingDisplayRestore = saved.remembersSelectedDisplay ? saved.preferredDisplayID : nil
+        if let parked {
+            pendingDisplayRestore = parked.selectedDisplay
+            followsWindowSize = parked.followsWindow
+        } else {
+            pendingDisplayRestore = saved.remembersSelectedDisplay ? saved.preferredDisplayID : nil
+        }
         inputQueue?.events.finish()
         inputQueue = SessionInputQueue(session: session)
         // Reconnected transports can authenticate before the first replacement picture.
@@ -747,7 +909,7 @@ public final class SessionViewModel {
         remoteCursorShape = nil
         remoteCursorImage = nil
         #if os(iOS)
-        remoteCursor = CGPoint(x: 0.5, y: isCenteredTrackpad ? 0.5 : 0.55)
+        remoteCursor = parked?.cursor ?? CGPoint(x: 0.5, y: isCenteredTrackpad ? 0.5 : 0.55)
         #endif
         lastHoverPixel = nil
 
@@ -815,6 +977,17 @@ public final class SessionViewModel {
     private(set) var supportsCurtainMode = false
 
     private func endTransport() {
+        framePauseTask?.cancel()
+        framePauseTask = nil
+        vncPaused = false
+        resumingVNC = false
+        resumeFrameReceived = false
+        waitingForResumeFrame = false
+        closingStream?.cancel()
+        closingStream = nil
+        parkedStream = nil
+        deferredStart = false
+        restoreSpiceAudio = false
         if profile.usesSunshine { gamepads.suspend(self) }
         (session as? any SunshineSession)?.cancelSetup()
         pendingProxmoxPassword = nil
@@ -898,6 +1071,9 @@ public final class SessionViewModel {
                 } else if rememberLogin, let sessionPassword {
                     if store?.rememberLogin(for: profile, username: loginUsername, password: sessionPassword) != true {
                         showMessage(NSLocalizedString("The credentials could not be saved.", comment: "Credential storage failure"))
+                    } else if profile.usesVNC, let current = store?.connection(id: profile.id) {
+                        originalSavedTarget?.username = current.username
+                        originalSavedTarget?.authentication = current.authentication
                     }
                     rememberLogin = false
                 }
@@ -908,6 +1084,7 @@ public final class SessionViewModel {
                 if !recoveryTiming.enabled || receivedFrames > 0 { reconnectAttempts = 0 }
                 failureMessage = nil
                 reconcileDisplaySelection()
+                pauseBackgroundStream()
             }
             if case .disconnected(let reason, let kind) = newState {
                 if profile.usesMacHighPerformance { sessionPassword = nil }
@@ -930,9 +1107,14 @@ public final class SessionViewModel {
             guard profile.usesSpice else { return }
             supportsSpiceAudio = available
             spiceAudioEnabled = available && enabled
+            if restoreSpiceAudio && available {
+                restoreSpiceAudio = false
+                setSpiceAudio(true)
+            }
 
         case .spiceAgent(let clipboard, let resize, let upload):
             guard profile.usesSpice else { return }
+            defer { pauseBackgroundStream() }
             if supportsFileUpload != upload {
                 invalidateSpiceUpload()
                 supportsFileUpload = upload
@@ -1004,6 +1186,9 @@ public final class SessionViewModel {
             }
 
         case .frame(let frame):
+            // The event pump may deliver the only fresh static desktop frame
+            // before the asynchronous resume command returns.
+            guard !vncPaused || (resumingVNC && backgroundedAt == nil) else { return }
             if receivedFrames == 0 {
                 reconnectAttempts = 0
                 connectionDeadlineTask?.cancel()
@@ -1033,7 +1218,9 @@ public final class SessionViewModel {
             }
 
             guard renderer.frameRevision != revision else { return }
-            if nativeCanvas == nil { suspendInput(false) }
+            if resumingVNC { resumeFrameReceived = true }
+            else if waitingForResumeFrame { acceptResumeFrame() }
+            else if nativeCanvas == nil { suspendInput(false) }
             renderer.recordFrameUpdate(frame.presentationSequence)
             if viewport != frame.viewport {
                 viewport = frame.viewport
@@ -1113,6 +1300,7 @@ public final class SessionViewModel {
 
         case .transferFinished(let names, let destination):
             guard !profile.usesSpice else { return }
+            defer { pauseBackgroundStream() }
             activeUploads = max(0, activeUploads - 1)
             if activeUploads == 0 { clearUploadState() }
             sentFiles.insert(contentsOf: names.map {
@@ -1133,6 +1321,7 @@ public final class SessionViewModel {
             }
 
         case .downloadComplete(let items, let error):
+            defer { pauseBackgroundStream() }
             lastDownloadProgressBytes = 0
             activeDownloads = max(0, activeDownloads - 1)
             clearDownloadProgressIfIdle()
@@ -1221,6 +1410,10 @@ public final class SessionViewModel {
             return
         }
         if challengeIfNeeded(kind) { return }
+        if (vncPaused || waitingForResumeFrame) && selectedMacSession != .guest && !needsMacSessionChoice {
+            parkTransport()
+            return
+        }
         endTransport()
         if let reason, !reason.isEmpty {
             failureMessage = SessionFailureText.localized(kind, reason: reason)
@@ -1229,7 +1422,8 @@ public final class SessionViewModel {
     }
 
     private func scheduleReconnect() {
-        guard !profile.usesSunshine, !isStopping, !temporarySpiceFileUsed, session == nil, selectedMacSession != .guest,
+        guard parkedStream == nil, !profile.usesSunshine, !profile.usesMacHighPerformance,
+              !isStopping, !temporarySpiceFileUsed, session == nil, selectedMacSession != .guest,
               profile.controls.autoReconnect, reconnectAttempts < 3 else { return }
         let attempt = reconnectAttempts + 1
         state = .reconnecting(attempt: attempt)
@@ -2299,6 +2493,7 @@ public final class SessionViewModel {
                 accepted = false
             }
             guard let self, context == self.spiceUploadContext else { return }
+            defer { pauseBackgroundStream() }
             spiceUploadTask = nil
             activeUploads = 0
             clearUploadState()
@@ -2422,6 +2617,7 @@ public final class SessionViewModel {
         defer {
             promiseDownloads.remove(id)
             clearDownloadProgressIfIdle()
+            pauseBackgroundStream()
         }
         return try await session.download(remotePath: file.path, toDirectory: directory)
     }

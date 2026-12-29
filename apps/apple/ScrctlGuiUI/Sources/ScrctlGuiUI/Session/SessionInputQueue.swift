@@ -21,11 +21,15 @@ struct SessionInputQueue {
 
     let events: AsyncStream<Input>.Continuation
     private let closeGate: CloseGate
+    /// A foreground replacement must not race teardown of the prior stream.
+    let disconnected: AsyncStream<Void>
 
     init(session: any RemoteSessionProtocol) {
         let (stream, continuation) = AsyncStream.makeStream(of: Input.self)
         events = continuation
-        let closeGate = CloseGate(session: session)
+        let (disconnected, completion) = AsyncStream.makeStream(of: Void.self)
+        self.disconnected = disconnected
+        let closeGate = CloseGate(session: session, completion: completion)
         self.closeGate = closeGate
         Task {
             for await event in stream {
@@ -65,14 +69,18 @@ struct SessionInputQueue {
     private actor CloseGate {
         private var session: (any RemoteSessionProtocol)?
 
-        init(session: any RemoteSessionProtocol) {
+        private let completion: AsyncStream<Void>.Continuation
+
+        init(session: any RemoteSessionProtocol, completion: AsyncStream<Void>.Continuation) {
             self.session = session
+            self.completion = completion
         }
 
         func disconnect() async {
             guard let session else { return }
             self.session = nil
             await session.disconnect()
+            completion.finish()
         }
     }
 }

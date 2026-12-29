@@ -222,6 +222,151 @@ final class SessionRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testBackgroundPausesOriginalVNCAndResumesOnceAfterUnlock() async {
+        let service = RecoveryService()
+        let model = makeModel(service: service, clock: RecoveryTestClock())
+        defer { model.stop() }
+        model.start()
+        await drain()
+        let transport = service.sessions[0]
+        transport.frame(1)
+        await drain()
+        model.handleScenePhase(.inactive)
+        model.handleScenePhase(.background)
+        model.handleScenePhase(.background)
+        await drain()
+        let background = await transport.pauseCalls
+        XCTAssertEqual(background, [true])
+        XCTAssertTrue(model.inputSuspended)
+        model.handleScenePhase(.inactive)
+        transport.frame(2)
+        await drain()
+        XCTAssertTrue(model.inputSuspended)
+        XCTAssertEqual(model.receivedFrames, 1)
+        model.handleScenePhase(.active)
+        model.handleScenePhase(.active)
+        await drain()
+        let resumed = await transport.pauseCalls
+        let refreshes = await transport.refreshCount
+        XCTAssertEqual(resumed, [true, false])
+        XCTAssertEqual(refreshes, 0)
+        XCTAssertTrue(model.inputSuspended)
+        transport.frame(3)
+        await drain()
+        XCTAssertFalse(model.inputSuspended)
+        XCTAssertEqual(service.sessions.count, 1)
+    }
+
+    @MainActor
+    func testRejectedPauseReopensOnlyOnForegroundAndNeverReinvitesGuests() async {
+        for guest in [false, true] {
+            let service = RecoveryService()
+            let model = makeModel(service: service, clock: RecoveryTestClock(), choice: guest ? .guest : nil)
+            defer { model.stop() }
+            model.start()
+            await drain()
+            let transport = service.sessions[0]
+            await transport.rejectPause()
+            model.handleScenePhase(.background)
+            await drain()
+            XCTAssertEqual(service.sessions.count, 1)
+            let closed = await transport.disconnectCount
+            XCTAssertEqual(closed, guest ? 0 : 1)
+            model.handleScenePhase(.active)
+            await drain()
+            XCTAssertEqual(service.sessions.count, guest ? 1 : 2)
+        }
+    }
+
+    @MainActor
+    func testStaticFrameCanPrecedeResumeReplyWithoutUnlockingStaleInput() async {
+        let service = RecoveryService()
+        let clock = RecoveryTestClock()
+        let model = makeModel(service: service, clock: clock)
+        defer { model.stop() }
+        model.start()
+        await drain()
+        let transport = service.sessions[0]
+        transport.frame(1)
+        await transport.holdResumeReply()
+        await drain()
+        model.handleScenePhase(.background)
+        model.handleScenePhase(.active)
+        await drain()
+        transport.frame(2)
+        await drain()
+        XCTAssertEqual(model.receivedFrames, 2)
+        XCTAssertTrue(model.inputSuspended)
+        await transport.finishResume()
+        await drain()
+        XCTAssertFalse(model.inputSuspended)
+        await clock.advance(32)
+        XCTAssertTrue(model.state.isConnected)
+        XCTAssertEqual(service.sessions.count, 1)
+    }
+
+    @MainActor
+    func testVNCDownloadCanContinueDuringPauseEvenIfServerRejectsIt() async {
+        for reject in [false, true] {
+            let service = RecoveryService()
+            let model = makeModel(service: service, clock: RecoveryTestClock())
+            defer { model.stop() }
+            model.start()
+            await drain()
+            let transport = service.sessions[0]
+            if reject { await transport.rejectPause() }
+            model.download(remotePath: "/fixture.bin")
+            model.handleScenePhase(.background)
+            await drain()
+            let calls = await transport.pauseCalls
+            XCTAssertEqual(calls, [true])
+            let closed = await transport.disconnectCount
+            XCTAssertEqual(closed, 0)
+            XCTAssertTrue(model.hasActiveTransfers)
+            transport.downloadProgress(50)
+            await drain()
+            XCTAssertEqual(model.downloadFraction, 0.5)
+            transport.completeDownload()
+            await drain()
+            XCTAssertFalse(model.hasActiveTransfers)
+            XCTAssertEqual(service.sessions.count, 1)
+            model.handleScenePhase(.active)
+            await drain()
+            XCTAssertEqual(service.sessions.count, reject ? 2 : 1)
+        }
+    }
+
+    @MainActor
+    func testStuckResumeIsReplacedAndLateReplyCannotUnsuspendNextSession() async {
+        let service = RecoveryService()
+        let clock = RecoveryTestClock()
+        let model = makeModel(service: service, clock: clock)
+        defer { model.stop() }
+        model.start()
+        await drain()
+        let transport = service.sessions[0]
+        transport.frame(1)
+        await transport.holdResumeReply()
+        model.handleScenePhase(.background)
+        await drain()
+        model.handleScenePhase(.active)
+        await drain()
+        model.handleScenePhase(.inactive)
+        await clock.advance(40)
+        XCTAssertEqual(service.sessions.count, 1)
+        model.handleScenePhase(.active)
+        await drain()
+        await clock.advance(31)
+        XCTAssertEqual(service.sessions.count, 2)
+        await transport.finishResume()
+        await drain()
+        XCTAssertTrue(model.inputSuspended)
+        service.sessions.last?.frame(1)
+        await drain()
+        XCTAssertFalse(model.inputSuspended)
+    }
+
+    @MainActor
     private func makeModel(service: RecoveryService, clock: RecoveryTestClock,
                            choice: MacSessionChoice? = nil) -> SessionViewModel {
         var profile = ConnectionProfile(name: "Recovery fixture", host: "127.0.0.1")
@@ -309,6 +454,23 @@ private actor RecoveryTransport: RemoteSessionProtocol {
         stream.finish()
     }
 
+    private(set) var pauseCalls: [Bool] = []
+    private var reject = false
+    private var holdResume = false
+    private var reply: CheckedContinuation<Void, Never>?
+    func holdResumeReply() { holdResume = true }
+    func finishResume() {
+        holdResume = false
+        reply?.resume()
+        reply = nil
+    }
+    nonisolated func completeDownload() { stream.yield(.downloadComplete(items: [], error: nil)) }
+    func rejectPause() { reject = true }
+    func setFrameUpdatesPaused(_ paused: Bool) async throws {
+        pauseCalls.append(paused)
+        if reject { throw RemoteTransferError.unsupported }
+        if !paused && holdResume { await withCheckedContinuation { reply = $0 } }
+    }
     func requestRefresh() async throws { refreshCount += 1 }
     nonisolated func pause(_ suspended: Bool) { stream.yield(.inputSuspended(suspended)) }
     private(set) var actions: [PointerAction] = []

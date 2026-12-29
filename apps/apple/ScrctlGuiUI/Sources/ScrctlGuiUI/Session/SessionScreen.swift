@@ -62,6 +62,17 @@ public struct SessionScreen: View {
     @Environment(ConnectionStore.self) private var store
     @Environment(SettingsStore.self) private var settings
     @Environment(\.scenePhase) private var scenePhase
+    #if os(iOS)
+    @Environment(AppLock.self) private var appLock: AppLock?
+    #endif
+
+    private var sessionPhase: ScenePhase {
+        #if os(iOS)
+        // Face ID can keep a foreground scene covered after it becomes active.
+        if scenePhase == .active && appLock?.isLocked == true { return .inactive }
+        #endif
+        return scenePhase
+    }
     @Environment(\.displayScale) private var displayScale
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -168,14 +179,15 @@ public struct SessionScreen: View {
             isDropTargeted = targeted
         }
         #endif
-        .task(id: scenePhase == .active && model.shouldWatchClipboard) {
-            if scenePhase == .active { await model.watchLocalClipboard() }
+        .task(id: sessionPhase == .active && model.shouldWatchClipboard) {
+            if sessionPhase == .active { await model.watchLocalClipboard() }
         }
         .onAppear {
             if !appliedChromeDefault {
                 appliedChromeDefault = true
                 model.showsChrome = settings.settings.showToolbarOnLaunch
             }
+            model.handleScenePhase(sessionPhase)
             model.start(store: store)
         }
         #if os(macOS)
@@ -186,7 +198,7 @@ public struct SessionScreen: View {
         .onDisappear {
             model.stop()
         }
-        .onChange(of: scenePhase, initial: true) { _, phase in
+        .onChange(of: sessionPhase) { _, phase in
             model.handleScenePhase(phase)
         }
         .onChange(of: model.acceptsGamepads, initial: true) { _, _ in

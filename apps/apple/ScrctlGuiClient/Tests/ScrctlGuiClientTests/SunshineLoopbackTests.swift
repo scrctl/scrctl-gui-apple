@@ -59,6 +59,7 @@ final class SunshineLoopbackTests: XCTestCase {
         var fingerprint: String?
         for resume in [false, true] {
             let model = SessionViewModel(profile: profile, service: service, connectionStore: store)
+            model.recoveryTiming.enabled = true
             model.start()
             defer { model.stop() }
             if !resume {
@@ -81,18 +82,36 @@ final class SunshineLoopbackTests: XCTestCase {
             XCTAssertEqual(writes, 1)
             XCTAssertFalse(credential?.isEmpty ?? true)
             model.performSunshineAction(.open(id: app.id, resume: resume))
-            try await waitFor("first decoded frame", model: model) { model.state.isConnected }
-            XCTAssertEqual(model.frameSize, CGSize(width: 1280, height: 720))
-            var colors = Set<Background>()
-            try await waitFor("navy and green frames with a white center", model: model) {
-                if let image = model.renderer.snapshot(), let color = self.background(image) { colors.insert(color) }
-                return colors == [.navy, .green]
+            try await checkChart(model)
+            if resume {
+                // Reuse this scene and let its iOS lifecycle recover the running app.
+                // No PIN, refresh or application selection is supplied on the third stream.
+                let released = { [weak browser = model.sunshineBrowser] in browser == nil }
+                model.handleScenePhase(.background)
+                try await waitFor("background teardown", model: model, until: released)
+                model.handleScenePhase(.inactive)
+                XCTAssertFalse(model.state.isTerminal)
+                XCTAssertNil(model.sunshineBrowser)
+                model.handleScenePhase(.active)
+                try await checkChart(model)
+                XCTAssertTrue(model.isObserving)
+                XCTAssertEqual(writes, 1)
             }
 
             let tornDown = { [weak browser = model.sunshineBrowser] in browser == nil }
             model.disconnect()
             XCTAssertTrue(model.state.isTerminal)
             try await waitFor("session teardown", model: model, until: tornDown)
+        }
+    }
+
+    private func checkChart(_ model: SessionViewModel) async throws {
+        try await waitFor("first decoded frame", model: model) { model.state.isConnected }
+        XCTAssertEqual(model.frameSize, CGSize(width: 1280, height: 720))
+        var colors = Set<Background>()
+        try await waitFor("navy and green frames with a white center", model: model) {
+            if let image = model.renderer.snapshot(), let color = self.background(image) { colors.insert(color) }
+            return colors == [.navy, .green]
         }
     }
 

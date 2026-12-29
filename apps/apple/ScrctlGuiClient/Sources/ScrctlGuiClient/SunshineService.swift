@@ -36,6 +36,7 @@ public struct SunshineService: RemoteSessionService {
 @MainActor
 final class SunshineRemoteSession: SunshineSession, SunshineDesktopInput {
     let browser = SunshineBrowser()
+    var resumeTarget: SunshineResumeTarget?
     private let service: SunshineService
     private let output: AsyncStream<RemoteSessionEvent>.Continuation
     nonisolated let events: AsyncStream<RemoteSessionEvent>
@@ -102,30 +103,13 @@ final class SunshineRemoteSession: SunshineSession, SunshineDesktopInput {
                     guard let identity, identity == listedIdentity else {
                         throw RemoteSessionFailure(kind: .unknown, reason: String(localized: "This connection has changed. Open it again."))
                     }
-                    let stream = service.profile.sunshineStream
-                    let config = GsConfig(
-                        address: endpoint.address, identity: identity, appId: id, resume: resume,
-                        width: stream.width, height: stream.height, fps: stream.fps,
-                        bitrateKbps: stream.bitrateKbps, preferHevc: stream.preferHEVC && selected.hevc,
-                        audio: stream.audio, viewOnly: observing
-                    )
-                    listedIdentity = nil
-                    let opened = try await onWorker { [service] in try service.open(config) }
-                    guard !closed, !Task.isCancelled else {
-                        opened.disconnect()
-                        return
-                    }
-                    do {
-                        try validate(identity)
-                    } catch {
-                        opened.disconnect()
-                        throw error
-                    }
-                    receive(opened)
+                    try await openStream(appID: id, resume: resume, catalog: selected,
+                                         endpoint: endpoint, identity: identity)
                     return
                 }
                 listedIdentity = nil
                 if case .refresh = action, identity == nil {
+                    resumeTarget = nil
                     browser.phase = .unpaired
                     return
                 }
@@ -149,17 +133,51 @@ final class SunshineRemoteSession: SunshineSession, SunshineDesktopInput {
                 }
                 let result = try await onWorker { try remote.catalog(identity: credential) }
                 try validate(credential)
-                listedIdentity = credential
-                browser.phase = .choose(SunshineCatalog(
+                let catalog = SunshineCatalog(
                     name: result.name, fingerprint: result.fingerprint, currentGame: result.currentGame,
                     hevc: result.hevc, apps: result.apps.map { .init(id: $0.id, title: $0.title) }
-                ))
+                )
+                if case .refresh = action, let target = resumeTarget, target.matches(catalog, identity: credential) {
+                    browser.phase = .opening
+                    try await openStream(appID: target.appID, resume: true, catalog: catalog,
+                                         endpoint: endpoint, identity: credential)
+                } else {
+                    resumeTarget = nil
+                    listedIdentity = credential
+                    browser.phase = .choose(catalog)
+                }
             } catch {
                 guard !closed, !Task.isCancelled else { return }
                 listedIdentity = nil
+                resumeTarget = nil
                 browser.phase = .failed(message: SunshineFailure.describe(error), paired: paired)
             }
         }
+    }
+
+    private func openStream(appID: UInt32, resume: Bool, catalog: SunshineCatalog,
+                            endpoint: SunshineEndpoint, identity: Data) async throws {
+        let stream = service.profile.sunshineStream
+        let config = GsConfig(
+            address: endpoint.address, identity: identity, appId: appID, resume: resume,
+            width: stream.width, height: stream.height, fps: stream.fps,
+            bitrateKbps: stream.bitrateKbps, preferHevc: stream.preferHEVC && catalog.hevc,
+            audio: stream.audio, viewOnly: observing
+        )
+        listedIdentity = nil
+        resumeTarget = SunshineResumeTarget(appID: appID, fingerprint: catalog.fingerprint, identity: identity)
+        let opened = try await onWorker { [service] in try service.open(config) }
+        guard !closed, !Task.isCancelled else {
+            opened.disconnect()
+            return
+        }
+        do {
+            try validate(identity)
+        } catch {
+            opened.disconnect()
+            throw error
+        }
+        receive(opened)
     }
 
     private func validate(_ identity: Data?) throws {
@@ -278,7 +296,13 @@ final class SunshineRemoteSession: SunshineSession, SunshineDesktopInput {
         if active == nil { finish() }
     }
 
-    func disconnect() async { finish() }
+    func disconnect() async {
+        let opening = resumeTarget == nil ? nil : operation
+        finish()
+        // A synchronous launch may return a handle after cancellation. Let its
+        // worker close that handle before a foreground /resume can start.
+        await opening?.value
+    }
 
     private var inputTarget: GsSession? {
         !closed && ready && gate.canControl && !observing ? active : nil

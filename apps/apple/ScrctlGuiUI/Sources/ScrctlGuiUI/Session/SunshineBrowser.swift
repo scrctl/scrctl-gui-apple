@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 import struct ScrctlGuiCore.GsGamepad
@@ -64,8 +65,28 @@ public final class SunshineBrowser {
     public init() {}
 }
 
+/// A transient bookmark for a running application. No client credential or PIN
+/// is copied into view state. A different pairing can never silently resume it.
+public struct SunshineResumeTarget: Sendable, Equatable {
+    public let appID: UInt32
+    private let fingerprint: String
+    private let identityDigest: SHA256.Digest
+
+    public init(appID: UInt32, fingerprint: String, identity: Data) {
+        self.appID = appID
+        self.fingerprint = fingerprint
+        identityDigest = SHA256.hash(data: identity)
+    }
+
+    public func matches(_ catalog: SunshineCatalog, identity: Data) -> Bool {
+        appID != 0 && catalog.currentGame == appID && !fingerprint.isEmpty &&
+            catalog.fingerprint == fingerprint && identityDigest == SHA256.hash(data: identity)
+    }
+}
+
 @MainActor
 public protocol SunshineSession: NativeCanvasSession {
+    var resumeTarget: SunshineResumeTarget? { get set }
     var browser: SunshineBrowser { get }
     func perform(_ action: SunshineAction)
     func cancelSetup()
@@ -73,5 +94,9 @@ public protocol SunshineSession: NativeCanvasSession {
 }
 
 public extension SunshineSession {
+    var resumeTarget: SunshineResumeTarget? {
+        get { nil }
+        set {}
+    }
     func cancelSetup() {}
 }
