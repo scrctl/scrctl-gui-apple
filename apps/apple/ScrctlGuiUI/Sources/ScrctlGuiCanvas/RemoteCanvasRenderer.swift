@@ -234,6 +234,9 @@ public final class RemoteCanvasRenderer {
     private var onPresentation: (@MainActor @Sendable () -> Void)?
 
     private var presentationRetry: Task<Void, Never>?
+    #if os(macOS)
+    private var discardedDrawable = false
+    #endif
 
     public func afterNextPresentation(
         _ callback: (@MainActor @Sendable () -> Void)?,
@@ -242,6 +245,9 @@ public final class RemoteCanvasRenderer {
         presentationRetry?.cancel()
         presentationRetry = nil
         presentationID = callback == nil ? nil : UUID()
+        #if os(macOS)
+        discardedDrawable = false
+        #endif
         onPresentation = callback
         guard let id = presentationID else { return }
         // The upload may already have drawn. A static desktop won't send
@@ -256,8 +262,13 @@ public final class RemoteCanvasRenderer {
                 guard let view = hostView, let window = view.window,
                       window.isVisible, window.occlusionState.contains(.visible),
                       !view.isHiddenOrHasHiddenAncestor, !view.visibleRect.isEmpty else { continue }
-                // Occlusion can suppress drawable callbacks. Never resume input
-                // on elapsed time or command submission alone.
+                // A sliver of title bar makes AppKit report a visible window
+                // even if every canvas drawable is discarded. The GPU is
+                // progressing, but the user still hasn't seen a frame.
+                if discardedDrawable {
+                    discardedDrawable = false
+                    visibleAttempts = 0
+                }
                 if visibleAttempts >= 50 {
                     afterNextPresentation(nil)
                     onTimeout?()
@@ -664,9 +675,15 @@ public final class RemoteCanvasRenderer {
         }
         if !asMirror, let id = presentationID {
             drawable.addPresentedHandler { [weak self] shown in
-                guard shown.presentedTime > 0 else { return }
+                let displayed = shown.presentedTime > 0
                 Task { @MainActor in
                     guard let self, self.presentationID == id else { return }
+                    guard displayed else {
+                        #if os(macOS)
+                        self.discardedDrawable = true
+                        #endif
+                        return
+                    }
                     let callback = self.onPresentation
                     self.afterNextPresentation(nil)
                     callback?()

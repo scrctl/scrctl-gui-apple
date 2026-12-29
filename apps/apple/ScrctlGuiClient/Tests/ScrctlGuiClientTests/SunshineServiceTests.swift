@@ -160,6 +160,23 @@ final class SunshineServiceTests: XCTestCase {
         }
     }
 
+    func testCoveredPictureMeetsStreamDeadlineWithoutReleasingInput() {
+        var gate = SunshinePictureGate()
+        gate.pause(false, generation: 1)
+        XCTAssertFalse(gate.hasCurrentPicture(awaitingPresentation: nil))
+        XCTAssertTrue(gate.hasCurrentPicture(awaitingPresentation: 1))
+        XCTAssertFalse(gate.canControl)
+        gate.pause(true, generation: 2)
+        XCTAssertFalse(gate.hasCurrentPicture(awaitingPresentation: 2))
+        gate.pause(false, generation: 2)
+        XCTAssertFalse(gate.hasCurrentPicture(awaitingPresentation: 1))
+        XCTAssertTrue(gate.hasCurrentPicture(awaitingPresentation: 2))
+        gate.present(generation: 1)
+        XCTAssertFalse(gate.canControl)
+        gate.present(generation: 2)
+        XCTAssertTrue(gate.canControl)
+    }
+
     func testInputNeedsBothHostRecoveryAndCurrentPictureInEitherOrder() {
         var gate = SunshinePictureGate()
         gate.pause(true, generation: 1)

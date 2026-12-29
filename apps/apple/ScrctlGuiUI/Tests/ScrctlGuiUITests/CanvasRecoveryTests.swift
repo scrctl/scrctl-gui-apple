@@ -49,6 +49,29 @@ final class CanvasRecoveryTests: XCTestCase {
         window.orderFrontRegardless()
         for _ in 0..<60 where count == 2 { pump(); try await Task.sleep(for: .milliseconds(25)) }
         XCTAssertEqual(count, 3)
+        // Leave only 5 points of the title bar visible for longer than the
+        // 5-second watchdog. AppKit and Metal can disagree about visibility.
+        let frame = window.frame
+        let cover = NSWindow(contentRect: NSRect(x: frame.minX - 10, y: frame.minY - 10,
+                                                 width: frame.width + 20, height: frame.height + 5),
+                             styleMask: .borderless, backing: .buffered, defer: false)
+        cover.level = NSWindow.Level(rawValue: window.level.rawValue + 1)
+        cover.isOpaque = true
+        cover.hasShadow = false
+        cover.backgroundColor = .darkGray
+        cover.orderFrontRegardless()
+        defer { cover.orderOut(nil) }
+        for _ in 0..<15 { pump(); try await Task.sleep(for: .milliseconds(20)) }
+        var presentations = 0
+        var expired = false
+        renderer.afterNextPresentation({ presentations += 1 }, onTimeout: { expired = true })
+        for _ in 0..<240 { pump(); try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertFalse(expired)
+        cover.orderOut(nil)
+        for _ in 0..<60 where presentations == 0 { pump(); try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(presentations, 1)
+        XCTAssertFalse(expired)
+
         renderer.afterNextPresentation { count += 100 }
         renderer.reset()
         try await Task.sleep(for: .milliseconds(150))

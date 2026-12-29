@@ -21,6 +21,12 @@ struct SunshinePictureGate {
 
     var canControl: Bool { !paused && displayed == generation }
 
+    // A decoded frame can be waiting for an occluded Mac window. It satisfies
+    // the stream deadline, but only a real presentation can enable input.
+    func hasCurrentPicture(awaitingPresentation pending: UInt64?) -> Bool {
+        canControl || (!paused && pending == generation)
+    }
+
     func needsPresentation(_ generation: UInt64) -> Bool { displayed != generation }
 
     mutating func pause(_ value: Bool, generation: UInt64) {

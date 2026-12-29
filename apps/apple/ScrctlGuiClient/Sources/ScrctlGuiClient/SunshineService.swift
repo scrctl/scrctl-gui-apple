@@ -208,6 +208,10 @@ final class SunshineRemoteSession: SunshineSession, SunshineDesktopInput {
             case .paused(let paused, let generation):
                 gate.pause(paused, generation: generation)
                 if paused {
+                    if let pending = awaitingPresentation, pending < generation {
+                        awaitingPresentation = nil
+                        renderer?.afterNextPresentation(nil)
+                    }
                     releaseGamepads(opened)
                     input.release(session: opened)
                     output.yield(.inputSuspended(true))
@@ -268,6 +272,11 @@ final class SunshineRemoteSession: SunshineSession, SunshineDesktopInput {
         deadline = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
             guard let self, !gate.canControl else { return }
+            #if os(macOS)
+            // Once the current picture has reached Metal, the canvas owns
+            // presentation retries, including while its window is covered.
+            if gate.hasCurrentPicture(awaitingPresentation: awaitingPresentation) { return }
+            #endif
             finish(String(localized: "Sunshine did not send a usable picture. Check the host’s video settings."))
         }
     }
@@ -275,6 +284,10 @@ final class SunshineRemoteSession: SunshineSession, SunshineDesktopInput {
     private func finish(_ reason: String? = nil) {
         guard !closed else { return }
         closed = true
+        if awaitingPresentation != nil {
+            awaitingPresentation = nil
+            renderer?.afterNextPresentation(nil)
+        }
         deadline?.cancel()
         operation?.cancel()
         host?.cancel()
