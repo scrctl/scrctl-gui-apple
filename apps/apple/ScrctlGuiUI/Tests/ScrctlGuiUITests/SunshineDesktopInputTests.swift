@@ -162,6 +162,49 @@ final class SunshineDesktopInputTests: XCTestCase {
         router.blur(surface)
     }
 
+    func testBlurNeutralizesHeldPadAndTracksUnplugWithoutBackgroundAttach() async throws {
+        let controller = GCController.withExtendedGamepad()
+        let pad = try XCTUnwrap(controller.extendedGamepad)
+        let center = NotificationCenter()
+        let router = SunshineGamepadRouter(controllers: { [controller] }, notifications: center)
+        let (model, service) = await connected()
+        defer { model.stop() }
+        model.gamepads = router
+        let surface = TestGamepadSurface(model)
+        let neutral = SunshineGamepad.neutral(0, connected: true)
+        var held = neutral
+        held.leftTrigger = 255
+        router.focus(surface)
+        await waitFor { service.recorded == [.gamepad(neutral)] }
+        func trigger(_ value: Float) {
+            pad.leftTrigger.setValue(value)
+            pad.valueChangedHandler?(pad, pad.leftTrigger)
+        }
+        trigger(1)
+        await waitFor { service.recorded.last == .gamepad(held) }
+        router.blur(surface)
+        model.handleScenePhase(.inactive)
+        await waitFor { service.recorded.last == .gamepad(neutral) }
+        XCTAssertNil(pad.valueChangedHandler)
+        model.handleScenePhase(.active)
+        router.focus(surface)
+        trigger(1)
+        trigger(0)
+        trigger(1)
+        await waitFor { service.recorded.last == .gamepad(held) }
+        let reports = service.recorded.filter { if case .gamepad = $0 { true } else { false } }
+        XCTAssertEqual(reports, [.gamepad(neutral), .gamepad(held), .gamepad(neutral), .gamepad(held)])
+        router.blur(surface)
+        center.post(name: .GCControllerDidDisconnect, object: controller)
+        center.post(name: .GCControllerDidConnect, object: controller)
+        let unplug = SunshineDesktopRecorder.Event.gamepad(SunshineGamepad.neutral(0, connected: false))
+        await waitFor { service.recorded.last == unplug }
+        XCTAssertNil(pad.valueChangedHandler)
+        router.focus(surface)
+        await waitFor { service.recorded.last == .gamepad(neutral) }
+        XCTAssertEqual(Array(service.recorded.suffix(3)), [.gamepad(neutral), unplug, .gamepad(neutral)])
+    }
+
     func testGamepadPauseFocusAndSceneLossInvalidateQueuedEvents() async throws {
         let controller = GCController.withExtendedGamepad()
         let pad = try XCTUnwrap(controller.extendedGamepad)
@@ -178,8 +221,8 @@ final class SunshineDesktopInputTests: XCTestCase {
         pad.valueChangedHandler?(pad, pad.buttonA)
         surface.hasGamepadFocus = false
         router.blur(surface)
-        await waitFor { service.recorded.last == down }
-        XCTAssertEqual(service.recorded, [up, down])
+        await waitFor { service.recorded.count >= 2 }
+        XCTAssertEqual(service.recorded, [up, up])
         XCTAssertNil(pad.valueChangedHandler)
         surface.hasGamepadFocus = true
         router.focus(surface)
@@ -193,7 +236,7 @@ final class SunshineDesktopInputTests: XCTestCase {
         model.handleScenePhase(.active)
         await waitFor { service.recorded.filter { $0 == up }.count == 4 }
         let history = service.recorded.filter { if case .gamepad = $0 { true } else { false } }
-        XCTAssertEqual(history, [up, down, up, down, up, down, up])
+        XCTAssertEqual(history, [up, up, down, up, up])
     }
 
     func testObserveGatesHardwareAndReleasesBeforeModeChange() async {

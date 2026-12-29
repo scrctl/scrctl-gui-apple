@@ -51,7 +51,7 @@ final class SunshineGamepadRouter: NSObject {
             return
         }
         if surface !== candidate {
-            stop()
+            if model !== candidate.gamepadModel { stop() }
             surface = candidate
         }
         if let model = candidate.gamepadModel { update(model) }
@@ -59,7 +59,7 @@ final class SunshineGamepadRouter: NSObject {
 
     func blur(_ candidate: any SunshineGamepadSurface) {
         guard surface === candidate else { return }
-        stop()
+        pause()
         surface = nil
     }
 
@@ -68,12 +68,24 @@ final class SunshineGamepadRouter: NSObject {
     }
 
     func update(_ candidate: SessionViewModel) {
-        guard let surface, surface.gamepadModel === candidate else { return }
-        guard surface.hasGamepadFocus, candidate.acceptsGamepads, candidate.inputQueue != nil else {
-            stop()
+        if model === candidate {
+            guard candidate.state.isConnected, !candidate.isObserving, !candidate.inputSuspended,
+                  candidate.inputQueue != nil else {
+                stop()
+                return
+            }
+            guard surface?.hasGamepadFocus == true, candidate.acceptsGamepads else {
+                pause()
+                return
+            }
+            if lease?.active == false {
+                lease = SunshineGamepadLease()
+                enumerate()
+            }
             return
         }
-        guard model !== candidate || lease == nil else { return }
+        guard let surface, surface.gamepadModel === candidate, surface.hasGamepadFocus,
+              candidate.acceptsGamepads, candidate.inputQueue != nil else { return }
         stop()
         model = candidate
         lease = SunshineGamepadLease()
@@ -83,12 +95,24 @@ final class SunshineGamepadRouter: NSObject {
         enumerate()
     }
 
-    private func stop() {
-        guard let lease else { return }
-        lease.active = false
-        notifications.removeObserver(self)
+    // Keep the host slots alive. Only the neutral reports may outlive this focus period.
+    private func pause() {
+        guard let lease, lease.active else { return }
+        clearHandlers()
+        let release = SunshineGamepadLease()
+        for state in slots.reset() { model?.inputQueue?.events.yield(.gamepad(state, release)) }
+    }
+
+    private func clearHandlers() {
+        lease?.active = false
         for profile in profiles.values { profile.pad.valueChangedHandler = nil }
         profiles.removeAll()
+    }
+
+    private func stop() {
+        guard let lease else { return }
+        clearHandlers()
+        notifications.removeObserver(self)
         for state in slots.disconnect() { model?.inputQueue?.events.yield(.gamepad(state, lease)) }
         self.lease = nil
         model = nil
@@ -101,8 +125,14 @@ final class SunshineGamepadRouter: NSObject {
     }
 
     private func enumerate(removing removed: ObjectIdentifier? = nil) {
-        guard let lease, let model, model.acceptsGamepads, surface?.hasGamepadFocus == true else {
-            stop()
+        guard let lease, let model else { return }
+        guard lease.active, model.acceptsGamepads, surface?.hasGamepadFocus == true else {
+            pause()
+            // Hardware removal still matters in the background. Defer new pads until focus.
+            if let removed {
+                let kept = slots.devices.compactMap { $0 }.filter { $0 != removed }
+                for state in slots.reconcile(kept) { model.inputQueue?.events.yield(.gamepad(state, lease)) }
+            }
             return
         }
         let available = controllers().filter { $0.extendedGamepad != nil }
@@ -139,8 +169,9 @@ final class SunshineGamepadRouter: NSObject {
     }
 
     private func receive(_ sample: GsGamepad, from id: ObjectIdentifier) {
-        guard let lease, let model, model.acceptsGamepads, surface?.hasGamepadFocus == true else {
-            stop()
+        guard let lease, let model else { return }
+        guard lease.active, model.acceptsGamepads, surface?.hasGamepadFocus == true else {
+            pause()
             return
         }
         if let state = slots.change(sample, from: id) { model.inputQueue?.events.yield(.gamepad(state, lease)) }

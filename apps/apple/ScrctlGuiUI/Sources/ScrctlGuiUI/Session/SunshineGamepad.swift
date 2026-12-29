@@ -59,8 +59,12 @@ struct SunshineGamepadSlots<ID: Hashable> {
     mutating func disconnect() -> [GsGamepad] {
         guard connected else { return [] }
         connected = false
+        return reset()
+    }
+
+    mutating func reset() -> [GsGamepad] {
         previous = Array(repeating: nil, count: devices.count)
-        return devices.indices.compactMap { devices[$0] == nil ? nil : SunshineGamepad.neutral(UInt8($0), connected: false) }
+        return devices.indices.compactMap { devices[$0] == nil ? nil : SunshineGamepad.neutral(UInt8($0), connected: connected) }
     }
 
     mutating func reconcile(_ available: [ID]) -> [GsGamepad] {
