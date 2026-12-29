@@ -812,6 +812,16 @@ public actor UniFfiRemoteSession: ScrctlGuiUI.RemoteSessionProtocol {
         }
     }
 
+    public func setFrameUpdatesPaused(_ paused: Bool) async throws {
+        guard !isSpice else { throw RemoteTransferError.unsupported }
+        guard let session, !finished else { throw RemoteTransferError.notConnected }
+        // Core serializes viewport changes with the pause. Do not chain this
+        // call into subscriptionWrite: the event reader may itself need to
+        // update the viewport while Core is draining outstanding frames.
+        try await session.setFrameUpdatesPaused(paused: paused)
+        guard self.session === session, !finished else { throw RemoteTransferError.notConnected }
+    }
+
     public func requestRefresh() async throws {
         guard !isSpice else { throw RemoteTransferError.unsupported }
         guard let session, !finished else { throw CancellationError() }

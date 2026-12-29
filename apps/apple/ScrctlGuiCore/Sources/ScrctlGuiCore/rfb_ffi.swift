@@ -1944,6 +1944,12 @@ public protocol RemoteSessionProtocol: AnyObject, Sendable {
     func setFrameDiagnosticsEnabled(enabled: Bool)
 
     /**
+     * Suspend VNC pixel requests without closing the transport. Keep polling events.
+     * Resuming requests a complete refresh of the latest viewport.
+     */
+    func setFrameUpdatesPaused(paused: Bool) async throws
+
+    /**
      * Selects manual delivery without reconnecting.
      */
     func setOnDemandUpdates(enabled: Bool) async throws
@@ -2587,6 +2593,26 @@ open func setFrameDiagnosticsEnabled(enabled: Bool)  {try! rustCall() {
         FfiConverterBool.lower(enabled),uniffiCallStatus
     )
 }
+}
+
+    /**
+     * Suspend VNC pixel requests without closing the transport. Keep polling events.
+     * Resuming requests a complete refresh of the latest viewport.
+     */
+open func setFrameUpdatesPaused(paused: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_rfb_ffi_fn_method_remotesession_set_frame_updates_paused(
+                        self.uniffiCloneHandle(),FfiConverterBool.lower(paused)
+                )
+            },
+            pollFunc: ffi_rfb_ffi_rust_future_poll_void,
+            completeFunc: ffi_rfb_ffi_rust_future_complete_void,
+            freeFunc: ffi_rfb_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeSessionFailure_lift
+        )
 }
 
     /**
@@ -6518,6 +6544,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_set_frame_diagnostics_enabled() != 51971) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rfb_ffi_checksum_method_remotesession_set_frame_updates_paused() != 46552) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rfb_ffi_checksum_method_remotesession_set_on_demand_updates() != 22380) {
