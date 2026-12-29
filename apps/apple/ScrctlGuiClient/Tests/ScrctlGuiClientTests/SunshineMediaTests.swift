@@ -5,6 +5,44 @@ import XCTest
 @testable import ScrctlGuiClient
 
 final class SunshineMediaTests: XCTestCase {
+    func testSunshinePrimesBeforePlaybackAndAgainOnlyAfterDraining() {
+        var budget = SpicePlayback.Budget(mode: .sunshine)
+        for _ in 0..<15 {
+            XCTAssertTrue(budget.reserve(240, rate: 48_000))
+            XCTAssertFalse(budget.ready)
+        }
+        XCTAssertTrue(budget.reserve(240, rate: 48_000))
+        XCTAssertTrue(budget.ready)
+        for _ in 0..<15 { budget.release(240) }
+        XCTAssertTrue(budget.ready)
+        XCTAssertTrue(budget.reserve(240, rate: 48_000))
+        XCTAssertTrue(budget.ready)
+        budget.release(240)
+        budget.release(240)
+        XCTAssertFalse(budget.ready)
+        XCTAssertTrue(budget.reserve(240, rate: 48_000))
+        XCTAssertFalse(budget.ready)
+    }
+
+    func testSunshineUsesFrameDurationAndKeepsBurstHeadroom() {
+        var budget = SpicePlayback.Budget(mode: .sunshine)
+        XCTAssertTrue(budget.reserve(3_840, rate: 48_000))
+        XCTAssertTrue(budget.ready)
+        for _ in 0..<20 { XCTAssertTrue(budget.reserve(240, rate: 48_000)) }
+        XCTAssertFalse(budget.reserve(4_800, rate: 48_000))
+        XCTAssertEqual(budget.frames, 8_640)
+    }
+
+    func testShortBlocksCannotDeadlockAndSpiceStillStartsImmediately() {
+        var budget = SpicePlayback.Budget(mode: .sunshine)
+        for _ in 0..<32 { XCTAssertTrue(budget.reserve(1, rate: 48_000)) }
+        XCTAssertTrue(budget.ready)
+        XCTAssertFalse(budget.reserve(1, rate: 48_000))
+        var spice = SpicePlayback.Budget()
+        XCTAssertTrue(spice.reserve(1, rate: 48_000))
+        XCTAssertTrue(spice.ready)
+    }
+
     // Two synthetic red 160x96 frames, libx264 / libx265 ultrafast zerolatency
     // with AUD and repeat-headers. Removed encoder strings (SEI) for brevity.
     private static let avc = (

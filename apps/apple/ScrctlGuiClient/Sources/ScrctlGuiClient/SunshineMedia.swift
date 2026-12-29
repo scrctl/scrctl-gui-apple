@@ -15,14 +15,15 @@ final class SunshineMedia: Sendable {
          onFrame: @escaping @Sendable (CVPixelBuffer, UInt64) -> Void,
          onFailure: @escaping @Sendable () -> Void = {}) {
         let (wakeups, video) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
-        let (samples, audio) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .bufferingNewest(4))
+        // Hold a burst of up to 100 ms of five-millisecond blocks while the worker starts.
+        let (samples, audio) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .bufferingNewest(20))
         videoSink = video
         audioSink = audio
 
         audioWorker = Task.detached(priority: .userInitiated) {
             // SpicePlayback already handles interleaved s16le, a bounded player
             // queue and AVAudioEngine restarts on output device changes.
-            let player = SpicePlayback()
+            let player = SpicePlayback(mode: .sunshine)
             defer { player.stop() }
             var retry = ContinuousClock.now
             for await pcm in samples {

@@ -5,27 +5,48 @@ import os
 /// Playback only. The session actor owns the graph. The render completion
 /// callback only returns space to the particular queue it came from.
 final class SpicePlayback {
+    enum Mode { case spice, sunshine }
+
     struct Budget {
+        let mode: Mode
+        private(set) var ready = false
+
+        init(mode: Mode = .spice) { self.mode = mode }
+
         var frames = 0
         var packets = 0
 
         mutating func reserve(_ count: Int, rate: Int) -> Bool {
-            guard count > 0, packets < 16, count <= rate / 4 - frames else { return false }
+            // Leave headroom beyond the 16 five-millisecond blocks needed for Sunshine startup.
+            let limit = mode == .sunshine ? 32 : 16
+            guard count > 0, packets < limit, count <= rate / 4 - frames else { return false }
             frames += count
             packets += 1
+            // Once running, keep playing down to empty. The packet cap also guarantees
+            // progress for unusually small blocks that never reach the frame threshold.
+            if mode == .spice || frames >= rate * 80 / 1000 || packets == limit {
+                ready = true
+            }
             return true
         }
 
         mutating func release(_ count: Int) {
             frames -= count
             packets -= 1
+            if packets == 0 { ready = false }
         }
     }
 
     private var engine: AVAudioEngine?
     private var node: AVAudioPlayerNode?
     private var format: AVAudioFormat?
-    private var budget = OSAllocatedUnfairLock(initialState: Budget())
+    private let mode: Mode
+    private var budget: OSAllocatedUnfairLock<Budget>
+
+    init(mode: Mode = .spice) {
+        self.mode = mode
+        budget = OSAllocatedUnfairLock(initialState: Budget(mode: mode))
+    }
 
     static func decode(_ data: Data, rate: Int, channels: Int) -> AVAudioPCMBuffer? {
         guard (8_000...192_000).contains(rate), (1...2).contains(channels),
@@ -66,11 +87,18 @@ final class SpicePlayback {
         let frames = Int(buffer.frameLength)
         let queue = budget
         // Never block the receiver or enqueue unbounded audio after a stall.
-        guard let node, queue.withLock({ $0.reserve(frames, rate: rate) }) else { return }
-        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { @Sendable _ in
+        guard let node else { return }
+        let ready = queue.withLock { state -> Bool? in
+            guard state.reserve(frames, rate: rate) else { return nil }
+            return state.ready
+        }
+        guard let ready else { return }
+        if !ready && node.isPlaying { node.pause() }
+        // Count renderable PCM, excluding downstream device latency (e.g. Bluetooth).
+        node.scheduleBuffer(buffer, completionCallbackType: mode == .sunshine ? .dataRendered : .dataPlayedBack) { @Sendable _ in
             queue.withLock { $0.release(frames) }
         }
-        if !node.isPlaying { node.play() }
+        if ready && !node.isPlaying { node.play() }
     }
 
     func stop() {
@@ -79,6 +107,6 @@ final class SpicePlayback {
         node = nil
         engine = nil
         format = nil
-        budget = OSAllocatedUnfairLock(initialState: Budget())
+        budget = OSAllocatedUnfairLock(initialState: Budget(mode: mode))
     }
 }
